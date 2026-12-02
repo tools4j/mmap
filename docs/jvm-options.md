@@ -22,6 +22,7 @@ The option gives mmap access to `jdk.internal.misc.Unsafe`, used for:
 | `sun.nio.ch.FileDispatcher.lock` and `release`, reached through the fields `fd` and `nd` of `FileChannelImpl` | locking files without allocating, the same OS lock as `FileChannel.lock` | 17+ |
 | `sun.nio.ch.FileKey.create` | identifying a locked file by device and inode, shared by the JVM's channels | 17+ |
 | `java.io.FileDescriptor.fd` | the file descriptor number, for allocating file space with `fallocate` (see [Zero fill](#zero-fill)) | 22+, Linux |
+| `java.util.zip.CRC32.updateByteBuffer0` and `CRC32C.updateDirectByteBuffer` | CRC-32 and CRC-32C checksums of direct memory (`Checksums`) through the JIT compiler's intrinsics, without allocating; without access, computed in Java, about 30 times slower | 17+ |
 
 The option is required also when memory is accessed through the Foreign Function and Memory API (FFM, see below). Not
 needing JDK internals at all with FFM on Java 22 or later is planned for a 3.x release, mapping files through the public
