@@ -59,8 +59,8 @@ class QueueIntroTest {
             //poll: sequential retrieval via callback, the returned move determines the next entry
             final Poller poller = queue.createPoller();
             final List<String> polled = new ArrayList<>();
-            while (poller.poll((index, buffer, offset, length) -> {
-                polled.add(index + ":" + buffer.getTextLatin1(offset, length));
+            while (poller.poll((header, buffer, offset, length) -> {
+                polled.add(header.index() + ":" + buffer.getTextLatin1(offset, length));
                 return Move.NEXT;
             }) > 0);
             assertEquals(List.of("0:Hello", "1:World"), polled);

@@ -42,8 +42,8 @@ enum Headers {
 
     /**
      * Payload granularity is 8 bytes, which gives good word alignment and very little wasted storage.
-     * Note that we always store an integer for the payload size. This means that at most 4 bytes are wasted to padding
-     * which only happens for zero payload entries.
+     * Every entry starts with an 8-byte {@linkplain org.tools4j.mmap.queue.api.EntryHeader entry header}, so the entry
+     * data is 8-byte aligned, and at most 7 bytes are wasted to padding after the data.
      */
     public static final long PAYLOAD_GRANULARITY = 1L << PAYLOAD_GRANULARITY_BITS;
 

@@ -31,6 +31,7 @@ import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.AppendingContext;
 import org.tools4j.mmap.queue.api.Entry;
 import org.tools4j.mmap.queue.api.EntryHandler;
+import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.EntryIterator;
 import org.tools4j.mmap.queue.api.IterableContext;
 import org.tools4j.mmap.queue.api.Move;
@@ -140,7 +141,7 @@ public final class MmapPerfQueue implements PerfQueue {
         }
 
         @Override
-        public long onEntry(final long index, final MemoryBuffer buffer, final int offset, final int length) {
+        public long onEntry(final EntryHeader header, final MemoryBuffer buffer, final int offset, final int length) {
             handler.onMessage(buffer, offset, length);
             return Move.NEXT;
         }

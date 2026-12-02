@@ -27,16 +27,9 @@ import org.tools4j.mmap.core.buffer.MemoryBuffer;
 
 /**
  * Representation of a queue entry used by {@link EntryReader} and {@link EntryIterator}, with data accessible through
- * {@link #buffer()}.
+ * {@link #buffer()}, and index and checksums through the {@linkplain EntryHeader entry header} it extends.
  */
-public interface Entry {
-    /**
-     * Returns the entry index.
-     *
-     * @return entry index, non-negative for existing entries
-     */
-    long index();
-
+public interface Entry extends EntryHeader {
     /**
      * The buffer with entry data; valid bytes are in the range {@code [0..(n-1)]} where {@code n} is equal to the
      * buffer's {@link MemoryBuffer#capacity() capacity}.

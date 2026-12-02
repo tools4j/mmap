@@ -331,7 +331,7 @@ class QueueTest {
 
      private String poll(final Poller poller, final long expectedIndex) {
         final AtomicReference<String> stringValue = new AtomicReference<>(null);
-        poll(poller, expectedIndex, (idx, buf, off, len) -> {
+        poll(poller, expectedIndex, (hdr, buf, off, len) -> {
             stringValue.set(text(buf, off));
             return Move.NEXT;
         });
@@ -340,9 +340,9 @@ class QueueTest {
 
     private void poll(final Poller poller, final long expectedIndex, final EntryHandler handler) {
         for (int i = 0; i < MAX_READ_ATTEMPTS; i++) {
-            if (poller.poll((idx, buf, off, len) -> {
-                assertThat(idx).isEqualTo(expectedIndex);
-                return handler.onEntry(idx, buf, off, len);
+            if (poller.poll((hdr, buf, off, len) -> {
+                assertThat(hdr.index()).isEqualTo(expectedIndex);
+                return handler.onEntry(hdr, buf, off, len);
             }) == Poller.ENTRY_POLLED) {
                 return;
             }
@@ -353,7 +353,7 @@ class QueueTest {
 
     private int getLength(final Poller poller, final long index) {
         final int[] lenPtr = {-1};
-        poll(poller, index, (idx, buf, off, len) -> {
+        poll(poller, index, (hdr, buf, off, len) -> {
             lenPtr[0] = len;
             return Move.NEXT;
         });

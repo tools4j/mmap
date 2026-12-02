@@ -28,15 +28,15 @@ the queue warns through its error listener of each one still open that another t
 precedes a crash if that thread still uses it (with a synchronous log appender).
 
 ## Entry length
-An entry is stored in the payload file of its appender as a 4-byte length followed by its data, at a position that is
-a multiple of 8, so that the data starts 4 bytes after a multiple of 8; applications needing 8-byte aligned data can
-start their entries with a 4-byte field. Payload regions are mapped with an overlap beyond their end (see
+An entry is stored in the payload file of its appender as an 8-byte header, the data length and a checksum of the data
+(`EntryHeader`), followed by its data, at a position that is a multiple of 8, so that the data is 8-byte aligned.
+Payload regions are mapped with an overlap beyond their end (see
 [Region overlap](mappings.md#region-overlap)), so that an entry is accessible in one piece from the region it starts
 in, also across a region end or the end of a payload file. Two entry lengths follow from the queue layout, available
 through `Queue.layout()`:
-* the **safe entry length**, the payload overlap size plus 4 bytes, `QueueLayoutConfig.safeEntryLength()`: an entry up
+* the **safe entry length**, equal to the payload overlap size, `QueueLayoutConfig.safeEntryLength()`: an entry up
   to this length fits at every position, and it is the capacity of `Appender.appending()`
-* the **max entry length**, the payload region size plus the payload overlap size minus 4 bytes,
+* the **max entry length**, the payload region size plus the payload overlap size minus 8 bytes,
   `QueueLayoutConfig.maxEntryLength()`, for `Appender.appending(capacity)` and the `append(..)` methods: a longer entry
   that does not fit at the next position starts at the next payload region instead, leaving the rest of the current
   region unused
@@ -60,9 +60,9 @@ try (Queue queue = Queue.open(new File("/tmp/myQueue"))) {
 
     //poll: sequential retrieval via callback, the returned move determines the next entry
     Poller poller = queue.createPoller();
-    while (poller.poll((index, buffer, offset, len) -> {
+    while (poller.poll((header, buffer, offset, len) -> {
         //print: 0:Hello, 1:World
-        System.out.println(index + ":" + buffer.getTextLatin1(offset, len));
+        System.out.println(header.index() + ":" + buffer.getTextLatin1(offset, len));
         return Move.NEXT;
     }) > 0);
 

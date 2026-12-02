@@ -42,10 +42,10 @@ Notable changes per release. Entries are curated from the commits since the prev
 - Queues map their payload with an overlap, the payload overlap size stored in the queue layout,
   `QueueLayoutConfig.payloadOverlapSize()`: 64 KB by default (system property `mmap.queue.payloadOverlapSize`),
   limited to the payload region size unless set explicitly, a positive multiple of 4096. An entry up to the new
-  `QueueLayoutConfig.safeEntryLength()`, the payload overlap size plus 4 bytes, fits at every position, also across
+  `QueueLayoutConfig.safeEntryLength()`, equal to the payload overlap size, fits at every position, also across
   region and file ends; the new `Appender.appending()` has this capacity. `Appender.appending(capacity)` and the
   `append(..)` methods accept entries up to the new `QueueLayoutConfig.maxEntryLength()`, the payload region size plus
-  the payload overlap size minus 4 bytes (was the payload region size minus 4 bytes), starting a longer entry at the
+  the payload overlap size minus 8 bytes (was the payload region size minus 4 bytes), starting a longer entry at the
   next payload region if it does not fit at the next position. **`AppendingContext.ensureCapacity(..)` is removed**:
   use `appending()`, or `appending(capacity)` with the capacity needed. The new `Queue.layout()` returns the layout
   stored with the queue. Payload files are larger than the max payload file size by the overlap size. The queue

@@ -52,6 +52,7 @@ final class PollerImpl implements Poller, Describable {
     private boolean opened;
     /** Written by close() only, so that a poll racing a close from another thread cannot reopen the poller */
     private boolean closed;
+    private final EntryHeaderFlyweight entryHeader = new EntryHeaderFlyweight();
 
     PollerImpl(final String queueName, final ReaderMappings mappings, final Runnable onClose,
                final LifecycleListener lifecycleListener,
@@ -113,18 +114,18 @@ final class PollerImpl implements Poller, Describable {
     public int poll(final EntryHandler entryHandler) {
         requireNonNull(entryHandler);
         int result = UNKNOWN_ERROR;
-        final long index;
+        final EntryHeaderFlyweight header;
         final long moveNext;
         try {
             result = moveHeaderToNext();
             if (result != ENTRY_POLLED) {
                 return result;
             }
-            index = currentIndex;
-            final MemoryBuffer buffer = payloadBuffer();
-            final int length = buffer.getInt(0);
+            header = entryHeader;
+            header.wrap(payloadBuffer(), currentIndex, currentHeader);
+            final int length = header.length();
             result = HANDLER_ERROR;
-            moveNext = entryHandler.onEntry(index, buffer, Integer.BYTES, length);
+            moveNext = entryHandler.onEntry(header, header.buffer(), EntryHeaderFlyweight.OFFSET_PAYLOAD, length);
         } catch (final Exception e) {
             if (result == HANDLER_ERROR) {
                 errorListener.onError(this, "Unexpected exception thrown by entry handler", e);
@@ -134,7 +135,7 @@ final class PollerImpl implements Poller, Describable {
                 return UNKNOWN_ERROR;
             }
         }
-        nextIndex = nextIndex(index, moveNext);
+        nextIndex = nextIndex(header.index(), moveNext);
         return ENTRY_POLLED;
     }
 
