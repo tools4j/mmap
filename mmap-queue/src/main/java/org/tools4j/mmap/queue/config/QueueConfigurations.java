@@ -143,8 +143,8 @@ public enum QueueConfigurations {
     public static final String PAYLOAD_OVERLAP_SIZE_PROPERTY = "mmap.queue.payloadOverlapSize";
     /**
      * The default {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size}, used if system property
-     * {@value #PAYLOAD_OVERLAP_SIZE_PROPERTY} is not set: 64 KB, so that entries of up to 64 KB plus 4 bytes can be
-     * appended. A default payload overlap size is limited to the payload region size of the configuration it is used
+     * {@value #PAYLOAD_OVERLAP_SIZE_PROPERTY} is not set: 64 KB, so that entries of up to 64 KB fit at every payload
+     * position. A default payload overlap size is limited to the payload region size of the configuration it is used
      * for.
      */
     public static final int PAYLOAD_OVERLAP_SIZE_DEFAULT = 64*1024;

@@ -42,6 +42,7 @@ import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.AppendingContext;
 import org.tools4j.mmap.queue.api.Entry;
+import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.EntryReader;
 import org.tools4j.mmap.queue.api.IterableContext;
 import org.tools4j.mmap.queue.api.Move;
@@ -70,6 +71,7 @@ import java.util.stream.IntStream;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -89,8 +91,8 @@ class AppenderTest {
     private static final int REGION_SIZE = (int) REGION_SIZE_GRANULARITY;
     /** Payload overlap size of the small config, as large as its region size */
     private static final int PAYLOAD_OVERLAP_SIZE = REGION_SIZE;
-    private static final int SAFE_ENTRY_LENGTH = PAYLOAD_OVERLAP_SIZE + Integer.BYTES;
-    private static final int MAX_ENTRY_LENGTH = REGION_SIZE + PAYLOAD_OVERLAP_SIZE - Integer.BYTES;
+    private static final int SAFE_ENTRY_LENGTH = PAYLOAD_OVERLAP_SIZE + Long.BYTES - EntryHeader.HEADER_LENGTH;
+    private static final int MAX_ENTRY_LENGTH = REGION_SIZE + PAYLOAD_OVERLAP_SIZE - EntryHeader.HEADER_LENGTH;
     /** Entries of a queue spanning three header regions */
     private static final int LONG_QUEUE_ENTRIES = 3 * REGION_SIZE / Headers.HEADER_LENGTH + 7;
 
@@ -115,6 +117,47 @@ class AppenderTest {
                 append(appender, "fourth");
             }
             assertEquals(List.of("first", "second entry", "third", "fourth"), pollAll(queue.createPoller()));
+        }
+    }
+
+    @Test
+    void appendedEntriesHaveChecksumsMatchingForAllReaders() {
+        final List<String> entries = List.of("", "a", "checksum", "", "an entry of 8 bytes plus a few more");
+        try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile())) {
+            try (final Appender appender = queue.createAppender()) {
+                entries.forEach(entry -> append(appender, entry));
+            }
+            final List<Integer> polled = new ArrayList<>();
+            try (final Poller poller = queue.createPoller()) {
+                while (poller.poll((header, buffer, offset, length) -> {
+                    assertEquals(header.storedChecksum(), header.computeChecksum(), "index " + header.index());
+                    polled.add(header.storedChecksum());
+                    return Move.NEXT;
+                }) == Poller.ENTRY_POLLED) {
+                    //poll all
+                }
+            }
+            assertEquals(entries.size(), polled.size());
+            //never zero, and each empty entry has its own checksum, as it starts from a value derived from its header
+            assertFalse(polled.contains(0), () -> "checksums: " + polled);
+            assertNotEquals(polled.get(0), polled.get(3), () -> "checksums: " + polled);
+
+            final List<Integer> iterated = new ArrayList<>();
+            try (final IterableContext context = queue.createEntryIterator().readingFromFirst()) {
+                for (final Entry entry : context) {
+                    assertEquals(entry.storedChecksum(), entry.computeChecksum(), "index " + entry.index());
+                    iterated.add(entry.storedChecksum());
+                }
+            }
+            assertEquals(polled, iterated);
+
+            final EntryReader reader = queue.createEntryReader();
+            for (int index = 0; index < entries.size(); index++) {
+                try (final ReadingContext entry = reader.reading(index)) {
+                    assertEquals(polled.get(index), entry.storedChecksum(), "index " + index);
+                    assertEquals(polled.get(index), entry.computeChecksum(), "index " + index);
+                }
+            }
         }
     }
 
@@ -372,9 +415,9 @@ class AppenderTest {
                 }
                 //at 2R - 120, 120 bytes before the end of the next region's overlap, fitting
                 expected.add(append(appender, filler(REGION_SIZE + 100, 2)));
-                //at 3R - 16, not fitting, starting at 3R
+                //at 3R - 8, not fitting, starting at 3R
                 expected.add(append(appender, filler(REGION_SIZE + 100, 3)));
-                //at 4R + 104, not fitting, starting at 5R
+                //at 4R + 112, not fitting, starting at 5R
                 expected.add(append(appender, filler(MAX_ENTRY_LENGTH, 4)));
                 expected.add(append(appender, "last"));
                 assertThrows(IllegalArgumentException.class, () -> appender.append(new byte[MAX_ENTRY_LENGTH + 1]));
@@ -412,7 +455,7 @@ class AppenderTest {
                 .payloadOverlapSize(payloadOverlapSize)
                 .maxPayloadFileSize(maxFileSize)
                 .toImmutableQueueConfig();
-        final int safeEntryLength = payloadOverlapSize + Integer.BYTES;
+        final int safeEntryLength = payloadOverlapSize + Long.BYTES - EntryHeader.HEADER_LENGTH;
         //spanning three payload files
         final int entries = (int) (2 * maxFileSize / safeEntryLength) + 2;
         try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config)) {
@@ -446,7 +489,7 @@ class AppenderTest {
         //no entry started at a region start, none was skipped
         final List<Long> positions = payloadPositions(dir, config, entries);
         for (int index = 1; index < entries; index++) {
-            assertEquals(Headers.nextPayloadPosition(positions.get(index - 1), Integer.BYTES + safeEntryLength),
+            assertEquals(Headers.nextPayloadPosition(positions.get(index - 1), EntryHeader.HEADER_LENGTH + safeEntryLength),
                     positions.get(index), "index " + index);
         }
     }
@@ -538,9 +581,9 @@ class AppenderTest {
 
             try (final Poller poller = queue.createPoller()) {
                 final AtomicLong polled = new AtomicLong();
-                while (poller.poll((index, buffer, offset, length) -> {
-                    assertEquals(polled.getAndIncrement(), index);
-                    assertEquals((byte) index, buffer.getByte(offset));
+                while (poller.poll((header, buffer, offset, length) -> {
+                    assertEquals(polled.getAndIncrement(), header.index());
+                    assertEquals((byte) header.index(), buffer.getByte(offset));
                     return Move.NEXT;
                 }) == Poller.ENTRY_POLLED) {
                     //poll all
@@ -848,7 +891,7 @@ class AppenderTest {
 
     /** Filler entry that leaves 128 bytes in its payload region, including the next length prefix */
     private static String fillerLeaving128BytesInRegion() {
-        return filler(REGION_SIZE - 128 - Integer.BYTES, 0);
+        return filler(REGION_SIZE - 128 - EntryHeader.HEADER_LENGTH, 0);
     }
 
     private static QueueConfig payloadRegionCacheConfig(final boolean asyncMapping,

@@ -26,8 +26,6 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
-import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
-import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.queue.api.EntryReader;
@@ -115,16 +113,14 @@ final class EntryReaderImpl implements EntryReader, Describable {
     private static final class ReadingContextImpl implements ReadingContext {
         final EntryReaderImpl reader;
         final ReaderMappings mappings;
-        final MemoryBufferFlyweight buffer = MemoryBuffers.flyweight();
+        final EntryFlyweight entry = new EntryFlyweight();
         long maxIndex;
-        long index;
         boolean closed;
 
         ReadingContextImpl(final EntryReaderImpl reader) {
             this.reader = requireNonNull(reader);
             this.mappings = requireNonNull(reader.mappings);
             this.maxIndex = Index.NULL;
-            this.index = Index.NULL;
             this.closed = true;
         }
 
@@ -133,32 +129,30 @@ final class EntryReaderImpl implements EntryReader, Describable {
                 close();
                 throw new IllegalStateException("Reading context has not been closed");
             }
-            final long actualIndex;
             if (index >= Index.FIRST && index <= Index.LAST) {
-                actualIndex = initPayloadBuffer(index);
+                initEntry(index);
             } else {
                 //Index.NULL and any other out-of-range value are rejected: NULL is an output-only sentinel
                 //("no such entry"), never a valid lookup input, so callers must check before chaining it in
                 throw invalidIndexException(reader.readerName(), index);
             }
-            this.index = actualIndex;
-            this.closed = false;
-            if (actualIndex > maxIndex) {
-                maxIndex = actualIndex;
-            }
+            closed = false;
+            maxIndex = Math.max(maxIndex, entry.index());
             return this;
         }
 
-        private long initPayloadBuffer(final long index) {
+        private void initEntry(final long index) {
             final DynamicMapping header = mappings.header();
             if (header == null) {
-                return Index.NULL;
+                entry.unwrap();
+                return;
             }
             final long hdr = index != Index.LAST ?
                     Headers.moveAndGetHeader(header, index):
                     Headers.binarySearchAndGetLastHeader(header, Math.max(maxIndex, Index.FIRST));
             if (hdr == NULL_HEADER) {
-                return Index.NULL;
+                entry.unwrap();
+                return;
             }
             final int appenderId = Headers.appenderId(hdr);
             final long position = Headers.payloadPosition(hdr);
@@ -166,24 +160,33 @@ final class EntryReaderImpl implements EntryReader, Describable {
             if (!payload.moveTo(position, DynamicMapping.STRETCH_LENGTH)) {
                 throw payloadMoveException(reader, appenderId, position);
             }
-            final int size = payload.buffer().getInt(0);
-            this.buffer.wrap(payload.buffer(), Integer.BYTES, size);
-            return index != Index.LAST ? index : Headers.indexForHeaderPosition(header.position());
+            final long actualIndex = index != Index.LAST ? index : Headers.indexForHeaderPosition(header.position());
+            entry.wrap(payload.buffer(), actualIndex, hdr);
         }
 
         @Override
         public MemoryBuffer buffer() {
-            return buffer;
+            return entry.buffer();
         }
 
         @Override
         public long index() {
-            return index;
+            return entry.index();
+        }
+
+        @Override
+        public int storedChecksum() {
+            return entry.storedChecksum();
+        }
+
+        @Override
+        public int computeChecksum() {
+            return entry.computeChecksum();
         }
 
         @Override
         public boolean hasEntry() {
-            return index != Index.NULL;
+            return index() != Index.NULL;
         }
 
         @Override
@@ -194,8 +197,7 @@ final class EntryReaderImpl implements EntryReader, Describable {
         @Override
         public void close() {
             if (!closed) {
-                buffer.unwrap();
-                index = Index.NULL;
+                entry.unwrap();
                 closed = true;
             }
         }
@@ -204,7 +206,7 @@ final class EntryReaderImpl implements EntryReader, Describable {
         public String toString() {
             return "ReadingContextImpl" +
                     ":queue=" + reader.queueName +
-                    "|index=" + index +
+                    "|" + entry.toString("") +
                     "|closed=" + closed;
         }
     }

@@ -23,13 +23,26 @@
  */
 package org.tools4j.mmap.queue.api;
 
-import org.tools4j.mmap.core.buffer.MemoryBuffer;
-
 /**
- * Representation of a queue entry used by {@link EntryReader} and {@link EntryIterator}, with data accessible through
- * {@link #buffer()}.
+ * The header of a queue entry: its index, and the checksum of its data. An entry is stored in the payload file of its
+ * appender as an 8-byte header, {@link #HEADER_LENGTH}, followed by the entry data: the data length (4 bytes) and the
+ * stored checksum (4 bytes). Entries start at payload positions that are a multiple of 8, so the entry data is 8-byte
+ * aligned.
+ * <p>
+ * Pollers pass the header of the polled entry to {@link EntryHandler#onEntry(EntryHeader, org.tools4j.mmap.core.buffer.MemoryBuffer, int, int) onEntry(..)},
+ * and the {@link Entry} of entry readers and iterators is also its header. Like the entry's buffer, the header is valid
+ * only during that call, or until the reader or iterator moves to another entry or is closed; afterwards it accesses
+ * another entry, or none.
+ *
+ * @see org.tools4j.mmap.core.buffer.Checksums
  */
-public interface Entry {
+public interface EntryHeader {
+    /**
+     * The length of the header stored before the entry data in bytes, 8: the data length and the stored checksum,
+     * 4 bytes each.
+     */
+    int HEADER_LENGTH = Long.BYTES;
+
     /**
      * Returns the entry index.
      *
@@ -38,15 +51,25 @@ public interface Entry {
     long index();
 
     /**
-     * The buffer with entry data; valid bytes are in the range {@code [0..(n-1)]} where {@code n} is equal to the
-     * buffer's {@link MemoryBuffer#capacity() capacity}.
-     * <p>
-     * The buffer itself is always safe to use, as the reader or iterator re-wraps or unwraps it, but after the move
-     * to another entry it accesses that entry's data, and after the close none (zero capacity). A flyweight
-     * wrapping it is not safe: don't keep such a flyweight beyond the move to another entry or the close of the
-     * reader or iterator, as its memory may then be unmapped, and accessing it could crash the JVM.
+     * Returns the checksum stored with the entry when it was appended, if checksums are enabled, and zero otherwise:
+     * the CRC-32C of the entry data, starting from a value derived from the data length and the entry's location in
+     * the queue, so that it also covers the length, and is never zero, also for an entry without data.
      *
-     * @return buffer with entry data, with zero capacity if entry has no data or no entry is available
+     * @return the checksum stored with the entry, or zero if checksums are not enabled or there is no entry
+     * @see #computeChecksum()
      */
-    MemoryBuffer buffer();
+    int storedChecksum();
+
+    /**
+     * Computes the checksum of the entry as stored now, as the appender computed the
+     * {@linkplain #storedChecksum() stored checksum}. It is equal to the stored checksum if checksums are enabled and
+     * the entry is intact; a difference means the entry is corrupt, for instance because the entry was appended but
+     * not yet synced to disk when the machine crashed, leaving its data length and checksum zero.
+     * <p>
+     * Computing the checksum reads all entry data, using the JVM's CRC intrinsics.
+     *
+     * @return the computed checksum of the entry data, or zero if there is no entry or its stored data length is
+     *         invalid
+     */
+    int computeChecksum();
 }

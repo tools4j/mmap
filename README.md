@@ -34,8 +34,8 @@ Append to a queue and poll its entries:
 try (Queue queue = Queue.open(new File("/tmp/myQueue"))) {
     queue.createAppender().append("Hello".getBytes(StandardCharsets.US_ASCII));
     Poller poller = queue.createPoller();
-    while (poller.poll((index, buffer, offset, len) -> {
-        System.out.println(index + ":" + buffer.getTextLatin1(offset, len));//0:Hello
+    while (poller.poll((header, buffer, offset, len) -> {
+        System.out.println(header.index() + ":" + buffer.getTextLatin1(offset, len));//0:Hello
         return Move.NEXT;
     }) > 0);
 }

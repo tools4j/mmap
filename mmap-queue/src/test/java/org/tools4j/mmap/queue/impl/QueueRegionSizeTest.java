@@ -29,11 +29,12 @@ import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.AppendingContext;
+import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.config.QueueConfig;
+import org.tools4j.mmap.queue.config.QueueConfigurator;
 
 import java.nio.file.Path;
-import org.tools4j.mmap.queue.config.QueueConfigurator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -72,8 +73,8 @@ class QueueRegionSizeTest {
                 .headerRegionSize(REGION_SIZE)
                 .payloadRegionSize(REGION_SIZE)
                 .payloadOverlapSize(payloadOverlapSize);
-        assertEquals(payloadOverlapSize + Integer.BYTES, config.safeEntryLength());
-        assertEquals(REGION_SIZE + payloadOverlapSize - Integer.BYTES, config.maxEntryLength());
+        assertEquals(payloadOverlapSize, config.safeEntryLength());
+        assertEquals(REGION_SIZE + payloadOverlapSize - EntryHeader.HEADER_LENGTH, config.maxEntryLength());
         try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE, config)) {
             assertEquals(config.safeEntryLength(), queue.layout().safeEntryLength());
             assertEquals(config.maxEntryLength(), queue.layout().maxEntryLength());

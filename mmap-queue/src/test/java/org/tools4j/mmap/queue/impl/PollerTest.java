@@ -130,10 +130,10 @@ class PollerTest {
             appender.append(new byte[]{2});
             final List<Long> polled = new ArrayList<>();
             final int[] failures = {2};
-            final EntryHandler handler = (index, buffer, offset, length) -> {
-                polled.add(index);
+            final EntryHandler handler = (header, buffer, offset, length) -> {
+                polled.add(header.index());
                 if (failures[0]-- > 0) {
-                    throw new RuntimeException("test handler failure for entry " + index);
+                    throw new RuntimeException("test handler failure for entry " + header.index());
                 }
                 return Move.NEXT;
             };
@@ -159,8 +159,8 @@ class PollerTest {
             writeHeader(1, Headers.header(Headers.MAX_APPENDER_ID, 0));
             try (final Poller poller = queue.createPoller()) {
                 final List<Long> polled = new ArrayList<>();
-                final EntryHandler handler = (index, buffer, offset, length) -> {
-                    polled.add(index);
+                final EntryHandler handler = (header, buffer, offset, length) -> {
+                    polled.add(header.index());
                     return Move.NEXT;
                 };
 
@@ -264,9 +264,9 @@ class PollerTest {
     /** Polls until an entry is polled, which the handler moves by the given move; returns the polled index */
     private static long pollWithMove(final Poller poller, final long move) {
         final long[] polledIndex = {Index.NULL};
-        final int result = pollUntilPolled(poller, (index, buffer, offset, length) -> {
-            assertThat(buffer.getByte(offset)).isEqualTo((byte) index);
-            polledIndex[0] = index;
+        final int result = pollUntilPolled(poller, (header, buffer, offset, length) -> {
+            assertThat(buffer.getByte(offset)).isEqualTo((byte) header.index());
+            polledIndex[0] = header.index();
             return move;
         }, 64);
         assertThat(result).isEqualTo(Poller.ENTRY_POLLED);
@@ -275,7 +275,7 @@ class PollerTest {
 
     /** Polls until an entry is polled or attempts are exhausted; returns the last poll result */
     private static int pollUntilPolled(final Poller poller, final long move, final int attempts) {
-        return pollUntilPolled(poller, (index, buffer, offset, length) -> move, attempts);
+        return pollUntilPolled(poller, (header, buffer, offset, length) -> move, attempts);
     }
 
     private static int pollUntilPolled(final Poller poller, final EntryHandler handler, final int attempts) {
@@ -287,8 +287,8 @@ class PollerTest {
     }
 
     private static EntryHandler failingHandler() {
-        return (index, buffer, offset, length) -> {
-            throw new AssertionError("unexpected entry " + index);
+        return (header, buffer, offset, length) -> {
+            throw new AssertionError("unexpected entry " + header.index());
         };
     }
 

@@ -35,6 +35,7 @@ import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.AppendingContext;
+import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
@@ -130,7 +131,7 @@ final class AppenderImpl implements Appender, Describable {
     }
 
     /**
-     * Returns the payload length including length prefix of an entry previously appended with this appender's ID, for
+     * Returns the payload length including header length of an entry previously appended with this appender's ID, for
      * instance by a previous owner of the ID, so that new payload is appended after it.
      */
     private int payloadLength(final long ownHeader) {
@@ -139,7 +140,7 @@ final class AppenderImpl implements Appender, Describable {
             throw payloadMoveException(this, payloadPosition);
         }
         //NOTE: plain read is safe, the length was written before the header, which we read with acquire semantics
-        return payload.buffer().getInt(0) + Integer.BYTES;
+        return payload.buffer().getInt(EntryHeaderFlyweight.OFFSET_LENGTH) + EntryHeader.HEADER_LENGTH;
     }
 
     @Override
@@ -195,11 +196,10 @@ final class AppenderImpl implements Appender, Describable {
         return context.init(capacity);
     }
 
-    private long appendEntry(final long payloadPosition, final int payloadLength) {
+    private long appendEntry(final long headerValue, final int payloadLength) {
         assert !isClosed() : "Appender is closed";//on commit, i.e. open context, which the appender aborts when closed
         final DynamicMutableMapping hdr = header;
         final MutableMemoryBuffer buf = hdr.buffer();
-        final long headerValue = Headers.header(appenderId, payloadPosition);
         long index = endIndex;
         assert index <= Index.MAX : "endIndex never exceeds max index, only the catch-up advances beyond it";
         if (hdr.position() != Headers.headerPositionForIndex(index)) {
@@ -306,7 +306,7 @@ final class AppenderImpl implements Appender, Describable {
             if (!pld.moveTo(payloadPosition, DynamicMapping.STRETCH_LENGTH)) {
                 throw payloadMoveException(appender, payloadPosition);
             }
-            buffer.wrap(pld.buffer(), Integer.BYTES, capacity);
+            buffer.wrap(pld.buffer(), EntryHeaderFlyweight.OFFSET_PAYLOAD, capacity);
             return capacity;
         }
 
@@ -315,7 +315,7 @@ final class AppenderImpl implements Appender, Describable {
          * does, and otherwise the start of the next payload region
          */
         private static long entryPosition(final RegionMetrics metrics, final long nextPosition, final int capacity) {
-            if (Integer.BYTES + capacity <= metrics.maxLengthAtPosition(nextPosition)) {
+            if (EntryHeader.HEADER_LENGTH + capacity <= metrics.maxLengthAtPosition(nextPosition)) {
                 return nextPosition;
             }
             return metrics.regionPosition(nextPosition) + metrics.regionSize();
@@ -336,9 +336,18 @@ final class AppenderImpl implements Appender, Describable {
         public long commit(final int length) {
             validateLength(length, maxLength);
             abort();
+            final AppenderImpl appender = this.appender;
             final DynamicMutableMapping pld = payload;
-            pld.buffer().putInt(0, length);
-            return appender.appendEntry(pld.position(), length + Integer.BYTES);
+            final MutableMemoryBuffer buffer = pld.buffer();
+            final long headerValue = Headers.header(appender.appenderId, pld.position());
+            buffer.putInt(EntryHeaderFlyweight.OFFSET_LENGTH, length);
+            buffer.putInt(EntryHeaderFlyweight.OFFSET_CHECKSUM, checksum(buffer, length, headerValue));
+            return appender.appendEntry(headerValue, length + EntryHeader.HEADER_LENGTH);
+        }
+
+        private static int checksum(final MutableMemoryBuffer buffer, final int length, final long headerValue) {
+            //TODO return 0 if checksum is disabled
+            return EntryHeaderFlyweight.checksum(buffer, length, headerValue);
         }
 
         private static void validateLength(final int length, final int maxLength) {
