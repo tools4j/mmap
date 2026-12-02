@@ -274,6 +274,7 @@ class PollerTest {
     }
 
     /** Polls until an entry is polled or attempts are exhausted; returns the last poll result */
+    @SuppressWarnings("SameParameterValue")
     private static int pollUntilPolled(final Poller poller, final long move, final int attempts) {
         return pollUntilPolled(poller, (header, buffer, offset, length) -> move, attempts);
     }
@@ -292,6 +293,7 @@ class PollerTest {
         };
     }
 
+    @SuppressWarnings({"SameParameterValue", "ResultOfMethodCallIgnored"})
     private void writeHeader(final long index, final long header) throws IOException {
         final File headerFile = new QueueFiles(queueDir).headerFile();
         final File rolledHeaderFile = new File(queueDir, headerFile.getName().replace(".mmq", "_0.mmq"));

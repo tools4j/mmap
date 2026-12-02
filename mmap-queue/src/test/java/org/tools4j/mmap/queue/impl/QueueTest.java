@@ -385,6 +385,7 @@ class QueueTest {
         throw new AssertionError("Entry " + index + " not read after " + MAX_READ_ATTEMPTS + " attempts");
     }
 
+    @SuppressWarnings("SameParameterValue")
     private long readIndex(final EntryReader reader, final long index) {
         for (int i = 0; i < MAX_READ_ATTEMPTS; i++) {
             try (final ReadingContext context = reader.reading(index)) {
