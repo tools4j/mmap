@@ -26,6 +26,7 @@ package org.tools4j.mmap.core.buffer;
 import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 
 import java.lang.invoke.MethodHandle;
+import java.lang.ref.Reference;
 import java.lang.invoke.MethodType;
 import java.util.Objects;
 
@@ -82,6 +83,8 @@ public enum Checksums {
                 return (int) Intrinsics.CRC32_ADDRESS.invokeExact(crc, buffer.address(), index, length);
             } catch (final Throwable e) {
                 throw new IllegalStateException("CRC-32 failed", e);
+            } finally {
+                Reference.reachabilityFence(buffer);
             }
         }
         return ~software(Tables.CRC32, ~crc, buffer, index, length);
@@ -119,6 +122,8 @@ public enum Checksums {
                 return ~(int) Intrinsics.CRC32C_ADDRESS.invokeExact(~crc, buffer.address(), index, index + length);
             } catch (final Throwable e) {
                 throw new IllegalStateException("CRC-32C failed", e);
+            } finally {
+                Reference.reachabilityFence(buffer);
             }
         }
         return ~software(Tables.CRC32C, ~crc, buffer, index, length);
@@ -158,6 +163,10 @@ public enum Checksums {
      * 27 at least; called with {@code invokeExact} through static final handles, which the JIT compiler inlines, so
      * that the intrinsic applies as if called directly. Initialised on the first checksum of direct memory; null if
      * the JDK's internals are not accessible.
+     * <p>
+     * They take the address only, so callers fence the buffer, as the JDK does in {@code CRC32C.update(ByteBuffer)}:
+     * memory freed by the garbage collector, e.g. of {@link MemoryBuffers#allocateDirect(int)}, could otherwise be
+     * freed while the checksum is computed, once the buffer is unreachable after its address was read.
      */
     private static final class Intrinsics {
         /** {@code CRC32.updateByteBuffer0(int crc, long address, int offset, int length)}, native */
