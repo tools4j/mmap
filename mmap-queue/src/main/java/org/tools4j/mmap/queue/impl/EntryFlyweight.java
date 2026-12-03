@@ -36,8 +36,8 @@ final class EntryFlyweight extends EntryHeaderFlyweight implements Entry {
     private final MemoryBufferFlyweight payload = MemoryBuffers.flyweight();
 
     @Override
-    void wrap(final MemoryBuffer buffer, final long index, final long header) {
-        super.wrap(buffer, index, header);
+    void wrap(final MemoryBuffer buffer, final long index) {
+        super.wrap(buffer, index);
         payload.wrap(buffer, OFFSET_PAYLOAD, length());
     }
 
