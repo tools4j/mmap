@@ -42,7 +42,8 @@ import java.util.Objects;
  * instructions where available; they allocate nothing, unlike the JDK classes, which need an instance per checksum
  * and a {@code ByteBuffer} for memory other than a byte array. For heap memory, and for direct memory if the JDK's
  * internals are not accessible (e.g. with {@link MemoryAccessMode#FFM} without exporting
- * {@code java.base/jdk.internal.misc}), they compute the checksum in Java, one byte at a time, about 30 times slower.
+ * {@code java.base/jdk.internal.misc}), they compute the checksum in Java, slicing by 4: 4 bytes at a time through 4
+ * lookup tables of 1 KB each, built on the first such checksum, about 10 times slower.
  */
 public enum Checksums {
     ;
@@ -123,13 +124,31 @@ public enum Checksums {
         return ~software(Tables.CRC32C, ~crc, buffer, index, length);
     }
 
-    /** Updates the inverted CRC register with the bytes of the range, one table lookup per byte */
-    private static int software(final int[] table, final int register, final MemoryBuffer buffer, final int index,
+    /**
+     * Updates the inverted CRC register with the bytes of the range, slicing by 4: the register is mixed into the next
+     * 4 bytes, little-endian, and each of them looked up in the table of the bytes following it, so that the 4 lookups
+     * are independent; the remaining bytes one at a time
+     */
+    private static int software(final int[][] tables, final int register, final MemoryBuffer buffer, final int index,
                                 final int length) {
-        int r = register;
+        final int[] t0 = tables[0];
+        final int[] t1 = tables[1];
+        final int[] t2 = tables[2];
+        final int[] t3 = tables[3];
         final int end = index + length;
-        for (int i = index; i < end; i++) {
-            r = table[(r ^ buffer.getByte(i)) & 0xff] ^ (r >>> 8);
+        final int longEnd = index + (length & -Long.BYTES);
+        int r = register;
+        int i = index;
+        //two rounds per long rather than one per int: C2 unrolls a loop with a smaller body further, to slower code
+        for (; i < longEnd; i += Long.BYTES) {
+            final long value = buffer.getLong(i);
+            r ^= (int) value;
+            r = t3[r & 0xff] ^ t2[(r >>> 8) & 0xff] ^ t1[(r >>> 16) & 0xff] ^ t0[r >>> 24];
+            r ^= (int) (value >>> 32);
+            r = t3[r & 0xff] ^ t2[(r >>> 8) & 0xff] ^ t1[(r >>> 16) & 0xff] ^ t0[r >>> 24];
+        }
+        for (; i < end; i++) {
+            r = t0[(r ^ buffer.getByte(i)) & 0xff] ^ (r >>> 8);
         }
         return r;
     }
@@ -162,21 +181,30 @@ public enum Checksums {
         }
     }
 
-    /** Lookup tables of the software checksums of heap memory, initialised on the first checksum of heap memory */
+    /**
+     * Lookup tables of the software checksums, 4 per polynomial, initialised on the first software checksum: table
+     * {@code k} holds the register after byte {@code i} followed by {@code k} zero bytes.
+     */
     private static final class Tables {
-        static final int[] CRC32 = table(CRC32_POLYNOMIAL);
-        static final int[] CRC32C = table(CRC32C_POLYNOMIAL);
+        static final int[][] CRC32 = tables(CRC32_POLYNOMIAL);
+        static final int[][] CRC32C = tables(CRC32C_POLYNOMIAL);
 
-        private static int[] table(final int polynomial) {
-            final int[] table = new int[256];
-            for (int i = 0; i < table.length; i++) {
+        private static int[][] tables(final int polynomial) {
+            final int[][] tables = new int[Integer.BYTES][256];
+            for (int i = 0; i < 256; i++) {
                 int r = i;
                 for (int bit = 0; bit < 8; bit++) {
                     r = (r & 1) != 0 ? (r >>> 1) ^ polynomial : r >>> 1;
                 }
-                table[i] = r;
+                tables[0][i] = r;
             }
-            return table;
+            for (int k = 1; k < tables.length; k++) {
+                for (int i = 0; i < 256; i++) {
+                    final int previous = tables[k - 1][i];
+                    tables[k][i] = (previous >>> 8) ^ tables[0][previous & 0xff];
+                }
+            }
+            return tables;
         }
     }
 }
