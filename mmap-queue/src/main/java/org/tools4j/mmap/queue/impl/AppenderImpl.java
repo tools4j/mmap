@@ -196,16 +196,18 @@ final class AppenderImpl implements Appender, Describable {
         return context.init(capacity);
     }
 
-    private long appendEntry(final long headerValue, final int payloadLength) {
+    private long appendEntry(final long headerValue, final int length, final int dataChecksum) {
         assert !isClosed() : "Appender is closed";//on commit, i.e. open context, which the appender aborts when closed
         final DynamicMutableMapping hdr = header;
         final MutableMemoryBuffer buf = hdr.buffer();
+        final MutableMemoryBuffer pld = payload.buffer();
         long index = endIndex;
         assert index <= Index.MAX : "endIndex never exceeds max index, only the catch-up advances beyond it";
         if (hdr.position() != Headers.headerPositionForIndex(index)) {
             //a catch-up that threw left hdr at the index it probed last
             moveToHeaderIndex(hdr, index);
         }
+        putEntryHeader(pld, length, dataChecksum, index);
         while (!buf.compareAndSetLong(0, NULL_HEADER, headerValue)) {
             //catch up with other appenders, by galloping search rather than a scan over all their entries
             index = Headers.binarySearchLastIndexFromNonEmpty(hdr, index) + 1;
@@ -213,6 +215,7 @@ final class AppenderImpl implements Appender, Describable {
             moveToHeaderIndex(hdr, index);
             //NOTE: only after a successful move, endIndex must always be where hdr is mapped
             endIndex = index;
+            putEntryHeader(pld, length, dataChecksum, index);
         }
         final long nextIndex = index + 1;
         if (nextIndex <= Index.MAX && tryMoveToHeaderIndexAfterCommit(hdr, nextIndex)) {
@@ -223,8 +226,22 @@ final class AppenderImpl implements Appender, Describable {
         //or skipping an index if the pre-position move fails
 
         lastOwnHeader = headerValue;
-        lastOwnPayloadLength = payloadLength;
+        lastOwnPayloadLength = length + EntryHeader.HEADER_LENGTH;
         return index;
+    }
+
+    /**
+     * Writes the entry header with the checksum for the index to claim: the entry is published by the CAS claiming the
+     * index, so the header can be rewritten for every index tried, and the plain writes are visible to readers
+     * acquiring the header word. The 8 header bytes hold the index while it is checksummed.
+     */
+    private static void putEntryHeader(final MutableMemoryBuffer payload, final int length, final int dataChecksum,
+                                       final long index) {
+        //TODO skip the checksum if checksums are disabled
+        final int checksum = EntryHeaderFlyweight.checksum(dataChecksum, index, payload,
+                EntryHeaderFlyweight.OFFSET_LENGTH);
+        payload.putInt(EntryHeaderFlyweight.OFFSET_LENGTH, length);
+        payload.putInt(EntryHeaderFlyweight.OFFSET_CHECKSUM, checksum);
     }
 
     private void moveToHeaderIndex(final DynamicMapping hdr, final long index) {
@@ -340,14 +357,9 @@ final class AppenderImpl implements Appender, Describable {
             final DynamicMutableMapping pld = payload;
             final MutableMemoryBuffer buffer = pld.buffer();
             final long headerValue = Headers.header(appender.appenderId, pld.position());
-            buffer.putInt(EntryHeaderFlyweight.OFFSET_LENGTH, length);
-            buffer.putInt(EntryHeaderFlyweight.OFFSET_CHECKSUM, checksum(buffer, length, headerValue));
-            return appender.appendEntry(headerValue, length + EntryHeader.HEADER_LENGTH);
-        }
-
-        private static int checksum(final MutableMemoryBuffer buffer, final int length, final long headerValue) {
-            //TODO return 0 if checksum is disabled
-            return EntryHeaderFlyweight.checksum(buffer, length, headerValue);
+            //TODO skip if checksums are disabled
+            final int dataChecksum = EntryHeaderFlyweight.dataChecksum(buffer, length);
+            return appender.appendEntry(headerValue, length, dataChecksum);
         }
 
         private static void validateLength(final int length, final int maxLength) {

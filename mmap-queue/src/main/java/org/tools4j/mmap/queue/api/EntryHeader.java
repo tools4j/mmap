@@ -52,8 +52,9 @@ public interface EntryHeader {
 
     /**
      * Returns the checksum stored with the entry when it was appended, if checksums are enabled, and zero otherwise:
-     * the CRC-32C of the entry data, starting from a value derived from the data length and the entry's location in
-     * the queue, so that it also covers the length, and is never zero, also for an entry without data.
+     * the CRC-32C of the entry data, starting from the data length and continued with the entry index, so that it also
+     * covers the length and the index, and is never zero, also for an entry without data. The index is not stored with
+     * the entry, so the checksum stays valid if the entry is moved to another position.
      *
      * @return the checksum stored with the entry, or zero if checksums are not enabled or there is no entry
      * @see #computeChecksum()
