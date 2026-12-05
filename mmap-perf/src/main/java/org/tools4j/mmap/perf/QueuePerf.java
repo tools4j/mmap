@@ -221,6 +221,9 @@ public enum QueuePerf {
                     .prefillHeaderFiles(options.prefill().header())
                     .prefillPayloadFiles(options.prefill().payload()));
         }
+        if (options.checksums() != null) {
+            config.checksumMode(options.checksums());
+        }
         return new MmapPerfQueue(dir, config.toImmutableQueueConfig(), options.reader());
     }
 

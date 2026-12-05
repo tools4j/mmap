@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.tools4j.mmap.queue.config.ChecksumMode;
 
 import java.io.File;
 import java.io.IOException;
@@ -55,6 +56,7 @@ public class QueuePerfTest {
             "--queue mmap --map-ahead 5 --region-size 64k",
             "--queue mmap --prefill both --region-size 64k",
             "--queue mmap --prefill payload --strategy SyncMappingStrategy",
+            "--queue mmap --checksums on --senders 2",
             "--queue mmap --senders 2 --pin 0-3",
             "--queue mmap --pin --receivers 1",
             "--queue chronicle --senders 2 --receivers 2"
@@ -105,6 +107,9 @@ public class QueuePerfTest {
         assertThat(header).isEqualTo(PerfOptions.PrefillMode.HEADER);
         assertThat(header.header()).isTrue();
         assertThat(header.payload()).isFalse();
+        assertThat(defaults.checksums()).isNull();
+        assertThat(Objects.requireNonNull(PerfOptions.parse("--checksums", "On")).checksums())
+                .isEqualTo(ChecksumMode.ON);
 
         final PerfOptions options = Objects.requireNonNull(PerfOptions.parse("--queue", "Chronicle",
                 "--messages", "2_500k", "--warmup", "1_000", "--rate", "0", "--senders", "3", "--keep"));
@@ -140,6 +145,10 @@ public class QueuePerfTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
         assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--prefill", "both"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
+        assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--checksums", "on"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
+        assertThatThrownBy(() -> PerfOptions.parse("--checksums", "sometimes"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("must be one of");
         assertThatThrownBy(() -> PerfOptions.parse("--prefill", "all"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("must be one of");
         assertThatThrownBy(() -> PerfOptions.parse("--strategy", "SyncMappingStrategy", "--map-ahead", "4"))
