@@ -249,7 +249,7 @@ final class EntryIteratorImpl implements EntryIterator, Describable {
             if (!payload.moveTo(position, DynamicMapping.STRETCH_LENGTH)) {
                 throw payloadMoveException(iterator, appenderId, position);
             }
-            entry.wrap(payload.buffer(), index);
+            entry.wrap(payload.buffer(), index, mappings.checksums());
         }
 
         @Override

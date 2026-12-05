@@ -34,7 +34,8 @@ import static java.util.Objects.requireNonNull;
 /**
  * The {@link EntryHeader} of an entry, wrapping the payload buffer positioned at the entry start, where the data
  * length and the stored checksum precede the entry data. Reads are bounds checked against the buffer, so that an
- * unwrapped header, or a corrupt length, returns zeros instead of throwing or reading beyond the buffer.
+ * unwrapped header, or a corrupt length, returns zeros instead of throwing or reading beyond the buffer, as do the
+ * checksums of a queue without checksums.
  * <p>
  * Allocates an 8-byte direct buffer on creation, once per reader, for {@linkplain #checksum(int, long,
  * MutableMemoryBuffer, int) computing checksums} through the JIT compiler's intrinsic.
@@ -51,6 +52,7 @@ class EntryHeaderFlyweight implements EntryHeader {
     private final MutableMemoryBuffer indexBuffer = MemoryBuffers.allocateDirect(Long.BYTES);
     private MemoryBuffer buffer = MemoryBuffers.EMPTY;
     private long index = Index.NULL;
+    private boolean checksums;
 
     /**
      * Returns the checksum of the entry data, the CRC-32C of the data starting from the data length, so that it also
@@ -95,14 +97,16 @@ class EntryHeaderFlyweight implements EntryHeader {
         return checksum != 0 ? checksum : 1;
     }
 
-    void wrap(final MemoryBuffer buffer, final long index) {
+    void wrap(final MemoryBuffer buffer, final long index, final boolean checksums) {
         this.buffer = requireNonNull(buffer);
         this.index = index;
+        this.checksums = checksums;
     }
 
     void unwrap() {
         buffer = MemoryBuffers.EMPTY;
         index = Index.NULL;
+        checksums = false;
     }
 
     @Override
@@ -112,7 +116,7 @@ class EntryHeaderFlyweight implements EntryHeader {
 
     @Override
     public int storedChecksum() {
-        return valid(OFFSET_CHECKSUM, Integer.BYTES) ? buffer.getInt(OFFSET_CHECKSUM) : 0;
+        return checksums && valid(OFFSET_CHECKSUM, Integer.BYTES) ? buffer.getInt(OFFSET_CHECKSUM) : 0;
     }
 
     MemoryBuffer buffer() {
@@ -126,7 +130,7 @@ class EntryHeaderFlyweight implements EntryHeader {
     @Override
     public int computeChecksum() {
         final int length = length();
-        return index != Index.NULL && valid(OFFSET_PAYLOAD, length) ?
+        return checksums && index != Index.NULL && valid(OFFSET_PAYLOAD, length) ?
                 checksum(dataChecksum(buffer, length), index, indexBuffer, 0) : 0;
     }
 

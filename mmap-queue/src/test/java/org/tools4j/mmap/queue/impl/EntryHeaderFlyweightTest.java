@@ -49,7 +49,7 @@ class EntryHeaderFlyweightTest {
     @Test
     void storedChecksumMatchesComputedChecksumOfIntactEntry() {
         final int checksum = appendEntry("some entry data");
-        entryHeader.wrap(buffer, INDEX);
+        entryHeader.wrap(buffer, INDEX, true);
 
         assertEquals(INDEX, entryHeader.index());
         assertEquals("some entry data".length(), entryHeader.length());
@@ -62,16 +62,16 @@ class EntryHeaderFlyweightTest {
         final int checksum = appendEntry("some entry data");
 
         buffer.putByte(EntryHeaderFlyweight.OFFSET_PAYLOAD + 3, (byte) 'X');
-        entryHeader.wrap(buffer, INDEX);
+        entryHeader.wrap(buffer, INDEX, true);
         assertNotEquals(checksum, entryHeader.computeChecksum(), "corrupt data");
 
         appendEntry("some entry data");
         buffer.putInt(EntryHeaderFlyweight.OFFSET_LENGTH, "some entry".length());
-        entryHeader.wrap(buffer, INDEX);
+        entryHeader.wrap(buffer, INDEX, true);
         assertNotEquals(checksum, entryHeader.computeChecksum(), "corrupt length");
 
         appendEntry("some entry data");
-        entryHeader.wrap(buffer, OTHER_INDEX);
+        entryHeader.wrap(buffer, OTHER_INDEX, true);
         assertNotEquals(checksum, entryHeader.computeChecksum(), "header of another index pointing to the entry");
     }
 
@@ -93,10 +93,21 @@ class EntryHeaderFlyweightTest {
         indexBuffer.putLong(0, ZERO_CRC_INDEX);
         assertEquals(0, Checksums.crc32c(indexBuffer, 0, Long.BYTES), "CRC-32C of the index");
         for (final long index : new long[]{0, INDEX, ZERO_CRC_INDEX, Integer.MAX_VALUE, Index.MAX}) {
-            entryHeader.wrap(buffer, index);
+            entryHeader.wrap(buffer, index, true);
             assertEquals(0, entryHeader.storedChecksum());
             assertNotEquals(0, entryHeader.computeChecksum(), () -> "index " + index);
         }
+    }
+
+    @Test
+    void checksumsAreZeroWithoutChecksums() {
+        appendEntry("some entry data");
+        entryHeader.wrap(buffer, INDEX, false);
+
+        assertEquals(INDEX, entryHeader.index());
+        assertEquals("some entry data".length(), entryHeader.length());
+        assertEquals(0, entryHeader.storedChecksum());
+        assertEquals(0, entryHeader.computeChecksum());
     }
 
     @Test
@@ -108,7 +119,7 @@ class EntryHeaderFlyweightTest {
         assertEquals(0, entryHeader.computeChecksum());
 
         buffer.putInt(EntryHeaderFlyweight.OFFSET_LENGTH, Integer.MAX_VALUE);
-        entryHeader.wrap(buffer, INDEX);
+        entryHeader.wrap(buffer, INDEX, true);
         assertEquals(0, entryHeader.computeChecksum(), "length beyond buffer");
     }
 

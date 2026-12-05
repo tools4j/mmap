@@ -26,6 +26,7 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.core.internal.FileChannelLock;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.api.ReadWriteOpenMode;
+import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
 import java.io.File;
@@ -44,7 +45,7 @@ import java.nio.charset.StandardCharsets;
  *          0     8  magic, the ASCII bytes "t4jmmapq"
  *          8     4  format version
  *         12     4  flags: bit 0 expand header file, bit 1 expand payload files, bit 2 roll header file,
- *                   bit 3 roll payload files
+ *                   bit 3 roll payload files, bit 4 checksums; other bits zero
  *         16     4  header region size
  *         20     4  payload region size
  *         24     8  min header file size
@@ -84,6 +85,8 @@ enum QueueMetaFile {
     private static final int EXPAND_PAYLOAD_FILES_FLAG = 1 << 1;
     private static final int ROLL_HEADER_FILE_FLAG = 1 << 2;
     private static final int ROLL_PAYLOAD_FILES_FLAG = 1 << 3;
+    private static final int CHECKSUMS_FLAG = 1 << 4;
+    private static final int ALL_FLAGS = (CHECKSUMS_FLAG << 1) - 1;
 
     /**
      * Reads the queue layout from the given meta file, if it exists and is complete.
@@ -201,6 +204,10 @@ enum QueueMetaFile {
             throw invalidLength(file, length);
         }
         final int flags = buffer.getInt(FLAGS_OFFSET);
+        if ((flags & ~ALL_FLAGS) != 0) {
+            throw new IllegalStateException("Unknown flags 0x" + Integer.toHexString(flags & ~ALL_FLAGS) +
+                    " in queue meta file: " + file);
+        }
         return new QueueLayoutConfigImpl(
                 buffer.getInt(HEADER_REGION_SIZE_OFFSET),
                 buffer.getInt(PAYLOAD_REGION_SIZE_OFFSET),
@@ -212,7 +219,8 @@ enum QueueMetaFile {
                 (flags & EXPAND_HEADER_FILE_FLAG) != 0,
                 (flags & EXPAND_PAYLOAD_FILES_FLAG) != 0,
                 (flags & ROLL_HEADER_FILE_FLAG) != 0,
-                (flags & ROLL_PAYLOAD_FILES_FLAG) != 0);
+                (flags & ROLL_PAYLOAD_FILES_FLAG) != 0,
+                (flags & CHECKSUMS_FLAG) != 0 ? ChecksumMode.ON : ChecksumMode.OFF);
     }
 
     private static IllegalStateException invalidLength(final File file, final long length) {
@@ -248,6 +256,7 @@ enum QueueMetaFile {
         return (layout.expandHeaderFile() ? EXPAND_HEADER_FILE_FLAG : 0)
                 | (layout.expandPayloadFiles() ? EXPAND_PAYLOAD_FILES_FLAG : 0)
                 | (layout.rollHeaderFile() ? ROLL_HEADER_FILE_FLAG : 0)
-                | (layout.rollPayloadFiles() ? ROLL_PAYLOAD_FILES_FLAG : 0);
+                | (layout.rollPayloadFiles() ? ROLL_PAYLOAD_FILES_FLAG : 0)
+                | (layout.checksumMode() == ChecksumMode.ON ? CHECKSUMS_FLAG : 0);
     }
 }

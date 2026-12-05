@@ -427,6 +427,17 @@ class QueueConfigurationsTest {
     }
 
     @Test
+    void checksumModePropertyIsParsedAndValidated() {
+        assertEquals(QueueConfigurations.CHECKSUMS_DEFAULT, QueueConfigurations.defaultChecksumMode());
+        for (final ChecksumMode mode : ChecksumMode.values()) {
+            setProperty(QueueConfigurations.CHECKSUMS_PROPERTY, mode);
+            assertEquals(mode, QueueConfigurations.defaultChecksumMode());
+        }
+        setProperty(QueueConfigurations.CHECKSUMS_PROPERTY, "SOMETIMES");
+        assertThrows(IllegalArgumentException.class, QueueConfigurations::defaultChecksumMode);
+    }
+
+    @Test
     void mappingStrategyEnumMapsToMappingStrategyConfigDefaults() {
         assertSame(MappingStrategyConfig.getDefaultSync(), MappingStrategy.SyncMappingStrategy.mappingStrategyConfig());
         assertSame(MappingStrategyConfig.getDefaultSyncWithAsyncUnmapping(),

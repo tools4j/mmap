@@ -188,6 +188,16 @@ public enum QueueConfigurations {
      * {@value #ROLL_PAYLOAD_FILES_PROPERTY} is not set.
      */
     public static final boolean ROLL_PAYLOAD_FILES_DEFAULT = true;
+    /**
+     * Name of the system property to override the default {@linkplain QueueLayoutConfig#checksumMode() checksum
+     * mode}, with the name of a {@link ChecksumMode}: {@code ON}, {@code OFF} or {@code AUTO}.
+     */
+    public static final String CHECKSUMS_PROPERTY = "mmap.queue.checksums";
+    /**
+     * The default {@linkplain QueueLayoutConfig#checksumMode() checksum mode}, used if system property
+     * {@value #CHECKSUMS_PROPERTY} is not set.
+     */
+    public static final ChecksumMode CHECKSUMS_DEFAULT = ChecksumMode.AUTO;
 
     /**
      * Name of the system property to override the default
@@ -660,6 +670,17 @@ public enum QueueConfigurations {
      */
     public static boolean defaultRollPayloadFiles() {
         return booleanProperty(ROLL_PAYLOAD_FILES_PROPERTY, ROLL_PAYLOAD_FILES_DEFAULT);
+    }
+
+    /**
+     * Returns the default {@linkplain QueueLayoutConfig#checksumMode() checksum mode}.
+     *
+     * @return the checksum mode named by system property {@value #CHECKSUMS_PROPERTY} if set, and
+     *         {@link #CHECKSUMS_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a {@link ChecksumMode} constant name
+     */
+    public static ChecksumMode defaultChecksumMode() {
+        return enumProperty(CHECKSUMS_PROPERTY, ChecksumMode.class, CHECKSUMS_DEFAULT);
     }
 
 

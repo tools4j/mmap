@@ -23,6 +23,7 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
@@ -53,6 +54,7 @@ enum QueueLayoutConfigs {
                 layout.expandPayloadFiles(),
                 layout.rollHeaderFile(),
                 layout.rollPayloadFiles(),
+                layout.checksumMode(),
                 config.appenderConfig(),
                 config.pollerConfig(),
                 config.entryReaderConfig(),
@@ -84,6 +86,10 @@ enum QueueLayoutConfigs {
         diffs = appendDiff(diffs, "expandPayloadFiles", layout.expandPayloadFiles(), config.expandPayloadFiles());
         diffs = appendDiff(diffs, "rollHeaderFile", layout.rollHeaderFile(), config.rollHeaderFile());
         diffs = appendDiff(diffs, "rollPayloadFiles", layout.rollPayloadFiles(), config.rollPayloadFiles());
+        if (config.checksumMode() != ChecksumMode.AUTO) {//the layout has it resolved
+            diffs = appendDiff(diffs, "checksums", layout.checksumMode() == ChecksumMode.ON,
+                    config.checksumMode() == ChecksumMode.ON);
+        }
         return diffs;
     }
 

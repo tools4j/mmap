@@ -27,11 +27,13 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.config.CoreConfigurations;
 import org.tools4j.mmap.queue.config.AppenderConfig;
+import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.ReaderConfig;
 
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultChecksumMode;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultExpandHeaderFile;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultExpandPayloadFiles;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultHeaderRegionSize;
@@ -114,6 +116,11 @@ public enum QueueConfigDefaults implements QueueConfig {
     }
 
     @Override
+    public ChecksumMode checksumMode() {
+        return defaultChecksumMode();
+    }
+
+    @Override
     public AppenderConfig appenderConfig() {
         return APPENDER_CONFIG_DEFAULTS;
     }
@@ -168,6 +175,7 @@ public enum QueueConfigDefaults implements QueueConfig {
                 "|expandPayloadFiles=" + expandPayloadFiles() +
                 "|rollHeaderFile=" + rollHeaderFile() +
                 "|rollPayloadFiles=" + rollPayloadFiles() +
+                "|checksumMode=" + checksumMode() +
                 "|appenderConfig={" + appenderConfig() + "}" +
                 "|pollerConfig={" + pollerConfig() + "}" +
                 "|entryReaderConfig={" + entryReaderConfig() + "}" +

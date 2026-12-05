@@ -49,6 +49,7 @@ import org.tools4j.mmap.queue.api.Move;
 import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.ReadingContext;
+import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.MappingStrategy;
 import org.tools4j.mmap.queue.config.QueueConfig;
 
@@ -123,7 +124,8 @@ class AppenderTest {
     @Test
     void appendedEntriesHaveChecksumsMatchingForAllReaders() {
         final List<String> entries = List.of("", "a", "checksum", "", "an entry of 8 bytes plus a few more");
-        try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile())) {
+        try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE,
+                QueueConfig.configure().checksumMode(ChecksumMode.ON))) {
             try (final Appender appender = queue.createAppender()) {
                 entries.forEach(entry -> append(appender, entry));
             }
@@ -156,6 +158,36 @@ class AppenderTest {
                 try (final ReadingContext entry = reader.reading(index)) {
                     assertEquals(polled.get(index), entry.storedChecksum(), "index " + index);
                     assertEquals(polled.get(index), entry.computeChecksum(), "index " + index);
+                }
+            }
+        }
+    }
+
+    @Test
+    void appendedEntriesHaveNoChecksumsWithChecksumsOff() {
+        try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE,
+                QueueConfig.configure().checksumMode(ChecksumMode.OFF))) {
+            try (final Appender appender = queue.createAppender()) {
+                append(appender, "");
+                append(appender, "no checksum");
+            }
+            final List<Integer> checksums = new ArrayList<>();
+            try (final Poller poller = queue.createPoller()) {
+                while (poller.poll((header, buffer, offset, length) -> {
+                    checksums.add(header.storedChecksum());
+                    checksums.add(header.computeChecksum());
+                    //the stored checksum is zero, not only reported as zero
+                    checksums.add(buffer.getInt(offset - Integer.BYTES));
+                    return Move.NEXT;
+                }) == Poller.ENTRY_POLLED) {
+                    //poll all
+                }
+            }
+            assertEquals(List.of(0, 0, 0, 0, 0, 0), checksums);
+            try (final IterableContext context = queue.createEntryIterator().readingFromFirst()) {
+                for (final Entry entry : context) {
+                    assertEquals(0, entry.storedChecksum(), "index " + entry.index());
+                    assertEquals(0, entry.computeChecksum(), "index " + entry.index());
                 }
             }
         }

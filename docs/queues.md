@@ -46,6 +46,20 @@ property `mmap.queue.payloadOverlapSize`, or `QueueConfigurator.payloadOverlapSi
 size unless set explicitly, and a positive multiple of 4096 up to the payload region size. Payload files are
 physically larger than the max payload file size by the overlap size.
 
+## Checksums
+With checksums, the appender stores a CRC-32C with each entry: of the data length and data, continued with the entry
+index, which is not stored, so that it also detects an entry header pointing to the payload of another entry. Readers
+don't verify entries themselves: `EntryHeader.storedChecksum()` returns the stored checksum, and
+`EntryHeader.computeChecksum()` computes it from the entry as stored now; they differ if the entry is corrupt. Without
+checksums, both return 0. Computing the checksum reads the entry data once more when appending, using the JVM's CRC
+intrinsics.
+
+Whether entries have checksums is part of the queue layout, stored when the queue is created: `ChecksumMode` `ON`,
+`OFF` or `AUTO` (system property `mmap.queue.checksums`, or `QueueConfigurator.checksumMode(..)`). The default `AUTO`
+is meant to follow whether the queue syncs its entries to disk, as checksums detect almost nothing otherwise; as queues
+don't sync their entries yet, it is currently off. `Queue.layout().checksumMode()` returns the stored mode, `ON` or
+`OFF`.
+
 ## Quick example
 ```java
 try (Queue queue = Queue.open(new File("/tmp/myQueue"))) {

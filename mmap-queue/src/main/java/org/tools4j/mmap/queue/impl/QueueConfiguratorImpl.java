@@ -30,6 +30,7 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfigurator;
 import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.AppenderConfigurator;
+import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.IndexReaderConfigurator;
 import org.tools4j.mmap.queue.config.MappingStrategy;
@@ -71,6 +72,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
     private Boolean expandPayloadFiles;
     private Boolean rollHeaderFile;
     private Boolean rollPayloadFiles;
+    private ChecksumMode checksumMode;
     private AppenderConfig appenderConfig;
     private ReaderConfig pollerConfig;
     private ReaderConfig entryReaderConfig;
@@ -102,6 +104,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
         expandPayloadFiles = null;
         rollHeaderFile = null;
         rollPayloadFiles = null;
+        checksumMode = null;
         appenderConfig = null;
         pollerConfig = null;
         entryReaderConfig = null;
@@ -314,6 +317,20 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
     @Override
     public QueueConfigurator rollPayloadFiles(final boolean rollPayloadFiles) {
         this.rollPayloadFiles = rollPayloadFiles;
+        return this;
+    }
+
+    @Override
+    public ChecksumMode checksumMode() {
+        if (checksumMode == null) {
+            checksumMode = defaults.checksumMode();
+        }
+        return checksumMode;
+    }
+
+    @Override
+    public QueueConfigurator checksumMode(final ChecksumMode checksumMode) {
+        this.checksumMode = requireNonNull(checksumMode);
         return this;
     }
 
@@ -585,6 +602,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
                 "|expandPayloadFiles=" + expandPayloadFiles +
                 "|rollHeaderFile=" + rollHeaderFile +
                 "|rollPayloadFiles=" + rollPayloadFiles +
+                "|checksumMode=" + checksumMode +
                 "|appenderConfig={" + appenderConfig + "}" +
                 "|pollerConfig={" + pollerConfig + "}" +
                 "|entryReaderConfig={" + entryReaderConfig + "}" +

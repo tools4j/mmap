@@ -122,7 +122,7 @@ final class PollerImpl implements Poller, Describable {
                 return result;
             }
             header = entryHeader;
-            header.wrap(payloadBuffer(), currentIndex);
+            header.wrap(payloadBuffer(), currentIndex, mappings.checksums());
             final int length = header.length();
             result = HANDLER_ERROR;
             moveNext = entryHandler.onEntry(header, header.buffer(), EntryHeaderFlyweight.OFFSET_PAYLOAD, length);

@@ -30,6 +30,7 @@ import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.api.PreAccessHook;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingConfigurator;
+import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 
 import java.io.File;
@@ -70,6 +71,7 @@ final class EagerReaderMappings implements ReaderMappings {
     /** Payload mappings by appender ID, created on first access */
     private final DynamicMapping[] payloadMappings = new DynamicMapping[Headers.MAX_APPENDERS];
     private final IntFunction<DynamicMapping> payloadMappingFactory;
+    private final boolean checksums;
 
     /**
      * Constructor with queue configuration in effect and mapping configuration functions.
@@ -94,6 +96,12 @@ final class EagerReaderMappings implements ReaderMappings {
         this.header = Mappings.dynamicMapping(queueFiles.headerFile(), OpenMode.READ_ONLY_LAZY, validatingHeaderConfig);
         this.payloadMappingFactory = appenderId -> Mappings.dynamicMapping(queueFiles.payloadFile(appenderId),
                 OpenMode.READ_ONLY, payloadConfig.apply(queueConfig));
+        this.checksums = queueConfig.checksumMode() == ChecksumMode.ON;
+    }
+
+    @Override
+    public boolean checksums() {
+        return checksums;
     }
 
     @Override
