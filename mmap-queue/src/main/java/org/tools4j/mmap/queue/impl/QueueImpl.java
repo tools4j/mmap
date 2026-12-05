@@ -118,13 +118,18 @@ public final class QueueImpl implements Queue, Describable {
             final AppenderIdPool pool = new AppenderIdPool(files.idPoolFile(), writerConfig.maxAppenders(), lifecycleListener,
                     errorListener);
             this.idPool = pool;
-            this.appenderFactory = factory((appenderConfig, onClose) -> new AppenderImpl(
-                    queueNameIfNotClosed(),
-                    AppenderMappings.create(files, pool, writerConfig, appenderConfig),
-                    writerConfig,
-                    onClose,
-                    lifecycleListener
-            ));
+            this.appenderFactory = factory((appenderConfig, onClose) -> {
+                final String queueName = queueNameIfNotClosed();
+                final AppenderMappings mappings = AppenderMappings.create(files, pool, writerConfig, appenderConfig);
+                final QueueLayoutConfig layout;
+                try {
+                    layout = currentLayout();
+                } catch (final Throwable t) {
+                    Closeables.closeOnFailure(mappings, t);
+                    throw t;
+                }
+                return new AppenderImpl(queueName, mappings, layout, onClose, lifecycleListener);
+            });
         }
         lifecycleListener.onOpened(this);
     }
@@ -169,6 +174,21 @@ public final class QueueImpl implements Queue, Describable {
                 yield QueueMetaFile.open(files, openMode, config);
             }
         };
+    }
+
+    /**
+     * Reads the layout of the queue from its meta file for a new appender, after the appender acquired its ID: a
+     * {@link org.tools4j.mmap.queue.api.QueueAdmin QueueAdmin} changes the checksum mode only while it holds all IDs,
+     * so that appenders created after the change use the new mode, also in queue instances opened before it. Reading
+     * allocates, once per appender.
+     */
+    private QueueLayoutConfig currentLayout() {
+        final QueueLayoutConfig layout = QueueMetaFile.read(files.metaFile());
+        if (layout == null) {
+            throw new IllegalStateException("Queue meta file of queue " + files.queueName() + " is missing: " +
+                    files.metaFile());
+        }
+        return layout;
     }
 
     @Override

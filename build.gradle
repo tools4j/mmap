@@ -423,6 +423,18 @@ project(':mmap-mapping') {
 }
 
 project(':mmap-queue') {
+    //the command line tool mmap-admin, administering existing queues: run from source with
+    //./gradlew :mmap-queue:run --args='<queue-dir> info', or from installDist's or distZip's bin/mmap-admin; the
+    //library jar is unchanged, the tool's package is not exported to OSGi
+    apply plugin: 'application'
+
+    application {
+        applicationName = 'mmap-admin'
+        mainClass = 'org.tools4j.mmap.queue.tool.QueueAdminTool'
+        applicationDefaultJvmArgs = ['--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED',
+                                     '--enable-native-access=ALL-UNNAMED']
+    }
+
     dependencies {
         api project(':mmap-mapping')
 
@@ -441,7 +453,7 @@ project(':mmap-queue') {
                 Implementation-Title:   mmap
                 Implementation-Vendor:  tools4j.org
                 Implementation-Version: ${projVersion}
-                -exportcontents: org.tools4j.mmap, org.tools4j.mmap.*
+                -exportcontents: !org.tools4j.mmap.queue.tool, org.tools4j.mmap, org.tools4j.mmap.*
                 # Suppress headers that reduce reproducibility.
                 -reproducible: true
                 -noextraheaders: true
@@ -453,6 +465,16 @@ project(':mmap-queue') {
         publishToMavenCentral()
         signAllPublications()
         pom(projectPom)
+    }
+
+    //the distribution of the command line tool, ready to run with its dependencies, published next to the jar as
+    //mmap-queue-<version>-admin.zip
+    publishing {
+        publications.withType(MavenPublication).configureEach {
+            artifact(distZip) {
+                classifier = 'admin'
+            }
+        }
     }
 }
 
