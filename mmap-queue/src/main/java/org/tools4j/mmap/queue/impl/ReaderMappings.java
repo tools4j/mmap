@@ -60,6 +60,14 @@ interface ReaderMappings extends Closeable {
     DynamicMapping payload(int appenderId);
 
     /**
+     * Returns true if the entries of the queue have checksums, as defined by its layout. Must only be invoked after
+     * reading a header with a non-null {@link #header()} mapping.
+     *
+     * @return true if checksums are stored with the entries
+     */
+    boolean checksums();
+
+    /**
      * Factory method for reader mappings of pollers, entry readers and entry iterators.
      *
      * @param queueFiles   the queue files

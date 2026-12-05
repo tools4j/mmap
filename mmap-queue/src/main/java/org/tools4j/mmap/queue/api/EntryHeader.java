@@ -69,8 +69,8 @@ public interface EntryHeader {
      * <p>
      * Computing the checksum reads all entry data, using the JVM's CRC intrinsics.
      *
-     * @return the computed checksum of the entry data, or zero if there is no entry or its stored data length is
-     *         invalid
+     * @return the computed checksum of the entry data, or zero if checksums are not enabled, there is no entry or its
+     *         stored data length is invalid
      */
     int computeChecksum();
 }

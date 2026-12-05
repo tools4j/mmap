@@ -37,6 +37,7 @@ import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.AppendingContext;
 import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.Index;
+import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
 import java.nio.ByteBuffer;
@@ -58,6 +59,7 @@ final class AppenderImpl implements Appender, Describable {
     private final AppendingContextImpl context;
     private final int safeEntryLength;
     private final int maxEntryLength;
+    private final boolean checksums;
     private final Runnable onClose;
     private final LifecycleListener lifecycleListener;
     private long endIndex;
@@ -75,6 +77,7 @@ final class AppenderImpl implements Appender, Describable {
             this.payload = requireNonNull(mappings.payload());
             this.safeEntryLength = layout.safeEntryLength();
             this.maxEntryLength = layout.maxEntryLength();
+            this.checksums = layout.checksumMode() == ChecksumMode.ON;
             this.context = new AppendingContextImpl(this);
             this.onClose = requireNonNull(onClose);
             this.lifecycleListener = requireNonNull(lifecycleListener);
@@ -231,15 +234,15 @@ final class AppenderImpl implements Appender, Describable {
     }
 
     /**
-     * Writes the entry header with the checksum for the index to claim: the entry is published by the CAS claiming the
-     * index, so the header can be rewritten for every index tried, and the plain writes are visible to readers
-     * acquiring the header word. The 8 header bytes hold the index while it is checksummed.
+     * Writes the entry header with the checksum for the index to claim, or zero without checksums: the entry is
+     * published by the CAS claiming the index, so the header can be rewritten for every index tried, and the plain
+     * writes are visible to readers acquiring the header word. The 8 header bytes hold the index while it is
+     * checksummed.
      */
-    private static void putEntryHeader(final MutableMemoryBuffer payload, final int length, final int dataChecksum,
-                                       final long index) {
-        //TODO skip the checksum if checksums are disabled
-        final int checksum = EntryHeaderFlyweight.checksum(dataChecksum, index, payload,
-                EntryHeaderFlyweight.OFFSET_LENGTH);
+    private void putEntryHeader(final MutableMemoryBuffer payload, final int length, final int dataChecksum,
+                                final long index) {
+        final int checksum = checksums ? EntryHeaderFlyweight.checksum(dataChecksum, index, payload,
+                EntryHeaderFlyweight.OFFSET_LENGTH) : 0;
         payload.putInt(EntryHeaderFlyweight.OFFSET_LENGTH, length);
         payload.putInt(EntryHeaderFlyweight.OFFSET_CHECKSUM, checksum);
     }
@@ -357,8 +360,7 @@ final class AppenderImpl implements Appender, Describable {
             final DynamicMutableMapping pld = payload;
             final MutableMemoryBuffer buffer = pld.buffer();
             final long headerValue = Headers.header(appender.appenderId, pld.position());
-            //TODO skip if checksums are disabled
-            final int dataChecksum = EntryHeaderFlyweight.dataChecksum(buffer, length);
+            final int dataChecksum = appender.checksums ? EntryHeaderFlyweight.dataChecksum(buffer, length) : 0;
             return appender.appendEntry(headerValue, length, dataChecksum);
         }
 

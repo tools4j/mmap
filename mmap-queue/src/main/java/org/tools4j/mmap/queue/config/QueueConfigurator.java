@@ -160,6 +160,16 @@ public interface QueueConfigurator extends QueueConfig {
     QueueConfigurator rollPayloadFiles(boolean rollPayloadFiles);
 
     /**
+     * Sets whether appenders store a checksum with each entry, see {@link QueueLayoutConfig#checksumMode()}. It is
+     * part of the queue layout, used only when the queue is created, which resolves {@link ChecksumMode#AUTO AUTO};
+     * an existing queue uses its stored layout.
+     *
+     * @param checksumMode the checksum mode
+     * @return this configurator for method chaining
+     */
+    QueueConfigurator checksumMode(ChecksumMode checksumMode);
+
+    /**
      * Sets the maximum number of header files kept open at once by all appenders and readers if the header file is
      * rolled.
      *

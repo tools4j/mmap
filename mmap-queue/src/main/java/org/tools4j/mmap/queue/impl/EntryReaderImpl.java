@@ -161,7 +161,7 @@ final class EntryReaderImpl implements EntryReader, Describable {
                 throw payloadMoveException(reader, appenderId, position);
             }
             final long actualIndex = index != Index.LAST ? index : Headers.indexForHeaderPosition(header.position());
-            entry.wrap(payload.buffer(), actualIndex);
+            entry.wrap(payload.buffer(), actualIndex, mappings.checksums());
         }
 
         @Override

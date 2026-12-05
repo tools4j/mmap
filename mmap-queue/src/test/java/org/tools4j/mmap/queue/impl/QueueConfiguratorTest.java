@@ -29,6 +29,7 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.IndexReaderConfig;
+import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.MappingStrategy;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
@@ -64,7 +65,7 @@ class QueueConfiguratorTest {
     /** Every value differs from the system defaults, and header from payload values */
     private static QueueConfig customDefaults() {
         return new QueueConfigImpl(5, FILE_SIZE, 2 * FILE_SIZE, 4 * FILE_SIZE, 8 * FILE_SIZE,
-                REGION_SIZE, 2 * REGION_SIZE, 4096, true, false, false, true,
+                REGION_SIZE, 2 * REGION_SIZE, 4096, true, false, false, true, ChecksumMode.ON,
                 new AppenderConfigImpl(STRATEGY_A, STRATEGY_B, 11, 12, 1, 2, true, true),
                 new ReaderConfigImpl(STRATEGY_A, STRATEGY_B, 21, 22),
                 new ReaderConfigImpl(STRATEGY_B, STRATEGY_A, 31, 32),
@@ -86,6 +87,7 @@ class QueueConfiguratorTest {
         assertEquals(expected.expandPayloadFiles(), actual.expandPayloadFiles(), "expandPayloadFiles");
         assertEquals(expected.rollHeaderFile(), actual.rollHeaderFile(), "rollHeaderFile");
         assertEquals(expected.rollPayloadFiles(), actual.rollPayloadFiles(), "rollPayloadFiles");
+        assertEquals(expected.checksumMode(), actual.checksumMode(), "checksumMode");
         assertEquals(expected.appenderConfig().toImmutableAppenderConfig(),
                 actual.appenderConfig().toImmutableAppenderConfig(), "appenderConfig");
         assertEquals(expected.pollerConfig().toImmutableReaderConfig(),
@@ -116,6 +118,7 @@ class QueueConfiguratorTest {
         assertEquals(QueueConfigurations.defaultExpandPayloadFiles(), config.expandPayloadFiles());
         assertEquals(QueueConfigurations.defaultRollHeaderFile(), config.rollHeaderFile());
         assertEquals(QueueConfigurations.defaultRollPayloadFiles(), config.rollPayloadFiles());
+        assertEquals(QueueConfigurations.defaultChecksumMode(), config.checksumMode());
         assertSame(APPENDER_CONFIG_DEFAULTS, config.appenderConfig());
         assertSame(POLLER_CONFIG_DEFAULTS, config.pollerConfig());
         assertSame(ENTRY_READER_CONFIG_DEFAULTS, config.entryReaderConfig());
@@ -154,6 +157,7 @@ class QueueConfiguratorTest {
                 .expandPayloadFiles(true)
                 .rollHeaderFile(true)
                 .rollPayloadFiles(false)
+                .checksumMode(ChecksumMode.OFF)
                 .appenderConfig(appenderConfig)
                 .pollerConfig(pollerConfig)
                 .entryReaderConfig(entryReaderConfig)
@@ -162,7 +166,7 @@ class QueueConfiguratorTest {
                 .lifecycleListener(LifecycleListener.NO_OP)
                 .errorListener(ErrorListener.NO_OP);
         assertQueueConfig(new QueueConfigImpl(7, 0, FILE_SIZE, 0, 2 * FILE_SIZE,
-                4 * REGION_SIZE, 8 * REGION_SIZE, 8192, false, true, true, false,
+                4 * REGION_SIZE, 8 * REGION_SIZE, 8192, false, true, true, false, ChecksumMode.OFF,
                 appenderConfig, pollerConfig, entryReaderConfig, entryIteratorConfig, indexReaderConfig,
                 LifecycleListener.NO_OP, ErrorListener.NO_OP), config);
         config.reset();

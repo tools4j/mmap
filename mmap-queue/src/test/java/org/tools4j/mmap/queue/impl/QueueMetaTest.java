@@ -33,7 +33,9 @@ import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Move;
 import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
+import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
+import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
 import java.io.File;
 import java.io.IOException;
@@ -77,6 +79,7 @@ class QueueMetaTest {
             .maxPayloadFileSize(4L * REGION_SIZE)
             .rollHeaderFile(true)
             .rollPayloadFiles(true)
+            .checksumMode(ChecksumMode.ON)
             .toImmutableQueueConfig();
 
     @TempDir
@@ -117,7 +120,8 @@ class QueueMetaTest {
                         "|expandHeaderFile=" + CREATOR_CONFIG.expandHeaderFile() +
                         "|expandPayloadFiles=" + CREATOR_CONFIG.expandPayloadFiles() +
                         "|rollHeaderFile=true" +
-                        "|rollPayloadFiles=true",
+                        "|rollPayloadFiles=true" +
+                        "|checksumMode=ON",
                 QueueLayoutConfigImpl.of(CREATOR_CONFIG).toString());
     }
 
@@ -233,6 +237,47 @@ class QueueMetaTest {
     }
 
     @Test
+    void unknownFlagIsRejected() throws IOException {
+        Queue.open(queueDir(), OpenMode.CREATE).close();
+        writeMetaBytes(12, ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 1 << 5).array());
+        final IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> Queue.open(queueDir(), OpenMode.READ_ONLY));
+        assertTrue(exception.getMessage().contains("Unknown flags 0x20"), exception.getMessage());
+    }
+
+    @Test
+    void checksumModeAutoIsStoredResolvedAndExistingLayoutWins() {
+        final File dir = queueDir();
+        Queue.open(dir, OpenMode.CREATE, QueueConfig.configure().checksumMode(ChecksumMode.AUTO)).close();
+        //AUTO is off as long as queues do not sync their entries
+        assertEquals(ChecksumMode.OFF, storedLayout().checksumMode());
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE,
+                QueueConfig.configure().checksumMode(ChecksumMode.ON))) {
+            assertEquals(ChecksumMode.OFF, queue.layout().checksumMode());
+        }
+        Queue.open(dir, OpenMode.RECREATE, QueueConfig.configure().checksumMode(ChecksumMode.ON)).close();
+        assertEquals(ChecksumMode.ON, storedLayout().checksumMode());
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY,
+                QueueConfig.configure().checksumMode(ChecksumMode.OFF))) {
+            assertEquals(ChecksumMode.ON, queue.layout().checksumMode());
+        }
+    }
+
+    @Test
+    void configuredAutoChecksumModeMatchesEitherLayout() {
+        final QueueLayoutConfig on = QueueLayoutConfigImpl.of(CREATOR_CONFIG);
+        assertNull(QueueLayoutConfigs.diff(on, QueueConfig.configure(CREATOR_CONFIG).checksumMode(ChecksumMode.AUTO)));
+        assertEquals("checksums=true (configured false)", String.valueOf(
+                QueueLayoutConfigs.diff(on, QueueConfig.configure(CREATOR_CONFIG).checksumMode(ChecksumMode.OFF))));
+    }
+
+    @Test
+    void layoutWithUnresolvedChecksumModeIsRejected() {
+        assertThrows(IllegalArgumentException.class, () -> new QueueLayoutConfigImpl(REGION_SIZE, REGION_SIZE,
+                PAYLOAD_OVERLAP_SIZE, 0, REGION_SIZE, 0, REGION_SIZE, true, true, true, true, ChecksumMode.AUTO));
+    }
+
+    @Test
     void invalidPayloadOverlapSizeIsRejected() throws IOException {
         Queue.open(queueDir(), OpenMode.CREATE).close();
         writeMetaBytes(56, new byte[Integer.BYTES]);
@@ -275,10 +320,11 @@ class QueueMetaTest {
 
     @Test
     void allFlagCombinationsRoundTrip() {
-        for (int flags = 0; flags < 16; flags++) {
+        for (int flags = 0; flags < 32; flags++) {
             final QueueLayoutConfigImpl layout = new QueueLayoutConfigImpl(REGION_SIZE, 2 * REGION_SIZE,
                     PAYLOAD_OVERLAP_SIZE, REGION_SIZE, 4L * REGION_SIZE, 2L * REGION_SIZE, 8L * REGION_SIZE,
-                    (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0);
+                    (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0,
+                    (flags & 16) != 0 ? ChecksumMode.ON : ChecksumMode.OFF);
             final File dir = tempDir.resolve("queue_" + flags).toFile();
             assertTrue(dir.mkdir());
             final QueueFiles files = new QueueFiles(dir);
@@ -299,6 +345,12 @@ class QueueMetaTest {
 
     private File metaFile() {
         return new QueueFiles(queueDir()).metaFile();
+    }
+
+    private QueueLayoutConfig storedLayout() {
+        final QueueLayoutConfig layout = QueueMetaFile.read(metaFile());
+        assertNotNull(layout);
+        return layout;
     }
 
     private void writeMetaBytes(final long position, final byte[] bytes) throws IOException {

@@ -80,6 +80,12 @@ final class LazyReaderMappings implements ReaderMappings {
     }
 
     @Override
+    public boolean checksums() {
+        assert delegate != null : "queue must exist";
+        return delegate.checksums();
+    }
+
+    @Override
     public boolean isClosed() {
         return closed;
     }

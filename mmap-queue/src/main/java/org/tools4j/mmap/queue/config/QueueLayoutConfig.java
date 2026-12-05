@@ -138,4 +138,13 @@ public interface QueueLayoutConfig {
      * @return true if payload files are rolled
      */
     boolean rollPayloadFiles();
+
+    /**
+     * Returns whether appenders store a checksum with each entry. In the layout of an existing queue it is
+     * {@link ChecksumMode#ON ON} or {@link ChecksumMode#OFF OFF}, as {@link ChecksumMode#AUTO AUTO} is resolved when
+     * the queue is created.
+     *
+     * @return the checksum mode
+     */
+    ChecksumMode checksumMode();
 }

@@ -23,9 +23,11 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
+import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFileSizes;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxFileSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMinFileSize;
@@ -48,6 +50,8 @@ import static org.tools4j.mmap.queue.impl.QueueValidations.validatePayloadOverla
  * @param expandPayloadFiles true if payload files are expanded
  * @param rollHeaderFile     true if the header file is rolled
  * @param rollPayloadFiles   true if payload files are rolled
+ * @param checksumMode       {@link ChecksumMode#ON ON} or {@link ChecksumMode#OFF OFF}, resolved when the queue was
+ *                           created
  */
 record QueueLayoutConfigImpl(int headerRegionSize,
                              int payloadRegionSize,
@@ -59,7 +63,8 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                              boolean expandHeaderFile,
                              boolean expandPayloadFiles,
                              boolean rollHeaderFile,
-                             boolean rollPayloadFiles) implements QueueLayoutConfig {
+                             boolean rollPayloadFiles,
+                             ChecksumMode checksumMode) implements QueueLayoutConfig {
 
     QueueLayoutConfigImpl {
         validateRegionSize(headerRegionSize);
@@ -71,8 +76,17 @@ record QueueLayoutConfigImpl(int headerRegionSize,
         validateMaxFileSize(maxPayloadFileSize);
         validateFileSizes(minHeaderFileSize, maxHeaderFileSize, expandHeaderFile, headerRegionSize);
         validateFileSizes(minPayloadFileSize, maxPayloadFileSize, expandPayloadFiles, payloadRegionSize);
+        if (requireNonNull(checksumMode) == ChecksumMode.AUTO) {
+            throw new IllegalArgumentException("Checksum mode of a queue layout must be resolved: " + checksumMode);
+        }
     }
 
+    /**
+     * Returns the layout of a queue created with the given configuration, with the checksum mode resolved.
+     *
+     * @param config the layout configuration of the queue to create
+     * @return the layout to store
+     */
     static QueueLayoutConfigImpl of(final QueueLayoutConfig config) {
         return new QueueLayoutConfigImpl(
                 config.headerRegionSize(),
@@ -85,7 +99,13 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                 config.expandHeaderFile(),
                 config.expandPayloadFiles(),
                 config.rollHeaderFile(),
-                config.rollPayloadFiles());
+                config.rollPayloadFiles(),
+                resolve(config.checksumMode()));
+    }
+
+    private static ChecksumMode resolve(final ChecksumMode checksumMode) {
+        //TODO AUTO: the resolved sync mode, once queues sync their entries
+        return checksumMode == ChecksumMode.AUTO ? ChecksumMode.OFF : checksumMode;
     }
 
     @Override
@@ -101,6 +121,7 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                 "|expandHeaderFile=" + expandHeaderFile +
                 "|expandPayloadFiles=" + expandPayloadFiles +
                 "|rollHeaderFile=" + rollHeaderFile +
-                "|rollPayloadFiles=" + rollPayloadFiles;
+                "|rollPayloadFiles=" + rollPayloadFiles +
+                "|checksumMode=" + checksumMode;
     }
 }
