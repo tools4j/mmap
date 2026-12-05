@@ -86,6 +86,7 @@ public final class MmapPerfQueue implements PerfQueue {
         sb.append("reader                : ").append(readerType == ReaderType.POLLER ? "poller" :
                 "continuous iterator").append('\n');
         ConfigPrinter.describeConfig(config, sb);
+        sb.append("checksums             : ").append(queue.layout().checksumMode()).append('\n');
     }
 
     @Override

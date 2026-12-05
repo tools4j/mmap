@@ -42,6 +42,7 @@ the latency percentiles of each receiver are printed after the first million (wa
 | `--map-ahead <n>`               | mmap regions to map ahead (async mapping strategies only)    | `4`                |
 | `--reader poller\|iterator`     | mmap only: receivers use a poller or continuous iterator     | `poller`           |
 | `--prefill <mode>`              | mmap only: prefill `none`, `header`, `payload` or `both`     | `none`             |
+| `--checksums <mode>`            | mmap only: store a checksum per message, `on`, `off`, `auto` | `auto` (now off)   |
 
 Run `--help` for all options. Other mmap settings can be passed as system properties (see `QueueConfigurations`), e.g.
 `java -Dmmap.queue.pollerHeaderRegionCacheSize=4 -jar mmap-perf/build/install/mmap-perf/lib/mmap-perf.jar --queue mmap`.
