@@ -178,7 +178,16 @@ enum QueueMetaFile {
         return layout;
     }
 
-    private static QueueLayoutConfig read(final File file, final FileChannel channel) throws IOException {
+    /**
+     * Reads the queue layout from the given channel of the meta file, which the caller has locked.
+     *
+     * @param file    the meta file, used in exceptions
+     * @param channel the channel of the meta file
+     * @return the queue layout, or null if the file is incomplete
+     * @throws IOException if reading fails
+     * @throws IllegalStateException if the file is not a queue meta file, or has an unsupported format version
+     */
+    static QueueLayoutConfig read(final File file, final FileChannel channel) throws IOException {
         final long length = channel.size();
         final ByteBuffer buffer = ByteBuffer.allocate(LENGTH).order(ByteOrder.LITTLE_ENDIAN);
         int read;
@@ -243,6 +252,24 @@ enum QueueMetaFile {
         writeFully(channel, buffer.position(Long.BYTES));
         channel.force(true);
         writeFully(channel, buffer.putLong(0, MAGIC).position(0).limit(Long.BYTES));
+        channel.force(true);
+    }
+
+    /**
+     * Rewrites the flags of the given layout to the given channel of an existing meta file, which the caller has
+     * locked exclusively, and forces them to disk: the flags are a 4-byte aligned value written in one piece, and all
+     * other values of the layout are unchanged.
+     *
+     * @param channel the channel of the meta file
+     * @param layout  the layout with the flags to write
+     * @throws IOException if writing fails
+     */
+    static void rewriteFlags(final FileChannel channel, final QueueLayoutConfig layout) throws IOException {
+        final ByteBuffer buffer = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        buffer.putInt(0, flags(layout));
+        while (buffer.hasRemaining()) {
+            channel.write(buffer, FLAGS_OFFSET + buffer.position());
+        }
         channel.force(true);
     }
 

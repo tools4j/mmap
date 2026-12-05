@@ -35,7 +35,7 @@ import static java.util.Objects.requireNonNull;
  * The {@link EntryHeader} of an entry, wrapping the payload buffer positioned at the entry start, where the data
  * length and the stored checksum precede the entry data. Reads are bounds checked against the buffer, so that an
  * unwrapped header, or a corrupt length, returns zeros instead of throwing or reading beyond the buffer, as do the
- * checksums of a queue without checksums.
+ * checksums of a queue without checksums; an entry with a corrupt length has no data.
  * <p>
  * Allocates an 8-byte direct buffer on creation, once per reader, for {@linkplain #checksum(int, long,
  * MutableMemoryBuffer, int) computing checksums} through the JIT compiler's intrinsic.
@@ -123,13 +123,22 @@ class EntryHeaderFlyweight implements EntryHeader {
         return buffer;
     }
 
+    /**
+     * Returns the data length, or zero if the stored length is invalid, negative or beyond the buffer: a corrupt entry
+     * is passed on as an entry without data, which fails checksum validation, rather than throwing.
+     */
     int length() {
+        final int length = storedLength();
+        return valid(OFFSET_PAYLOAD, length) ? length : 0;
+    }
+
+    private int storedLength() {
         return valid(OFFSET_LENGTH, Integer.BYTES) ? buffer.getInt(OFFSET_LENGTH) : 0;
     }
 
     @Override
     public int computeChecksum() {
-        final int length = length();
+        final int length = storedLength();
         return checksums && index != Index.NULL && valid(OFFSET_PAYLOAD, length) ?
                 checksum(dataChecksum(buffer, length), index, indexBuffer, 0) : 0;
     }
@@ -147,7 +156,7 @@ class EntryHeaderFlyweight implements EntryHeader {
     String toString(final String prefix) {
         return prefix +
                 "index=" + index +
-                "|length=" + length() +
+                "|length=" + storedLength() +
                 "|checksum=" + storedChecksum();
     }
 }
