@@ -23,82 +23,110 @@
  */
 package org.tools4j.mmap.queue.api;
 
-import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.impl.QueueAdminImpl;
 
 import java.io.File;
+import java.util.function.LongConsumer;
 
 /**
- * Offline administration of an existing queue, for instance to switch its
- * {@linkplain org.tools4j.mmap.queue.config.ChecksumMode checksums} on or off.
+ * Administration of an existing queue, for instance to validate its
+ * {@linkplain org.tools4j.mmap.queue.config.ChecksumMode checksums} or to switch them on or off.
  * <p>
- * A queue admin has exclusive access to the queue while it is open: it holds the lock of the queue's meta file, so
- * that opening the queue waits until the admin is closed, and it claims all appender IDs, so that no appender can be
- * created. Opening the admin fails if an appender holds an ID, unless forced, which is meant for IDs held by
- * appenders of processes that crashed without releasing them; closing the admin releases all IDs, also the IDs it
- * forced. Appenders created after the admin is closed use its changes, also in queue instances opened before; the
+ * Each operation takes the access it needs only while it runs. Operations that read the queue, such as
+ * {@link #validateChecksums(LongConsumer)}, need no exclusive access, also while appenders are running, as readers see
+ * complete entries only. Operations that change the queue, such as {@link #enableChecksums()}, have exclusive access
+ * while they run: they hold the lock of the queue's meta file, so that opening the queue waits until they are done,
+ * and they claim all appender IDs, so that no appender can be created, releasing them when done. They fail if an
+ * appender holds an ID; IDs held by appenders of processes that crashed without releasing them are released with
+ * {@link #releaseAllAppenderIds()}. Appenders created after a change use it, also in queue instances opened before; the
  * {@linkplain Queue#layout() layout} and readers of such instances keep the previous checksum mode, so close and
  * reopen them, or open them after the change.
  * <p>
- * Validating the checksums needs no admin: readers see complete entries only, also while appenders are running, so
- * an {@link EntryIterator} comparing each entry's {@linkplain EntryHeader#storedChecksum() stored} and
- * {@linkplain EntryHeader#computeChecksum() computed} checksum validates a queue opened read-only.
- * <p>
- * A queue admin is not thread-safe.
+ * A queue admin holds no resources between operations. It is not thread-safe.
  */
-public interface QueueAdmin extends Closeable {
+public interface QueueAdmin {
     /**
-     * Returns the layout of the queue, reflecting the changes of this admin.
+     * Reads the layout of the queue as stored now.
      *
      * @return the queue layout
+     * @throws IllegalArgumentException if the queue no longer exists
      */
     QueueLayoutConfig layout();
 
     /**
-     * Switches checksums on: computes and stores the checksum of every entry, syncs the payload files to disk and
-     * then sets the checksum mode of the layout to {@link org.tools4j.mmap.queue.config.ChecksumMode#ON ON}, so that
-     * the queue is consistent if this is interrupted, and calling it again completes it. Does nothing if checksums
-     * are on already.
+     * Returns the number of entries of the queue, those appended so far.
+     *
+     * @return the number of entries
+     * @throws IllegalArgumentException if the queue no longer exists
+     */
+    long size();
+
+    /**
+     * Validates the checksums of the entries appended so far, also while appenders are running: compares the checksum
+     * stored with each entry with the checksum computed from the entry as stored now, see
+     * {@link EntryHeader#computeChecksum()}, and passes the index of each entry whose checksums differ to the given
+     * consumer, in index order.
+     *
+     * @param invalidEntries receives the index of each invalid entry
+     * @return the number of entries validated
+     * @throws IllegalArgumentException if the queue no longer exists
+     * @throws IllegalStateException    if checksums are off
+     */
+    long validateChecksums(LongConsumer invalidEntries);
+
+    /**
+     * Switches checksums on, with exclusive access: computes and stores the checksum of every entry, syncs the payload
+     * files to disk and then sets the checksum mode of the layout to
+     * {@link org.tools4j.mmap.queue.config.ChecksumMode#ON ON}, so that the queue is consistent if this is
+     * interrupted, and calling it again completes it. Does nothing if checksums are on already.
      *
      * @return the number of entries checksummed, zero if checksums were on already
-     * @throws IllegalStateException if this admin is closed, or an entry has an invalid length
+     * @throws IllegalArgumentException if the queue no longer exists
+     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or an
+     *                                  entry has an invalid length
      */
     long enableChecksums();
 
     /**
-     * Switches checksums off, setting the checksum mode of the layout to
+     * Switches checksums off, with exclusive access, setting the checksum mode of the layout to
      * {@link org.tools4j.mmap.queue.config.ChecksumMode#OFF OFF}; the checksums stored with existing entries are
      * ignored from then on. Does nothing if checksums are off already.
      *
-     * @throws IllegalStateException if this admin is closed
+     * @throws IllegalArgumentException if the queue no longer exists
+     * @throws IllegalStateException    if appender IDs are held, or the queue's meta file cannot be locked in time
      */
     void disableChecksums();
 
     /**
-     * Opens the admin of the queue stored in the given directory, failing if an appender of the queue is open.
+     * Releases all appender IDs that are held, for appenders of processes that crashed without releasing them: the ID
+     * of a crashed appender stays held, so that the queue has one appender less, and the operations changing the queue
+     * fail. Only release the IDs if no appender of the queue is running: an ID released under a running appender is
+     * acquired again by the next appender, and the two appenders corrupt the queue by writing to the same payload file.
      *
-     * @param directory the queue directory
-     * @return a new queue admin, to be closed after use
-     * @throws IllegalArgumentException if the queue does not exist
-     * @throws IllegalStateException    if appender IDs are held, or the queue's meta file cannot be locked in time
+     * @return the IDs released, in ascending order, empty if none were held
+     * @throws IllegalArgumentException if the queue no longer exists
      */
-    static QueueAdmin open(final File directory) {
-        return open(directory, false);
-    }
+    int[] releaseAllAppenderIds();
 
     /**
-     * Opens the admin of the queue stored in the given directory.
+     * Releases those of the given appender IDs that are held, for appenders of processes that crashed without releasing
+     * them. Only release the IDs of appenders that are no longer running, see {@link #releaseAllAppenderIds()}.
+     *
+     * @param ids the appender IDs, each in {@code [0, 255]}
+     * @return the IDs released, in the given order, without those that were not held
+     * @throws IllegalArgumentException if the queue no longer exists, or an ID is invalid, releasing none
+     */
+    int[] releaseAppenderIds(int... ids);
+
+    /**
+     * Returns the admin of the queue stored in the given directory.
      *
      * @param directory the queue directory
-     * @param force     true to claim appender IDs held by appenders that are known to be no longer running, e.g.
-     *                  after a crash; claiming the ID of a running appender corrupts the queue
-     * @return a new queue admin, to be closed after use
+     * @return a queue admin
      * @throws IllegalArgumentException if the queue does not exist
-     * @throws IllegalStateException    if appender IDs are held and not forced, or the queue's meta file cannot be
-     *                                  locked in time
      */
-    static QueueAdmin open(final File directory, final boolean force) {
-        return new QueueAdminImpl(directory, force);
+    static QueueAdmin of(final File directory) {
+        return new QueueAdminImpl(directory);
     }
 }

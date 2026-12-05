@@ -23,8 +23,6 @@
  */
 package org.tools4j.mmap.queue.impl;
 
-import org.tools4j.mmap.core.base.Describable;
-import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
@@ -37,8 +35,13 @@ import org.tools4j.mmap.mapping.api.Mappings;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.queue.api.Entry;
 import org.tools4j.mmap.queue.api.EntryHeader;
+import org.tools4j.mmap.queue.api.EntryIterator;
 import org.tools4j.mmap.queue.api.Index;
+import org.tools4j.mmap.queue.api.IndexReader;
+import org.tools4j.mmap.queue.api.IterableContext;
+import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.QueueAdmin;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
@@ -50,107 +53,249 @@ import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.function.LongConsumer;
 
-import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
+import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.queue.impl.Headers.NULL_HEADER;
 import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.headerMappingConfig;
 import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConfig;
 
 /**
- * The {@link QueueAdmin}, holding the exclusive lock of the queue's meta file and all appender IDs while open.
+ * The {@link QueueAdmin}: reading operations open the queue read-only, changing operations hold the exclusive lock of
+ * the queue's meta file and all appender IDs while they run, through an {@link ExclusiveAccess}.
  */
-public final class QueueAdminImpl implements QueueAdmin, Describable {
+public final class QueueAdminImpl implements QueueAdmin {
+    private final File directory;
     private final QueueFiles files;
-    private final QueueConfig defaults;
-    private final LifecycleListener lifecycleListener;
-    private final RandomAccessFile metaFile;
-    private final FileChannelLock metaLock;
-    private final AppenderIdPool idPool;
-    private QueueLayoutConfigImpl layout;
-    private boolean closed;
+    private final QueueConfig defaults = QueueConfig.getDefault();
 
-    public QueueAdminImpl(final File directory, final boolean force) {
+    public QueueAdminImpl(final File directory) {
+        this.directory = requireNonNull(directory);
         this.files = new QueueFiles(directory);
-        this.defaults = QueueConfig.getDefault();
-        this.lifecycleListener = defaults.lifecycleListener();
-        final File file = files.metaFile();
-        if (!file.isFile()) {
-            throw new IllegalArgumentException("Queue does not exist: " + directory);
-        }
-        try {
-            this.metaFile = new RandomAccessFile(file, "rw");
-        } catch (final IOException e) {
-            throw new IllegalStateException("Opening queue meta file " + file + " failed: " + e, e);
-        }
-        try {
-            this.metaLock = lockExclusively(metaFile.getChannel(), file);
-        } catch (final Throwable t) {
-            Closeables.closeOnFailure(metaFile, t);
-            throw t;
-        }
-        try {
-            this.layout = readLayout(metaFile.getChannel(), file);
-            this.idPool = new AppenderIdPool(files.idPoolFile(), AppenderIdPool.MAX_IDS, lifecycleListener,
-                    defaults.errorListener());
-        } catch (final Throwable t) {
-            unlockOnFailure(t);
-            throw t;
-        }
-        try {
-            claimAllIds(idPool, force, files.queueName());
-        } catch (final Throwable t) {
-            Closeables.closeOnFailure(idPool, t);
-            unlockOnFailure(t);
-            throw t;
-        }
-        lifecycleListener.onOpened(this);
+        layout();//fails if the queue does not exist
     }
 
-    private static FileChannelLock lockExclusively(final FileChannel channel, final File file) {
-        final FileChannelLock lock;
-        try {
-            lock = FileChannelLock.create(channel);
-        } catch (final IOException e) {
-            throw new IllegalStateException("Locking queue meta file " + file + " failed: " + e, e);
+    @Override
+    public QueueLayoutConfig layout() {
+        final QueueLayoutConfig layout = QueueMetaFile.read(files.metaFile());
+        if (layout == null) {
+            throw queueDoesNotExist();
         }
-        try {
-            lock.lock();
-        } catch (final Throwable t) {
-            Closeables.closeOnFailure(lock, t);
-            throw t;
-        }
-        return lock;
+        return layout;
     }
 
-    private static QueueLayoutConfigImpl readLayout(final FileChannel channel, final File file) {
-        final QueueLayoutConfig stored;
-        try {
-            stored = QueueMetaFile.read(file, channel);
-        } catch (final IOException e) {
-            throw new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
+    @Override
+    public long size() {
+        try (final Queue queue = openReadOnly();
+             final IndexReader indexReader = queue.createIndexReader()) {
+            return indexReader.size();
         }
-        if (stored == null) {
-            throw new IllegalArgumentException("Queue does not exist: " + file.getParentFile());
-        }
-        return QueueLayoutConfigImpl.of(stored);
     }
 
-    private void unlockOnFailure(final Throwable failure) {
-        metaLock.unlock();
-        Closeables.closeOnFailure(metaLock, failure);
-        Closeables.closeOnFailure(metaFile, failure);
+    @Override
+    public long validateChecksums(final LongConsumer invalidEntries) {
+        requireNonNull(invalidEntries);
+        try (final Queue queue = openReadOnly();
+             final EntryIterator iterator = queue.createEntryIterator();
+             final IterableContext entries = iterator.readingFromFirst()) {
+            if (queue.layout().checksumMode() != ChecksumMode.ON) {
+                throw new IllegalStateException("Checksums are off for queue " + files.queueName());
+            }
+            long count = 0;
+            for (final Entry entry : entries) {
+                if (entry.storedChecksum() != entry.computeChecksum()) {
+                    invalidEntries.accept(entry.index());
+                }
+                count++;
+            }
+            return count;
+        }
     }
 
-    /** Acquires all free IDs; IDs held by others are claimed only if forced, and released on close all the same */
-    private static void claimAllIds(final AppenderIdPool pool, final boolean force, final String queueName) {
+    private Queue openReadOnly() {
+        if (!files.metaFile().isFile()) {
+            throw queueDoesNotExist();
+        }
+        return Queue.open(directory, OpenMode.READ_ONLY);
+    }
+
+    private IllegalArgumentException queueDoesNotExist() {
+        return new IllegalArgumentException("Queue does not exist: " + directory);
+    }
+
+    @Override
+    public long enableChecksums() {
+        try (final ExclusiveAccess access = new ExclusiveAccess()) {
+            if (access.layout.checksumMode() == ChecksumMode.ON) {
+                return 0;
+            }
+            final long entries = checksumAllEntries(access.layout);
+            syncQueueFiles();
+            access.writeLayout(access.layout.withChecksumMode(ChecksumMode.ON));
+            return entries;
+        }
+    }
+
+    @Override
+    public void disableChecksums() {
+        try (final ExclusiveAccess access = new ExclusiveAccess()) {
+            if (access.layout.checksumMode() != ChecksumMode.OFF) {
+                access.writeLayout(access.layout.withChecksumMode(ChecksumMode.OFF));
+            }
+        }
+    }
+
+    @Override
+    public int[] releaseAllAppenderIds() {
+        try (final AppenderIdPool idPool = openIdPool()) {
+            final int[] released = new int[AppenderIdPool.MAX_IDS];
+            int count = 0;
+            for (int id = 0; id < AppenderIdPool.MAX_IDS; id++) {
+                if (idPool.release(id)) {
+                    released[count++] = id;
+                }
+            }
+            return Arrays.copyOf(released, count);
+        }
+    }
+
+    @Override
+    public int[] releaseAppenderIds(final int... ids) {
+        for (final int id : ids) {
+            if (id < 0 || id >= AppenderIdPool.MAX_IDS) {
+                throw new IllegalArgumentException("Invalid appender ID " + id + ", not in [0, " +
+                        (AppenderIdPool.MAX_IDS - 1) + "]");
+            }
+        }
+        try (final AppenderIdPool idPool = openIdPool()) {
+            final int[] released = new int[ids.length];
+            int count = 0;
+            for (final int id : ids) {
+                if (idPool.release(id)) {
+                    released[count++] = id;
+                }
+            }
+            return Arrays.copyOf(released, count);
+        }
+    }
+
+    private AppenderIdPool openIdPool() {
+        if (!files.metaFile().isFile()) {
+            throw queueDoesNotExist();
+        }
+        return new AppenderIdPool(files.idPoolFile(), AppenderIdPool.MAX_IDS, defaults.lifecycleListener(),
+                defaults.errorListener());
+    }
+
+    /**
+     * Exclusive access to the queue while open: the exclusive lock of the meta file, so that opening the queue waits,
+     * and all appender IDs, so that no appender can be created; closing releases all IDs.
+     */
+    private final class ExclusiveAccess implements AutoCloseable {
+        final RandomAccessFile metaFile;
+        final FileChannelLock metaLock;
+        final AppenderIdPool idPool;
+        final QueueLayoutConfigImpl layout;
+
+        ExclusiveAccess() {
+            final File file = files.metaFile();
+            if (!file.isFile()) {
+                throw queueDoesNotExist();
+            }
+            try {
+                this.metaFile = new RandomAccessFile(file, "rw");
+            } catch (final IOException e) {
+                throw new IllegalStateException("Opening queue meta file " + file + " failed: " + e, e);
+            }
+            try {
+                this.metaLock = lockExclusively(metaFile.getChannel(), file);
+            } catch (final Throwable t) {
+                Closeables.closeOnFailure(metaFile, t);
+                throw t;
+            }
+            try {
+                this.layout = readLayout(metaFile.getChannel(), file);
+                this.idPool = openIdPool();
+            } catch (final Throwable t) {
+                unlockOnFailure(t);
+                throw t;
+            }
+            try {
+                claimAllIds(idPool, files.queueName());
+            } catch (final Throwable t) {
+                Closeables.closeOnFailure(idPool, t);
+                unlockOnFailure(t);
+                throw t;
+            }
+        }
+
+        private FileChannelLock lockExclusively(final FileChannel channel, final File file) {
+            final FileChannelLock lock;
+            try {
+                lock = FileChannelLock.create(channel);
+            } catch (final IOException e) {
+                throw new IllegalStateException("Locking queue meta file " + file + " failed: " + e, e);
+            }
+            try {
+                lock.lock();
+            } catch (final Throwable t) {
+                Closeables.closeOnFailure(lock, t);
+                throw t;
+            }
+            return lock;
+        }
+
+        private QueueLayoutConfigImpl readLayout(final FileChannel channel, final File file) {
+            final QueueLayoutConfig stored;
+            try {
+                stored = QueueMetaFile.read(file, channel);
+            } catch (final IOException e) {
+                throw new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
+            }
+            if (stored == null) {
+                throw queueDoesNotExist();
+            }
+            return QueueLayoutConfigImpl.of(stored);
+        }
+
+        private void unlockOnFailure(final Throwable failure) {
+            metaLock.unlock();
+            Closeables.closeOnFailure(metaLock, failure);
+            Closeables.closeOnFailure(metaFile, failure);
+        }
+
+        void writeLayout(final QueueLayoutConfigImpl newLayout) {
+            try {
+                QueueMetaFile.rewriteFlags(metaFile.getChannel(), newLayout);
+            } catch (final IOException e) {
+                throw new IllegalStateException("Writing queue meta file " + files.metaFile() + " failed: " + e, e);
+            }
+        }
+
+        @Override
+        public void close() {
+            for (int id = 0; id < AppenderIdPool.MAX_IDS; id++) {
+                idPool.release(id);
+            }
+            idPool.close();
+            metaLock.unlock();
+            try {
+                metaLock.close();
+                metaFile.close();
+            } catch (final IOException e) {
+                throw new IllegalStateException("Closing queue meta file " + files.metaFile() + " failed: " + e, e);
+            }
+        }
+    }
+
+    /** Acquires all IDs, failing if any is held, after releasing those it acquired */
+    private static void claimAllIds(final AppenderIdPool pool, final String queueName) {
         final boolean[] acquired = new boolean[AppenderIdPool.MAX_IDS];
         int id;
         while ((id = pool.tryAcquire()) != AtomicIdBitSet.NO_ID) {
             acquired[id] = true;
-        }
-        if (force) {
-            return;
         }
         final List<Integer> held = new ArrayList<>();
         for (id = 0; id < acquired.length; id++) {
@@ -165,41 +310,15 @@ public final class QueueAdminImpl implements QueueAdmin, Describable {
                 }
             }
             throw new IllegalStateException("Appender IDs " + held + " are held by appenders of queue " + queueName +
-                    ": close them first, or force if they are no longer running");
+                    ": close them first, or release them if they are no longer running");
         }
-    }
-
-    @Override
-    public QueueLayoutConfig layout() {
-        return layout;
-    }
-
-    @Override
-    public long enableChecksums() {
-        validateNotClosed(this);
-        if (layout.checksumMode() == ChecksumMode.ON) {
-            return 0;
-        }
-        final long entries = checksumAllEntries();
-        syncQueueFiles();
-        writeLayout(layout.withChecksumMode(ChecksumMode.ON));
-        return entries;
-    }
-
-    @Override
-    public void disableChecksums() {
-        validateNotClosed(this);
-        if (layout.checksumMode() == ChecksumMode.OFF) {
-            return;
-        }
-        writeLayout(layout.withChecksumMode(ChecksumMode.OFF));
     }
 
     /**
      * Computes and stores the checksum of every entry up to the first empty header, through payload mappings created
      * on demand with a synchronous mapping strategy, and returns the entry count.
      */
-    private long checksumAllEntries() {
+    private long checksumAllEntries(final QueueLayoutConfig layout) {
         final MutableMemoryBuffer indexBuffer = MemoryBuffers.allocateDirect(Long.BYTES);
         final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
         final MappingStrategyConfig sync = MappingStrategyConfig.getDefaultSync();
@@ -222,7 +341,7 @@ public final class QueueAdminImpl implements QueueAdmin, Describable {
                     throw new IllegalStateException("Moving to payload position " + position + " of entry " + index +
                             " failed for queue " + files.queueName());
                 }
-                storeChecksum(payload.buffer(), index, indexBuffer);
+                storeChecksum(payload.buffer(), index, layout.maxEntryLength(), indexBuffer);
                 index++;
             }
             return index;
@@ -235,9 +354,9 @@ public final class QueueAdminImpl implements QueueAdmin, Describable {
         }
     }
 
-    private void storeChecksum(final MutableMemoryBuffer buffer, final long index,
+    private void storeChecksum(final MutableMemoryBuffer buffer, final long index, final int maxEntryLength,
                                final MutableMemoryBuffer indexBuffer) {
-        final int length = entryLength(buffer);
+        final int length = entryLength(buffer, maxEntryLength);
         if (length < 0) {
             throw new IllegalStateException("Invalid length " + buffer.getInt(EntryHeaderFlyweight.OFFSET_LENGTH) +
                     " of entry " + index + " of queue " + files.queueName());
@@ -248,9 +367,9 @@ public final class QueueAdminImpl implements QueueAdmin, Describable {
     }
 
     /** Returns the data length of the entry at the buffer start, or -1 if it is invalid */
-    private int entryLength(final MemoryBuffer buffer) {
+    private static int entryLength(final MemoryBuffer buffer, final int maxEntryLength) {
         final int length = buffer.getInt(EntryHeaderFlyweight.OFFSET_LENGTH);
-        return length >= 0 && length <= Math.min(layout.maxEntryLength(), buffer.capacity() - EntryHeader.HEADER_LENGTH)
+        return length >= 0 && length <= Math.min(maxEntryLength, buffer.capacity() - EntryHeader.HEADER_LENGTH)
                 ? length : -1;
     }
 
@@ -269,48 +388,5 @@ public final class QueueAdminImpl implements QueueAdmin, Describable {
                 }
             }
         }
-    }
-
-    private void writeLayout(final QueueLayoutConfigImpl newLayout) {
-        try {
-            QueueMetaFile.rewriteFlags(metaFile.getChannel(), newLayout);
-        } catch (final IOException e) {
-            throw new IllegalStateException("Writing queue meta file " + files.metaFile() + " failed: " + e, e);
-        }
-        layout = newLayout;
-    }
-
-    @Override
-    public boolean isClosed() {
-        return closed;
-    }
-
-    @Override
-    public void close() {
-        if (!closed) {
-            closed = true;
-            for (int id = 0; id < AppenderIdPool.MAX_IDS; id++) {
-                idPool.release(id);
-            }
-            idPool.close();
-            metaLock.unlock();
-            try {
-                metaLock.close();
-                metaFile.close();
-            } catch (final IOException e) {
-                throw new IllegalStateException("Closing queue meta file " + files.metaFile() + " failed: " + e, e);
-            }
-            lifecycleListener.onClosed(this);
-        }
-    }
-
-    @Override
-    public StringBuilder describeTo(final StringBuilder sb) {
-        return sb.append("QueueAdminImpl:queue=").append(files.queueName()).append("|closed=").append(closed);
-    }
-
-    @Override
-    public String toString() {
-        return Describable.describe(this);
     }
 }
