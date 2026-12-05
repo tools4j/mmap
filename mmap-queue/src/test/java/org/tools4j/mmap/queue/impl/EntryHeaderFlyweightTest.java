@@ -118,9 +118,15 @@ class EntryHeaderFlyweightTest {
         assertEquals(0, entryHeader.storedChecksum());
         assertEquals(0, entryHeader.computeChecksum());
 
-        buffer.putInt(EntryHeaderFlyweight.OFFSET_LENGTH, Integer.MAX_VALUE);
+        for (final int length : new int[]{Integer.MAX_VALUE, buffer.capacity() - 7, -1}) {
+            buffer.putInt(EntryHeaderFlyweight.OFFSET_LENGTH, length);
+            entryHeader.wrap(buffer, INDEX, true);
+            assertEquals(0, entryHeader.length(), () -> "length " + length);
+            assertEquals(0, entryHeader.computeChecksum(), () -> "length " + length);
+        }
+        buffer.putInt(EntryHeaderFlyweight.OFFSET_LENGTH, buffer.capacity() - 8);
         entryHeader.wrap(buffer, INDEX, true);
-        assertEquals(0, entryHeader.computeChecksum(), "length beyond buffer");
+        assertEquals(buffer.capacity() - 8, entryHeader.length(), "length up to the buffer end");
     }
 
     /** Writes the entry with {@link #INDEX} at the buffer start as the appender does, returning its checksum */

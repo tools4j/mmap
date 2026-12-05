@@ -103,6 +103,18 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                 resolve(config.checksumMode()));
     }
 
+    /**
+     * Returns this layout with the given checksum mode.
+     *
+     * @param checksumMode {@link ChecksumMode#ON ON} or {@link ChecksumMode#OFF OFF}
+     * @return a layout equal to this one but for the checksum mode
+     */
+    QueueLayoutConfigImpl withChecksumMode(final ChecksumMode checksumMode) {
+        return new QueueLayoutConfigImpl(headerRegionSize, payloadRegionSize, payloadOverlapSize, minHeaderFileSize,
+                maxHeaderFileSize, minPayloadFileSize, maxPayloadFileSize, expandHeaderFile, expandPayloadFiles,
+                rollHeaderFile, rollPayloadFiles, checksumMode);
+    }
+
     private static ChecksumMode resolve(final ChecksumMode checksumMode) {
         //TODO AUTO: the resolved sync mode, once queues sync their entries
         return checksumMode == ChecksumMode.AUTO ? ChecksumMode.OFF : checksumMode;

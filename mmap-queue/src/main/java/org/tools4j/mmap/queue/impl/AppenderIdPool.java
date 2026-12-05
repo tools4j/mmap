@@ -145,12 +145,22 @@ public final class AppenderIdPool implements Closeable, Describable {
      * @throws IllegalStateException if no IDs are left in the pool or if the pool is closed
      */
     public int acquire() {
-        validateNotClosed(this);
-        final int id = ids.acquire();
+        final int id = tryAcquire();
         if (id == AtomicIdBitSet.NO_ID) {
             throw new IllegalStateException("Exceeded max number of " + ids.maxIds() + " IDs in pool: " + name);
         }
         return id;
+    }
+
+    /**
+     * Acquires the lowest free ID below the max IDs of this pool, if there is one.
+     *
+     * @return the acquired ID, or {@link AtomicIdBitSet#NO_ID} if all IDs below the max IDs are acquired
+     * @throws IllegalStateException if the pool is closed
+     */
+    int tryAcquire() {
+        validateNotClosed(this);
+        return ids.acquire();
     }
 
     /**
