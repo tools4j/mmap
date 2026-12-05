@@ -157,14 +157,34 @@ class QueueAdminToolTest {
     }
 
     @Test
-    void failsWhileAppenderIsOpenUnlessForced() {
+    void failsWhileAppenderIsOpenUntilItsIdIsReleased() {
+        final String dir = queueDir().getPath();
         try (final Queue queue = Queue.open(queueDir(), OpenMode.CREATE);
              final Appender appender = queue.createAppender()) {
             appender.append(new byte[8]);
-            assertEquals(QueueAdminTool.ERROR, run(queueDir().getPath(), "disable-checksums"));
+            assertEquals(QueueAdminTool.ERROR, run(dir, "enable-checksums"));
             assertTrue(err().contains("Appender IDs [0] are held"), err());
-            assertEquals(QueueAdminTool.OK, run(queueDir().getPath(), "disable-checksums", "--force"));
+            assertEquals(QueueAdminTool.OK, run(dir, "release-ids"));
+            assertEquals("Released appender IDs [0]" + System.lineSeparator(), out());
+            out.reset();
+            assertEquals(QueueAdminTool.OK, run(dir, "release-ids", "0", "1"));
+            assertEquals("No appender IDs released, none were held" + System.lineSeparator(), out());
+            out.reset();
+            assertEquals(QueueAdminTool.OK, run(dir, "enable-checksums"));
         }
+    }
+
+    @Test
+    void rejectsInvalidAppenderIds() {
+        createQueue(ChecksumMode.OFF);
+        assertEquals(QueueAdminTool.ERROR, run(queueDir().getPath(), "release-ids", "x"));
+        assertTrue(err().startsWith("Error: Invalid appender ID x"), err());
+        err.reset();
+        assertEquals(QueueAdminTool.ERROR, run(queueDir().getPath(), "release-ids", "256"));
+        assertTrue(err().startsWith("Error: Invalid appender ID 256"), err());
+        err.reset();
+        assertEquals(QueueAdminTool.ERROR, run(queueDir().getPath(), "info", "0"));
+        assertTrue(err().startsWith("Invalid arguments"), err());
     }
 
     private File queueDir() {

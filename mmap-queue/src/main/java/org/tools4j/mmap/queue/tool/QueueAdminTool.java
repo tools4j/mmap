@@ -23,12 +23,6 @@
  */
 package org.tools4j.mmap.queue.tool;
 
-import org.tools4j.mmap.mapping.api.OpenMode;
-import org.tools4j.mmap.queue.api.Entry;
-import org.tools4j.mmap.queue.api.EntryIterator;
-import org.tools4j.mmap.queue.api.IndexReader;
-import org.tools4j.mmap.queue.api.IterableContext;
-import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.QueueAdmin;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
@@ -39,9 +33,9 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * The command line tool {@code mmap-admin}, administering an existing queue: printing its layout and validating the
- * checksums of its entries through a read-only queue, also while it is in use, and enabling or disabling checksums
- * offline through {@link QueueAdmin}. Prints its usage when run without arguments.
+ * The command line tool {@code mmap-admin}, administering an existing queue through {@link QueueAdmin}, one command
+ * per operation: printing its layout, validating, enabling or disabling the checksums of its entries, and releasing
+ * the appender IDs of crashed appenders. Prints its usage when run without arguments.
  */
 public enum QueueAdminTool {
     ;
@@ -55,7 +49,7 @@ public enum QueueAdminTool {
     static final int MAX_LISTED_INVALID_ENTRIES = 100;
 
     static final String USAGE = """
-            Usage: mmap-admin <queue-dir> <command> [--force]
+            Usage: mmap-admin <queue-dir> <command> [<id>...]
             Administers an existing queue. info and validate-checksums only read the queue, also while it is in use.
             enable-checksums and disable-checksums change it offline, with exclusive access: they fail while an
             appender is open, and opening the queue elsewhere waits until they are done. Close all instances of the
@@ -68,11 +62,11 @@ public enum QueueAdminTool {
               enable-checksums     computes and stores the checksums of all entries, syncs them to disk and then
                                    switches checksums on; repeat it if it was interrupted
               disable-checksums    switches checksums off, ignoring the stored checksums from then on
+              release-ids [<id>...]
+                                   releases the given appender IDs, or all, held by appenders of processes that
+                                   crashed; never use it while an appender of the queue is running
 
             Options:
-              --force              enable-checksums and disable-checksums: claims appender IDs held by appenders
-                                   that are no longer running, e.g. after a crash; never use it while an appender
-                                   is running
               --help               prints this help
             """;
 
@@ -99,22 +93,24 @@ public enum QueueAdminTool {
             out.print(USAGE);
             return OK;
         }
-        final boolean force = arguments.contains("--force");
-        final List<String> positional = arguments.stream().filter(arg -> !arg.equals("--force")).toList();
-        if (positional.size() != 2 || positional.stream().anyMatch(arg -> arg.startsWith("--"))) {
+        final String command = arguments.size() < 2 ? "" : arguments.get(1);
+        final List<String> ids = arguments.subList(Math.min(2, arguments.size()), arguments.size());
+        if (command.isEmpty() || arguments.stream().anyMatch(arg -> arg.startsWith("-")) ||
+                !ids.isEmpty() && !command.equals("release-ids")) {
             err.println("Invalid arguments: " + String.join(" ", args));
             err.print(USAGE);
             return ERROR;
         }
-        final File dir = new File(positional.get(0));
         try {
-            return switch (positional.get(1)) {
-                case "info" -> info(out, dir);
-                case "validate-checksums" -> validateChecksums(out, dir);
-                case "enable-checksums" -> enableChecksums(out, dir, force);
-                case "disable-checksums" -> disableChecksums(out, dir, force);
+            final File dir = new File(arguments.get(0));
+            return switch (command) {
+                case "info" -> info(out, dir, QueueAdmin.of(dir));
+                case "validate-checksums" -> validateChecksums(out, QueueAdmin.of(dir));
+                case "enable-checksums" -> enableChecksums(out, QueueAdmin.of(dir));
+                case "disable-checksums" -> disableChecksums(out, QueueAdmin.of(dir));
+                case "release-ids" -> releaseIds(out, QueueAdmin.of(dir), appenderIds(ids));
                 default -> {
-                    err.println("Unknown command: " + positional.get(1));
+                    err.println("Unknown command: " + command);
                     err.print(USAGE);
                     yield ERROR;
                 }
@@ -125,72 +121,71 @@ public enum QueueAdminTool {
         }
     }
 
-    private static int info(final PrintStream out, final File dir) {
-        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY);
-             final IndexReader indexReader = queue.createIndexReader()) {
-            final QueueLayoutConfig layout = queue.layout();
-            out.println("queue              : " + dir);
-            out.println("entries            : " + indexReader.size());
-            out.println("checksums          : " + layout.checksumMode());
-            out.println("headerRegionSize   : " + layout.headerRegionSize());
-            out.println("payloadRegionSize  : " + layout.payloadRegionSize());
-            out.println("payloadOverlapSize : " + layout.payloadOverlapSize());
-            out.println("headerFileSize     : " + layout.minHeaderFileSize() + " to " + layout.maxHeaderFileSize() +
-                    (layout.expandHeaderFile() ? ", expanded" : "") + (layout.rollHeaderFile() ? ", rolled" : ""));
-            out.println("payloadFileSize    : " + layout.minPayloadFileSize() + " to " + layout.maxPayloadFileSize() +
-                    (layout.expandPayloadFiles() ? ", expanded" : "") + (layout.rollPayloadFiles() ? ", rolled" : ""));
-            out.println("maxEntryLength     : " + layout.maxEntryLength());
+    private static int info(final PrintStream out, final File dir, final QueueAdmin admin) {
+        final QueueLayoutConfig layout = admin.layout();
+        out.println("queue              : " + dir);
+        out.println("entries            : " + admin.size());
+        out.println("checksums          : " + layout.checksumMode());
+        out.println("headerRegionSize   : " + layout.headerRegionSize());
+        out.println("payloadRegionSize  : " + layout.payloadRegionSize());
+        out.println("payloadOverlapSize : " + layout.payloadOverlapSize());
+        out.println("headerFileSize     : " + layout.minHeaderFileSize() + " to " + layout.maxHeaderFileSize() +
+                (layout.expandHeaderFile() ? ", expanded" : "") + (layout.rollHeaderFile() ? ", rolled" : ""));
+        out.println("payloadFileSize    : " + layout.minPayloadFileSize() + " to " + layout.maxPayloadFileSize() +
+                (layout.expandPayloadFiles() ? ", expanded" : "") + (layout.rollPayloadFiles() ? ", rolled" : ""));
+        out.println("maxEntryLength     : " + layout.maxEntryLength());
+        return OK;
+    }
+
+    private static int validateChecksums(final PrintStream out, final QueueAdmin admin) {
+        final long[] invalid = {0};
+        final long entries = admin.validateChecksums(index -> {
+            if (invalid[0]++ < MAX_LISTED_INVALID_ENTRIES) {
+                out.println("invalid entry: " + index);
+            }
+        });
+        if (invalid[0] > MAX_LISTED_INVALID_ENTRIES) {
+            out.println("... " + (invalid[0] - MAX_LISTED_INVALID_ENTRIES) + " more invalid entries");
+        }
+        out.println(entries + " entries validated, " + invalid[0] + " invalid");
+        return invalid[0] == 0 ? OK : INVALID_ENTRIES;
+    }
+
+    private static int enableChecksums(final PrintStream out, final QueueAdmin admin) {
+        if (admin.layout().checksumMode() == ChecksumMode.ON) {
+            out.println("Checksums are on already");
+        } else {
+            out.println("Checksums enabled, " + admin.enableChecksums() + " entries checksummed");
         }
         return OK;
     }
 
-    /** Validates the entries appended so far, also while appenders are running, as readers see complete entries only */
-    private static int validateChecksums(final PrintStream out, final File dir) {
-        long entries = 0;
-        long invalid = 0;
-        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY);
-             final EntryIterator iterator = queue.createEntryIterator();
-             final IterableContext context = iterator.readingFromFirst()) {
-            if (queue.layout().checksumMode() != ChecksumMode.ON) {
-                throw new IllegalStateException("Checksums are off for queue " + dir);
-            }
-            for (final Entry entry : context) {
-                if (entry.storedChecksum() != entry.computeChecksum()) {
-                    if (invalid < MAX_LISTED_INVALID_ENTRIES) {
-                        out.println("invalid entry: " + entry.index());
-                    }
-                    invalid++;
-                }
-                entries++;
-            }
-        }
-        if (invalid > MAX_LISTED_INVALID_ENTRIES) {
-            out.println("... " + (invalid - MAX_LISTED_INVALID_ENTRIES) + " more invalid entries");
-        }
-        out.println(entries + " entries validated, " + invalid + " invalid");
-        return invalid == 0 ? OK : INVALID_ENTRIES;
-    }
-
-    private static int enableChecksums(final PrintStream out, final File dir, final boolean force) {
-        try (final QueueAdmin admin = QueueAdmin.open(dir, force)) {
-            if (admin.layout().checksumMode() == ChecksumMode.ON) {
-                out.println("Checksums are on already");
-            } else {
-                out.println("Checksums enabled, " + admin.enableChecksums() + " entries checksummed");
-            }
+    private static int disableChecksums(final PrintStream out, final QueueAdmin admin) {
+        if (admin.layout().checksumMode() == ChecksumMode.OFF) {
+            out.println("Checksums are off already");
+        } else {
+            admin.disableChecksums();
+            out.println("Checksums disabled");
         }
         return OK;
     }
 
-    private static int disableChecksums(final PrintStream out, final File dir, final boolean force) {
-        try (final QueueAdmin admin = QueueAdmin.open(dir, force)) {
-            if (admin.layout().checksumMode() == ChecksumMode.OFF) {
-                out.println("Checksums are off already");
-            } else {
-                admin.disableChecksums();
-                out.println("Checksums disabled");
+    private static int releaseIds(final PrintStream out, final QueueAdmin admin, final int[] ids) {
+        final int[] released = ids.length == 0 ? admin.releaseAllAppenderIds() : admin.releaseAppenderIds(ids);
+        out.println(released.length == 0 ? "No appender IDs released, none were held" :
+                "Released appender IDs " + Arrays.toString(released));
+        return OK;
+    }
+
+    private static int[] appenderIds(final List<String> ids) {
+        final int[] parsed = new int[ids.size()];
+        for (int i = 0; i < parsed.length; i++) {
+            try {
+                parsed[i] = Integer.parseInt(ids.get(i));
+            } catch (final NumberFormatException e) {
+                throw new IllegalArgumentException("Invalid appender ID " + ids.get(i), e);
             }
         }
-        return OK;
+        return parsed;
     }
 }

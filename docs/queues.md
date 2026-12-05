@@ -52,20 +52,8 @@ index, which is not stored, so that it also detects an entry header pointing to 
 don't verify entries themselves: `EntryHeader.storedChecksum()` returns the stored checksum, and
 `EntryHeader.computeChecksum()` computes it from the entry as stored now; they differ if the entry is corrupt. Without
 checksums, both return 0. An entry whose stored length is corrupt is read as an entry without data rather than
-throwing, and fails the comparison. Readers see complete entries only, as the appender writes length and checksum
-before publishing the entry, so validating a queue needs no exclusive access, also while appenders are running:
-```java
-try (Queue queue = Queue.open(new File("/tmp/myQueue"), OpenMode.READ_ONLY);
-     EntryIterator iterator = queue.createEntryIterator();
-     IterableContext entries = iterator.readingFromFirst()) {
-    for (Entry entry : entries) {
-        if (entry.storedChecksum() != entry.computeChecksum()) {
-            System.out.println("invalid entry: " + entry.index());
-        }
-    }
-}
-``` Computing the checksum reads the entry data once more when appending, using the JVM's CRC
-intrinsics.
+throwing, and fails the comparison. Computing the checksum reads the entry data once more when appending, using the
+JVM's CRC intrinsics.
 
 Whether entries have checksums is part of the queue layout, stored when the queue is created: `ChecksumMode` `ON`,
 `OFF` or `AUTO` (system property `mmap.queue.checksums`, or `QueueConfigurator.checksumMode(..)`). The default `AUTO`
@@ -73,30 +61,38 @@ is meant to follow whether the queue syncs its entries to disk, as checksums det
 don't sync their entries yet, it is currently off. `Queue.layout().checksumMode()` returns the stored mode, `ON` or
 `OFF`.
 
-`QueueAdmin` switches the checksums of an existing queue on or off, with exclusive access: it locks
-the queue's meta file, so that opening the queue waits, and claims all appender IDs, so that it fails if an appender is
-open, unless forced for appenders that crashed without releasing their IDs. Appenders created afterwards use the new
-mode, also in queue instances opened before, but the layout and the readers of those instances keep the previous one:
-close the instances of the queue first, or reopen them afterwards.
+`QueueAdmin` validates the checksums of an existing queue, or switches them on or off. It holds nothing between
+operations; each operation takes the access it needs while it runs:
 ```java
-try (QueueAdmin admin = QueueAdmin.open(new File("/tmp/myQueue"))) {
-    admin.enableChecksums();//or disableChecksums()
-}
+QueueAdmin admin = QueueAdmin.of(new File("/tmp/myQueue"));
+admin.enableChecksums();//or disableChecksums()
+admin.validateChecksums(index -> System.out.println("invalid entry: " + index));
 ```
+`validateChecksums(..)` reports each entry whose stored and computed checksums differ. It only reads the queue, also
+while appenders are running: readers see complete entries only, as the appender writes length and checksum before
+publishing the entry, so it validates the entries appended so far.
+
+`enableChecksums()` and `disableChecksums()` change the queue with exclusive access: they lock the queue's meta file,
+so that opening the queue waits until they are done, and claim all appender IDs, so that they fail if an appender is
+open. An appender that crashed keeps its ID: `releaseAllAppenderIds()` or `releaseAppenderIds(ids)` release such IDs,
+but only once the appenders holding them are known to be no longer running, as two appenders with the same ID
+corrupt the queue. Appenders created afterwards use the new mode, also in queue instances opened before, but the layout and the readers
+of those instances keep the previous one: close the instances of the queue first, or reopen them afterwards.
 `enableChecksums()` computes and stores the checksum of every entry, syncs the payload files to disk and only then
 sets the mode, so that an interrupted call leaves the queue without checksums and can be repeated.
 `disableChecksums()` only changes the mode; the stored checksums are ignored from then on.
 
 ### Command line tool
-The command line tool `mmap-admin` validates checksums as above, and switches them through `QueueAdmin`, from a
-shell. Its distribution, `mmap-queue-<version>-admin.zip`,
+The command line tool `mmap-admin` does the same from a shell, one command per `QueueAdmin` operation. Its
+distribution, `mmap-queue-<version>-admin.zip`,
 contains the start scripts `bin/mmap-admin` and `bin/mmap-admin.bat` and the jars of mmap-queue, mmap-mapping and
 mmap-core; from source, `./gradlew :mmap-queue:installDist` installs it to `mmap-queue/build/install/mmap-admin`.
 ```
 mmap-admin <queue-dir> info                 # the queue layout and the number of entries
-mmap-admin <queue-dir> validate-checksums   # lists invalid entries, exit code 1 if there are any; read-only
-mmap-admin <queue-dir> enable-checksums     # add --force for appender IDs left by crashed processes
+mmap-admin <queue-dir> validate-checksums   # lists invalid entries, exit code 1 if there are any
+mmap-admin <queue-dir> enable-checksums
 mmap-admin <queue-dir> disable-checksums
+mmap-admin <queue-dir> release-ids [<id>...]  # appender IDs left by crashed processes, all if none given
 ```
 It runs on the class path of an application using mmap-queue too, with the JVM options of the library:
 `java --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED -cp <class path> org.tools4j.mmap.queue.tool.QueueAdminTool`.
