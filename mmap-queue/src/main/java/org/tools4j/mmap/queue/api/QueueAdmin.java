@@ -30,20 +30,40 @@ import java.io.File;
 import java.util.function.LongConsumer;
 
 /**
- * Administration of an existing queue, for instance to validate its
- * {@linkplain org.tools4j.mmap.queue.config.ChecksumMode checksums} or to switch them on or off.
+ * Administration of an existing queue, created with {@link #of(File)}: queue information, checksums and appender IDs,
+ * see the sections below, after those applying to all operations.
+ *
+ * <h2>All operations</h2>
+ * <h3>Access</h3>
+ * Each operation takes the access it needs only while it runs; a queue admin holds no resources between operations.
+ * Operations reading the queue need no exclusive access, and run also while appenders are running: readers see
+ * complete entries only, so they see the entries appended so far.
+ * <h3 id="exclusive-access">Exclusive access</h3>
+ * Operations changing the queue have exclusive access while they run: they hold the lock of the queue's meta file, so
+ * that opening the queue waits until they are done, and they claim all appender IDs, so that no appender can be
+ * created, releasing them when done. They fail if an appender holds an ID: close all appenders of the queue first, or
+ * <a href="#appender-ids">release the IDs</a> of crashed appenders.
+ * <h3>Thread safety</h3>
+ * A queue admin is thread-safe: it holds no state but the queue directory, and its operations running in several
+ * threads exclude each other as they exclude other processes.
+ *
+ * <h2>Queue information</h2>
+ * {@link #layout()} returns the layout of the queue as stored now, and {@link #size()} the number of its entries.
+ *
+ * <h2>Checksums</h2>
+ * {@link #validateChecksums(LongConsumer)} validates the checksums of the entries appended so far, also while
+ * appenders are running. {@link #enableChecksums()} and {@link #disableChecksums()} switch checksums on or off, with
+ * <a href="#exclusive-access">exclusive access</a>.
  * <p>
- * Each operation takes the access it needs only while it runs. Operations that read the queue, such as
- * {@link #validateChecksums(LongConsumer)}, need no exclusive access, also while appenders are running, as readers see
- * complete entries only. Operations that change the queue, such as {@link #enableChecksums()}, have exclusive access
- * while they run: they hold the lock of the queue's meta file, so that opening the queue waits until they are done,
- * and they claim all appender IDs, so that no appender can be created, releasing them when done. They fail if an
- * appender holds an ID; IDs held by appenders of processes that crashed without releasing them are released with
- * {@link #releaseAllAppenderIds()}. Appenders created after a change use it, also in queue instances opened before; the
- * {@linkplain Queue#layout() layout} and readers of such instances keep the previous checksum mode, so close and
- * reopen them, or open them after the change.
- * <p>
- * A queue admin holds no resources between operations. It is not thread-safe.
+ * Appenders read the checksum mode when they are created, so appenders created after a change use the new mode, also
+ * in queue instances opened before. The {@linkplain Queue#layout() layout} and the readers of such instances keep the
+ * previous mode: close and reopen them, or open them after the change.
+ *
+ * <h2 id="appender-ids">Appender IDs</h2>
+ * An appender of a process that crashed keeps its ID, so that the queue has one appender less, and operations
+ * changing the queue fail. {@link #releaseAllAppenderIds()} and {@link #releaseAppenderIds(int...)} release such IDs.
+ * Only release the ID of an appender that is no longer running: the next appender acquires the released ID, and two
+ * appenders with the same ID corrupt the queue by writing to the same payload file.
  */
 public interface QueueAdmin {
     /**
@@ -99,10 +119,9 @@ public interface QueueAdmin {
     void disableChecksums();
 
     /**
-     * Releases all appender IDs that are held, for appenders of processes that crashed without releasing them: the ID
-     * of a crashed appender stays held, so that the queue has one appender less, and the operations changing the queue
-     * fail. Only release the IDs if no appender of the queue is running: an ID released under a running appender is
-     * acquired again by the next appender, and the two appenders corrupt the queue by writing to the same payload file.
+     * Releases all appender IDs that are held, for appenders of processes that crashed without releasing them, see
+     * <a href="#appender-ids">Appender IDs</a>. Only release the IDs if no appender of the queue is running, as two
+     * appenders with the same ID corrupt the queue.
      *
      * @return the IDs released, in ascending order, empty if none were held
      * @throws IllegalArgumentException if the queue no longer exists
