@@ -110,6 +110,36 @@ public interface RegionMapper extends Closeable {
 
     void unmapInternal(long position, long address, int mappingSize);
 
+    /**
+     * Writes the modified pages in the given range of a region mapped by this mapper to the storage device, and waits
+     * until they are written, through the given mapping of the region, see
+     * {@link FileMapper#sync(long, long, int, int)}.
+     *
+     * @param regionPosition the position of the region, as passed to {@link #map(long, MappingMode) map}
+     * @param regionAddress  the address of the region's mapping, as returned by {@link #map(long, MappingMode) map}
+     * @param offset         the offset of the range in the region's mapping
+     * @param length         the length of the range, not beyond the end of the region's mapping
+     * @throws IllegalStateException if this mapper is closed
+     * @throws UncheckedIOException if writing fails with an I/O error
+     */
+    void sync(long regionPosition, long regionAddress, int offset, int length);
+
+    /**
+     * Writes the modified pages in the given range of the region at the given position to the storage device, and
+     * waits until they are written, whether or not the caller has the region mapped, see
+     * {@link #sync(long, long, int, int)}: through the mapping of a cache of
+     * this mapper if it holds the region, else through a temporary mapping of the file that no cache sees; does nothing
+     * if the region does not exist.
+     *
+     * @param position the position of the region, a multiple of the region size
+     * @param offset   the offset of the range in the region
+     * @param length   the length of the range, not beyond the end of the region's mapping
+     * @throws IllegalStateException if this mapper is closed
+     * @return true if the region exists, false if it does not exist and nothing was synced
+     * @throws UncheckedIOException if mapping or writing fails with an I/O error
+     */
+    boolean syncRegion(long position, int offset, int length);
+
     boolean isMappedInCache(long position);
 
     /**

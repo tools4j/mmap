@@ -29,19 +29,22 @@ import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileChannel.MapMode;
 import java.nio.file.Files;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit test for {@link FileChannels} mapping modes.
+ * Unit test for {@link FileChannels}.
  */
 class FileChannelsTest {
 
@@ -105,6 +108,82 @@ class FileChannelsTest {
         final Path path = file();
         assertEquals(2, writeAndReadThroughMapping(path, MapMode.READ_WRITE));
         assertEquals(2, Files.readAllBytes(path)[0]);
+    }
+
+    @Test
+    void forceWritesModifiedRangeAnywhereInMapping() throws IOException {
+        final Path path = file();
+        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw");
+             final FileChannel channel = raf.getChannel()) {
+            raf.setLength(2L * LENGTH);
+            final long address = FileChannels.map(channel, MapMode.READ_WRITE, 0, 2L * LENGTH);
+            try {
+                final MemoryBufferFlyweight buffer = MemoryBuffers.flyweight();
+                buffer.wrap(address, 2 * LENGTH);
+                buffer.putByte(LENGTH - 1, (byte) 3);
+                buffer.putByte(LENGTH, (byte) 4);
+                //unaligned, spanning both pages
+                FileChannels.force(channel, address + LENGTH - 1, 2);
+                FileChannels.force(channel, address, 2L * LENGTH);
+                FileChannels.force(channel, address + 7, 0);
+            } finally {
+                FileChannels.unmap(address, 2L * LENGTH);
+            }
+        }
+        final byte[] content = Files.readAllBytes(path);
+        assertEquals(3, content[LENGTH - 1]);
+        assertEquals(4, content[LENGTH]);
+    }
+
+    @Test
+    void forceOfReadOnlyMappingSucceeds() throws IOException {
+        final Path path = file();
+        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "r");
+             final FileChannel channel = raf.getChannel()) {
+            final long address = FileChannels.map(channel, MapMode.READ_ONLY, 0, LENGTH);
+            try {
+                FileChannels.force(channel, address, LENGTH);
+            } finally {
+                FileChannels.unmap(address, LENGTH);
+            }
+        }
+    }
+
+    @Test
+    void forceAllocatesNothing() throws IOException {
+        final com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();//guaranteed on HotSpot
+        final Path path = file();
+        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw");
+             final FileChannel channel = raf.getChannel()) {
+            final long address = FileChannels.map(channel, MapMode.READ_WRITE, 0, LENGTH);
+            try {
+                final int cycles = 1000;
+                for (int i = 0; i < cycles; i++) {
+                    FileChannels.force(channel, address, LENGTH);
+                }
+                final long before = threads.getCurrentThreadAllocatedBytes();
+                for (int i = 0; i < cycles; i++) {
+                    FileChannels.force(channel, address, LENGTH);
+                }
+                final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+                //NOTE: tolerate sporadic bytes as in FileChannelLockTest.lockAndUnlockAllocateNothing
+                assertTrue(allocated < cycles, "allocated " + allocated + " bytes in " + cycles + " cycles");
+            } finally {
+                FileChannels.unmap(address, LENGTH);
+            }
+        }
+    }
+
+    @Test
+    void forceDirectorySyncsExistingDirectoryAndFailsForMissingOne() {
+        FileChannels.forceDirectory(tempDir.toFile());
+        final File missing = tempDir.resolve("missing").toFile();
+        if (OS.WINDOWS) {
+            FileChannels.forceDirectory(missing);//does nothing
+        } else {
+            assertThrows(UncheckedIOException.class, () -> FileChannels.forceDirectory(missing));
+        }
     }
 
     /** The result of allocating natively in this JVM: tests run with native access enabled */

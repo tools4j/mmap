@@ -45,6 +45,24 @@ file never becomes available: the writer does not grow the file beyond its own o
 limits the contiguous bytes accessible to the reader's overlap. A writable mapping with a larger overlap than a file was
 created with grows the file by the difference.
 
+## Syncing to disk
+Data written to a mapping is in the operating system's page cache: it survives a crash of the JVM, as the operating
+system writes it to the file eventually, but not a crash of the operating system or a power loss.
+`MutableMapping.sync()` writes the modified pages of the mapping's buffer to the storage device and waits until they
+are written, `sync(position, length)` those of a range of file positions, and `sync(position)` those from a position
+to the end. Whole pages are written, and syncing takes milliseconds rather than microseconds, so it is no operation
+for every write on a latency-critical path.
+
+A fixed mapping syncs a range within the positions it maps. A dynamic mapping syncs any range of the file and stays at
+its position: a range within its current region and overlap entirely through its own mapping, any other range region
+by region, its current region through its own mapping, other regions through the mappings its caches hold, and else
+through temporary mappings, which leave the caches as they are. Regions that do not exist are skipped, nothing is
+created. Syncing to the end stops at the first region that does not exist, the end of the file or of the last of its
+rolling files, so `sync(0)` syncs the whole file; if earlier rolling files were deleted, it has to start after them.
+
+Syncing uses `msync` on Linux and macOS, and `FlushViewOfFile` followed by `FlushFileBuffers` on Windows. On macOS,
+`msync` does not flush the drive's write cache, so recently synced data may still be lost on a power loss.
+
 ## Monitoring
 `Mappings.mappedBytes()` and `Mappings.mappingCount()` return the bytes and the number of memory mappings the library
 currently has mapped in the JVM, for all mappings and pools, and for queues built on them. This includes regions that

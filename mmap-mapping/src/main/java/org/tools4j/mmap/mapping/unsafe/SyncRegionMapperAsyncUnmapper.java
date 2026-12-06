@@ -90,6 +90,16 @@ record SyncRegionMapperAsyncUnmapper(AsyncRuntime asyncRuntime,
     }
 
     @Override
+    public void sync(final long regionPosition, final long regionAddress, final int offset, final int length) {
+        DirectRegionMapper.super.sync(regionPosition, regionAddress, offset, length);
+    }
+
+    @Override
+    public boolean syncRegion(final long position, final int offset, final int length) {
+        return DirectRegionMapper.super.syncRegion(position, offset, length);
+    }
+
+    @Override
     public boolean isMappedInCache(final long position) {
         return DirectRegionMapper.super.isMappedInCache(position);
     }

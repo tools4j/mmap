@@ -128,6 +128,21 @@ final class RingCacheRegionMapper implements RegionMapper {
     }
 
     @Override
+    public void sync(final long regionPosition, final long regionAddress, final int offset, final int length) {
+        baseMapper.sync(regionPosition, regionAddress, offset, length);
+    }
+
+    @Override
+    public boolean syncRegion(final long position, final int offset, final int length) {
+        final int cacheIndex = cacheIndex(position);
+        if ((positions[cacheIndex] & POSITION_MASK) == position) {
+            baseMapper.sync(position, addresses[cacheIndex], offset, length);
+            return true;
+        }
+        return baseMapper.syncRegion(position, offset, length);
+    }
+
+    @Override
     public boolean isMappedInCache(final long position) {
         return isInLocalCache(position) || baseMapper.isMappedInCache(position);
     }

@@ -20,6 +20,7 @@ The option gives mmap access to `jdk.internal.misc.Unsafe`, used for:
 | `sun.nio.ch.FileChannelImpl.initIDs()` | the granularity of mappings, which region sizes must be a multiple of | 17 |
 | `sun.nio.ch.FileDispatcher.allocationGranularity()` | ditto | 21+ |
 | `sun.nio.ch.FileDispatcher.lock` and `release`, reached through the fields `fd` and `nd` of `FileChannelImpl` | locking files without allocating, the same OS lock as `FileChannel.lock` | 17+ |
+| `java.nio.MappedMemoryUtils.force` | syncing a range of a mapping to disk without allocating (`MutableMapping.sync`), as `MappedByteBuffer.force(..)` does | 17+ |
 | `sun.nio.ch.FileKey.create` | identifying a locked file by device and inode, shared by the JVM's channels | 17+ |
 | `java.io.FileDescriptor.fd` | the file descriptor number, for allocating file space with `fallocate` (see [Zero fill](#zero-fill)) | 22+, Linux |
 | `java.util.zip.CRC32.updateByteBuffer0` and `CRC32C.updateDirectByteBuffer` | CRC-32 and CRC-32C checksums of direct memory (`Checksums`) through the JIT compiler's intrinsics, without allocating; without access, computed in Java, about 10 times slower | 17+ |

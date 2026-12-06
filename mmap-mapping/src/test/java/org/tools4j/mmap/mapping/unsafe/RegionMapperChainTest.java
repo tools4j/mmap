@@ -23,6 +23,7 @@
  */
 package org.tools4j.mmap.mapping.unsafe;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -169,6 +170,135 @@ class RegionMapperChainTest {
                 assertTrue(mapping.moveTo((long) region * REGION_SIZE), "region " + region);
                 assertEquals(valueFor(region), mapping.buffer().getLong(8), "reopened, region " + region);
             }
+        }
+    }
+
+    /**
+     * Every chain passes syncs of a dynamic mapping on to the file mapper, with the position of the region, also those
+     * of a range across regions that are not mapped
+     */
+    @ParameterizedTest(name = "asyncMapping={0}, asyncUnmapping={1}, cacheSize={2}, lruCacheSize={3}, " +
+            "deferUnmapping={4}")
+    @MethodSource("strategies")
+    void syncReachesFileMapperWithRegionPosition(final boolean asyncMapping,
+                                                 final boolean asyncUnmapping,
+                                                 final int cacheSize,
+                                                 final int lruCacheSize,
+                                                 final boolean deferUnmapping) {
+        final List<String> syncs = new ArrayList<>();
+        final FileMapper fileMapper = new SyncRecordingFileMapper(fileMapper(tempDir.resolve("chain-sync.map")
+                .toFile()), syncs);
+        final MappingStrategyConfig config = strategy(asyncMapping, asyncUnmapping, cacheSize, lruCacheSize,
+                deferUnmapping);
+        try (final DynamicMutableMapping mapping = new DynamicMappingImpl(
+                RegionMappers.create(fileMapper, REGION_METRICS, config), true)) {
+            for (int region = 0; region < REGIONS; region++) {
+                final long position = (long) region * REGION_SIZE;
+                assertTrue(mapping.moveTo(position + 16, 64), "region " + region);
+                mapping.buffer().putLong(8, valueFor(region));
+                mapping.sync();
+                mapping.sync(position + 24, Long.BYTES);
+                mapping.sync(position + 24, 0);
+                assertEquals(List.of(position + "@" + mapping.address() + "+64",
+                        position + "@" + (mapping.address() + 8) + "+8"), syncs, "region " + region);
+                syncs.clear();
+            }
+            //every region, the last through the mapping, the others through caches or temporary mappings
+            mapping.sync(8, (long) REGIONS * REGION_SIZE - 16);
+            final List<String> expected = new ArrayList<>();
+            for (int region = 0; region < REGIONS; region++) {
+                final int length = region == 0 || region == REGIONS - 1 ? REGION_SIZE - 8 : REGION_SIZE;
+                expected.add((long) region * REGION_SIZE + "+" + length);
+            }
+            assertEquals(expected, positionsAndLengths(syncs));
+            assertEquals((REGIONS - 1L) * REGION_SIZE + 16, mapping.position(), "position kept");
+
+            //to the end of the file
+            syncs.clear();
+            mapping.sync(8);
+            expected.set(REGIONS - 1, (REGIONS - 1L) * REGION_SIZE + "+" + REGION_SIZE);
+            assertEquals(expected, positionsAndLengths(syncs));
+        }
+    }
+
+    /**
+     * A range reaching from the last region of a rolling file into its overlap, the tail of the file, is synced through
+     * that region with its overlap, as the next region is in the next file
+     */
+    @Test
+    void syncCoversOverlapOfLastRegionOfRollingFile() {
+        final int overlapSize = REGION_SIZE;
+        final long maxFileSize = 2L * REGION_SIZE;
+        final List<String> syncs = new ArrayList<>();
+        final FileMapper fileMapper = new SyncRecordingFileMapper(RollingFileMapper.forReadWrite(
+                tempDir.resolve("chain-rolling.map").toFile(), AccessMode.READ_WRITE, false, 0, maxFileSize,
+                REGION_SIZE, overlapSize, 0, 4, FileInitialiser.LAZY), syncs);
+        final RegionMetrics metrics = new RegionMetricsImpl(REGION_SIZE, overlapSize);
+        try (final DynamicMutableMapping mapping = new DynamicMappingImpl(RegionMappers.create(fileMapper, metrics,
+                MappingStrategyConfig.getDefaultSync()), true)) {
+            assertTrue(mapping.moveTo(maxFileSize - 8, 16));
+            mapping.buffer().putLong(0, valueFor(1));
+            mapping.buffer().putLong(8, valueFor(2));//tail of file 0
+            assertTrue(mapping.moveTo(maxFileSize + REGION_SIZE));//other region, in file 1
+
+            mapping.sync(maxFileSize - 8, 16);
+            assertEquals(List.of(REGION_SIZE + "+16", maxFileSize + "+8"), positionsAndLengths(syncs));
+
+            syncs.clear();
+            mapping.sync(0);
+            final List<String> expected = new ArrayList<>();
+            for (long region = 0; region < 4; region++) {
+                expected.add(region * REGION_SIZE + "+" + (REGION_SIZE + overlapSize));
+            }
+            assertEquals(expected, positionsAndLengths(syncs), "to the end, every region with its overlap");
+        }
+    }
+
+    /** Returns the recorded syncs as position+length, without the address */
+    private static List<String> positionsAndLengths(final List<String> syncs) {
+        final List<String> result = new ArrayList<>();
+        for (final String sync : syncs) {
+            result.add(sync.substring(0, sync.indexOf('@')) + sync.substring(sync.indexOf('+')));
+        }
+        return result;
+    }
+
+    /** Delegates to a file mapper, recording syncs as position@address+length */
+    private record SyncRecordingFileMapper(FileMapper fileMapper, List<String> syncs) implements FileMapper {
+        @Override
+        public AccessMode accessMode() {
+            return fileMapper.accessMode();
+        }
+
+        @Override
+        public long map(final long position, final int length, final MappingMode mode) {
+            return fileMapper.map(position, length, mode);
+        }
+
+        @Override
+        public long mappingLimit() {
+            return fileMapper.mappingLimit();
+        }
+
+        @Override
+        public void unmap(final long position, final long address, final int length) {
+            fileMapper.unmap(position, address, length);
+        }
+
+        @Override
+        public void sync(final long position, final long address, final int offset, final int length) {
+            fileMapper.sync(position, address, offset, length);
+            syncs.add(position + "@" + (address + offset) + "+" + length);
+        }
+
+        @Override
+        public boolean isClosed() {
+            return fileMapper.isClosed();
+        }
+
+        @Override
+        public void close() {
+            fileMapper.close();
         }
     }
 

@@ -27,6 +27,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.tools4j.mmap.core.buffer.MemoryBuffers;
+import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 import org.tools4j.mmap.mapping.api.Mappings;
@@ -34,6 +37,8 @@ import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingConfigurator;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.mapping.unsafe.MappingMode;
+import org.tools4j.mmap.mapping.unsafe.RegionMapper;
 
 import java.io.File;
 import java.nio.file.Path;
@@ -42,6 +47,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Unit test for {@link DynamicMappingImpl} length handling, in particular {@link DynamicMapping#STRETCH_LENGTH}, with
@@ -298,5 +311,117 @@ class DynamicMappingImplTest {
             assertEquals(lastRegion, writer.position(), "last existing region");
             assertEquals(fileLength, file.length(), "file not extended");
         }
+    }
+
+    @Test
+    void syncPassesRangeAndRegionPositionToRegionMapper() {
+        final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(2 * REGION_SIZE);
+        final RegionMapper regionMapper = regionMapper(AccessMode.READ_WRITE, data.address());
+        final DynamicMutableMapping dynamic = new DynamicMappingImpl(regionMapper, false);
+        dynamic.sync();//not mapped
+        dynamic.sync(16, 8);
+        verify(regionMapper).syncRegion(0, 16, 8);
+        assertTrue(dynamic.moveTo(REGION_SIZE + 16L, 64));
+        dynamic.sync();
+        dynamic.sync(REGION_SIZE + 24L, Long.BYTES);
+        dynamic.sync(REGION_SIZE + 24L, 0);
+        verify(regionMapper).sync(REGION_SIZE, data.address(), 16, 64);
+        verify(regionMapper).sync(REGION_SIZE, data.address(), 24, Long.BYTES);
+        verify(regionMapper, times(2)).sync(anyLong(), anyLong(), anyInt(), anyInt());
+        verify(regionMapper, times(1)).syncRegion(anyLong(), anyInt(), anyInt());
+        assertThrows(IllegalArgumentException.class, () -> dynamic.sync(-1, Long.BYTES));
+        assertThrows(IllegalArgumentException.class, () -> dynamic.sync(0, -1));
+        assertThrows(IllegalArgumentException.class, () -> dynamic.sync(8, Long.MAX_VALUE));
+        dynamic.close();
+        assertThrows(IllegalStateException.class, dynamic::sync);
+        assertThrows(IllegalStateException.class, () -> dynamic.sync(0, Long.BYTES));
+    }
+
+    @Test
+    void syncAcrossRegionsUsesCurrentMappingAndSyncsOtherRegionsThroughRegionMapper() {
+        final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(2 * REGION_SIZE);
+        final RegionMapper regionMapper = regionMapper(AccessMode.READ_WRITE, data.address());
+        try (final DynamicMutableMapping dynamic = new DynamicMappingImpl(regionMapper, false)) {
+            assertTrue(dynamic.moveTo(REGION_SIZE + 16L, 64));
+            dynamic.sync(REGION_SIZE - 8L, 2L * REGION_SIZE + 16);
+            assertEquals(REGION_SIZE + 16L, dynamic.position(), "position kept");
+            assertEquals(64, dynamic.length(), "length kept");
+        }
+        verify(regionMapper).syncRegion(0, REGION_SIZE - 8, 8);
+        verify(regionMapper).sync(REGION_SIZE, data.address(), 0, REGION_SIZE);
+        verify(regionMapper).syncRegion(2L * REGION_SIZE, 0, REGION_SIZE);
+        verify(regionMapper).syncRegion(3L * REGION_SIZE, 0, 8);
+        verify(regionMapper, times(1)).sync(anyLong(), anyLong(), anyInt(), anyInt());
+        verify(regionMapper, times(3)).syncRegion(anyLong(), anyInt(), anyInt());
+    }
+
+    @Test
+    void syncWithinCurrentRegionAndOverlapUsesCurrentMappingOnly() {
+        final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(2 * REGION_SIZE);
+        final RegionMapper regionMapper = regionMapper(AccessMode.READ_WRITE, data.address(), REGION_SIZE);
+        try (final DynamicMutableMapping dynamic = new DynamicMappingImpl(regionMapper, false)) {
+            assertTrue(dynamic.moveTo(REGION_SIZE + 16L, 64));
+            dynamic.sync(REGION_SIZE, 2L * REGION_SIZE);
+            dynamic.sync(2L * REGION_SIZE - 8, 24);
+            verify(regionMapper).sync(REGION_SIZE, data.address(), 0, 2 * REGION_SIZE);
+            verify(regionMapper).sync(REGION_SIZE, data.address(), REGION_SIZE - 8, 24);
+            verify(regionMapper, never()).syncRegion(anyLong(), anyInt(), anyInt());
+            //one byte beyond the overlap: by regions with their overlaps, the next ones through the region mapper
+            dynamic.sync(2L * REGION_SIZE - 8, REGION_SIZE + 9);
+            verify(regionMapper).sync(REGION_SIZE, data.address(), REGION_SIZE - 8, REGION_SIZE + 8);
+            verify(regionMapper).syncRegion(2L * REGION_SIZE, 0, REGION_SIZE + 1);
+            verify(regionMapper).syncRegion(3L * REGION_SIZE, 0, 1);
+        }
+    }
+
+    @Test
+    void syncToEndStopsAtFirstRegionThatDoesNotExist() {
+        final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(2 * REGION_SIZE);
+        final RegionMapper regionMapper = regionMapper(AccessMode.READ_WRITE, data.address());
+        when(regionMapper.syncRegion(anyLong(), anyInt(), anyInt()))
+                .thenAnswer(invocation -> (long) invocation.getArgument(0) < 3L * REGION_SIZE);
+        final DynamicMutableMapping dynamic = new DynamicMappingImpl(regionMapper, false);
+        assertTrue(dynamic.moveTo(REGION_SIZE + 16L, 64));
+        dynamic.sync(8);
+        assertEquals(REGION_SIZE + 16L, dynamic.position(), "position kept");
+        verify(regionMapper).syncRegion(0, 8, REGION_SIZE - 8);
+        verify(regionMapper).sync(REGION_SIZE, data.address(), 0, REGION_SIZE);
+        verify(regionMapper).syncRegion(2L * REGION_SIZE, 0, REGION_SIZE);
+        verify(regionMapper).syncRegion(3L * REGION_SIZE, 0, REGION_SIZE);
+        verify(regionMapper, times(3)).syncRegion(anyLong(), anyInt(), anyInt());
+        //an explicit range skips missing regions
+        dynamic.sync(3L * REGION_SIZE, 2L * REGION_SIZE);
+        verify(regionMapper).syncRegion(4L * REGION_SIZE, 0, REGION_SIZE);
+        assertThrows(IllegalArgumentException.class, () -> dynamic.sync(-1));
+        dynamic.close();
+        assertThrows(IllegalStateException.class, () -> dynamic.sync(0));
+    }
+
+    @Test
+    void syncOfReadOnlyMappingDoesNothing() {
+        final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(REGION_SIZE);
+        final RegionMapper regionMapper = regionMapper(AccessMode.READ_ONLY, data.address());
+        try (final DynamicMutableMapping dynamic = new DynamicMappingImpl(regionMapper, false)) {
+            assertTrue(dynamic.moveTo(16, 64));
+            dynamic.sync();
+            dynamic.sync(0, 2L * REGION_SIZE);
+            dynamic.sync(0);
+        }
+        verify(regionMapper, never()).sync(anyLong(), anyLong(), anyInt(), anyInt());
+        verify(regionMapper, never()).syncRegion(anyLong(), anyInt(), anyInt());
+    }
+
+    private static final int REGION_SIZE = (int) Constants.REGION_SIZE_GRANULARITY;
+
+    private static RegionMapper regionMapper(final AccessMode accessMode, final long address) {
+        return regionMapper(accessMode, address, 0);
+    }
+
+    private static RegionMapper regionMapper(final AccessMode accessMode, final long address, final int overlapSize) {
+        final RegionMapper regionMapper = mock(RegionMapper.class);
+        when(regionMapper.accessMode()).thenReturn(accessMode);
+        when(regionMapper.regionMetrics()).thenReturn(new RegionMetricsImpl(REGION_SIZE, overlapSize));
+        when(regionMapper.map(anyLong(), any(MappingMode.class))).thenReturn(address);
+        return regionMapper;
     }
 }

@@ -141,6 +141,21 @@ final class LruCacheRegionMapper implements RegionMapper {
     }
 
     @Override
+    public void sync(final long regionPosition, final long regionAddress, final int offset, final int length) {
+        baseMapper.sync(regionPosition, regionAddress, offset, length);
+    }
+
+    @Override
+    public boolean syncRegion(final long position, final int offset, final int length) {
+        final int index = (int) positionToIndex.get(position);
+        if (index >= 0) {
+            baseMapper.sync(position, addresses[index], offset, length);
+            return true;
+        }
+        return baseMapper.syncRegion(position, offset, length);
+    }
+
+    @Override
     public boolean isMappedInCache(final long position) {
         return isInLocalCache(position) || baseMapper.isMappedInCache(position);
     }

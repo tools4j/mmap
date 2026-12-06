@@ -54,6 +54,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -197,6 +198,46 @@ class FixedMappingImplTest {
         }
         verify(fileMapper).map(anyLong(), anyInt(), eq(MAP_OR_CREATE));
         verify(fileMapper, never()).map(anyLong(), anyInt(), eq(MAP_AND_TOUCH));
+    }
+
+    @Test
+    void syncPassesRangeAndMappedPositionToFileMapper() {
+        final MutableMemoryBuffer data = MemoryBuffers.allocateDirect((int) REGION_SIZE_GRANULARITY);
+        final FileMapper fileMapper = mock(FileMapper.class);
+        when(fileMapper.accessMode()).thenReturn(AccessMode.READ_WRITE);
+        when(fileMapper.map(anyLong(), anyInt(), any(MappingMode.class))).thenReturn(data.address());
+        final long offset = REGION_SIZE_GRANULARITY + 100;
+        final MutableMapping mapping = new FixedMappingImpl(fileMapper, offset, 64, false);
+        mapping.sync();
+        mapping.sync(offset + 8, Long.BYTES);
+        mapping.sync(offset + 8, 0);
+        verify(fileMapper).sync(REGION_SIZE_GRANULARITY, data.address(), 100, 64);
+        verify(fileMapper).sync(REGION_SIZE_GRANULARITY, data.address(), 108, Long.BYTES);
+        verify(fileMapper, times(2)).sync(anyLong(), anyLong(), anyInt(), anyInt());
+        assertThrows(IndexOutOfBoundsException.class, () -> mapping.sync(offset + 60, Long.BYTES));
+        assertThrows(IndexOutOfBoundsException.class, () -> mapping.sync(offset - 1, Long.BYTES));
+        assertThrows(IndexOutOfBoundsException.class, () -> mapping.sync(offset, -1));
+        mapping.sync(offset + 8);
+        mapping.sync(offset + 64);
+        verify(fileMapper).sync(REGION_SIZE_GRANULARITY, data.address(), 108, 56);
+        verify(fileMapper, times(3)).sync(anyLong(), anyLong(), anyInt(), anyInt());
+        assertThrows(IndexOutOfBoundsException.class, () -> mapping.sync(offset + 65));
+        assertThrows(IndexOutOfBoundsException.class, () -> mapping.sync(offset - 1));
+        mapping.close();
+        assertThrows(IllegalStateException.class, mapping::sync);
+        assertThrows(IllegalStateException.class, () -> mapping.sync(offset, Long.BYTES));
+    }
+
+    @Test
+    void syncOfReadOnlyMappingDoesNothing() {
+        final MutableMemoryBuffer data = MemoryBuffers.allocateDirect((int) REGION_SIZE_GRANULARITY);
+        final FileMapper fileMapper = mock(FileMapper.class);
+        when(fileMapper.accessMode()).thenReturn(AccessMode.READ_ONLY);
+        when(fileMapper.map(anyLong(), anyInt(), any(MappingMode.class))).thenReturn(data.address());
+        try (final MutableMapping mapping = new FixedMappingImpl(fileMapper, 0, 64, false)) {
+            mapping.sync();
+        }
+        verify(fileMapper, never()).sync(anyLong(), anyLong(), anyInt(), anyInt());
     }
 
     @Test

@@ -91,6 +91,21 @@ final class RefCountRegionMapper implements RegionMapper {
     }
 
     @Override
+    public void sync(final long regionPosition, final long regionAddress, final int offset, final int length) {
+        baseMapper.sync(regionPosition, regionAddress, offset, length);
+    }
+
+    @Override
+    public boolean syncRegion(final long position, final int offset, final int length) {
+        final long address = positionToAddress.get(position);
+        if (address != NULL_ADDRESS) {
+            baseMapper.sync(position, address, offset, length);
+            return true;
+        }
+        return baseMapper.syncRegion(position, offset, length);
+    }
+
+    @Override
     public boolean isMappedInCache(final long position) {
         return isInLocalCache(position) || baseMapper.isMappedInCache(position);
     }

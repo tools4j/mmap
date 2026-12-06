@@ -119,4 +119,15 @@ class RefCountRegionMapperTest {
         mapper.map(position(1), MAP_OR_CREATE);
         assertTrue(mapper.toString().startsWith("RefCountRegionMapper:cached=1|baseMapper="), mapper.toString());
     }
+
+    @Test
+    void syncRegionUsesMappedRegionAndPassesOthersOn() {
+        final RegionMapper mapper = new RefCountRegionMapper(base, 4);
+        mapper.map(position(1), MAP_OR_CREATE);
+        base.takeCalls();
+        assertTrue(mapper.syncRegion(position(1), 8, 16));
+        mapper.syncRegion(position(2), 8, 16);
+        assertEquals(List.of("sync:1@8+16", "syncRegion:2@8+16"), base.takeCalls());
+        assertFalse(mapper.syncRegion(position(64), 8, 16), "beyond the last region");
+    }
 }

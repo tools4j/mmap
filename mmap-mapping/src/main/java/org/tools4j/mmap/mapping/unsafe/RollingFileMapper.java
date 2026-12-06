@@ -44,6 +44,7 @@ import java.util.function.Function;
 import java.util.function.IntFunction;
 
 import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.core.internal.Validations.alreadyClosedException;
 import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
@@ -347,6 +348,34 @@ public class RollingFileMapper implements FileMapper, Describable {
         }
         //NOTE: unmapping needs no file mapper, the mapping outlives the file if it was closed meanwhile
         FileChannels.unmap(address, length);
+    }
+
+    @Override
+    public void sync(final long position, final long address, final int offset, final int length) {
+        assert position >= 0;
+        validateNotClosed(this);
+        if (accessMode == AccessMode.READ_ONLY) {
+            return;
+        }
+        final int fileIndex = positionToFileIndex(position);
+        FileMapper mapperForIndex = fileIndex < fileMappers.size() ? fileMappers.get(fileIndex) : null;
+        if (mapperForIndex == null) {
+            //NOTE: the file was closed after mapping, the mapping outliving it, and is opened again for its channel,
+            //      but never created, as it then cannot have been mapped
+            final File file = getOrCreateFile(fileIndex);
+            if (!file.exists()) {
+                throw new IllegalStateException("File " + file + " of the mapping at position " + position +
+                        " to sync does not exist");
+            }
+            mapperForIndex = createFileMapper(fileIndex, file);
+            if (mapperForIndex == null) {
+                throw alreadyClosedException(this);
+            }
+            closeFilesIfNecessary();
+        } else {
+            touch(fileIndex);
+        }
+        mapperForIndex.sync(position & positionInFileMask, address, offset, length);
     }
 
     private void closeFilesIfNecessary() {

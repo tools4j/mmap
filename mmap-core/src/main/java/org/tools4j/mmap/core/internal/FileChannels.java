@@ -26,6 +26,7 @@ package org.tools4j.mmap.core.internal;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 
+import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -38,20 +39,22 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileChannel.MapMode;
+import java.nio.file.StandardOpenOption;
 import java.util.concurrent.atomic.AtomicLongArray;
 
 import static org.tools4j.mmap.core.internal.CacheLines.CACHE_LINE_LENGTH;
 
 /**
- * Maps, unmaps and locks files without allocating, through the JDK's internal file channel implementation and its
- * file dispatcher, reached through the trusted lookup; mapping goes through the file dispatcher on Java 21 or later,
- * and through the file channel implementation on Java 17. All internals are reached through method handles typed with
+ * Maps, unmaps, syncs and locks files without allocating, through the JDK's internal file channel implementation and
+ * its file dispatcher, reached through the trusted lookup; mapping goes through the file dispatcher on Java 21 or
+ * later, and through the file channel implementation on Java 17, syncing through the internals behind
+ * {@link java.nio.MappedByteBuffer#force(int, int) MappedByteBuffer.force(..)}. All internals are reached through method handles typed with
  * public types only, so that they are invoked exactly, without boxing or allocation. File space is allocated natively
  * with {@code fallocate} through FFM, on 64-bit Linux with Java 22 or later.
  * <p>
  * Locking and allocating are package-private: all locks on our files are taken through {@link FileChannelLock},
  * which needs to see them all, since OS locks belong to the process, and allocates while holding the lock; mapping and
- * unmapping are public, for the file mappers, which pass the same length to unmap as to map. The bytes currently
+ * unmapping are public, for the file mappers, which pass the same length to unmap as to map, and so is syncing. The bytes currently
  * mapped and the number of mappings are counted, for {@link #mappedBytes()} and {@link #mappingCount()}.
  */
 @Unsafe
@@ -143,6 +146,51 @@ public enum FileChannels {
         }
         COUNTERS.getAndAdd(MAPPED_BYTES, -length);
         COUNTERS.getAndDecrement(MAPPING_COUNT);
+    }
+
+    /**
+     * Writes the modified pages in the given range of a mapping of the file to the storage device, and waits until
+     * they are written: {@code msync} with {@code MS_SYNC} on Linux and macOS, on macOS without flushing the
+     * drive's write cache, and {@code FlushViewOfFile} followed by {@code FlushFileBuffers} of the channel's file on
+     * Windows. The
+     * range may start and end anywhere in the mapping, it is extended to whole pages. Allocates nothing if successful.
+     *
+     * @param fileChannel the channel of the mapped file, needed on Windows only
+     * @param address     the address of the range, in a mapping of the file mapped through
+     *                    {@link #map(FileChannel, MapMode, long, long)}
+     * @param length      the length of the range, not beyond the end of the mapping
+     * @throws UncheckedIOException if writing fails with an I/O error, for instance if the disk is full
+     */
+    public static void force(final FileChannel fileChannel, final long address, final long length) {
+        try {
+            Internals.FORCE.invokeExact(fileChannel, address, false, 0L, length);
+        } catch (final UncheckedIOException ex) {
+            throw new UncheckedIOException("Failed to sync " + length + " bytes at address " + address,
+                    ex.getCause());
+        } catch (final RuntimeException | Error ex) {
+            throw ex;
+        } catch (final Throwable ex) {
+            throw new IllegalStateException("Failed to sync " + length + " bytes at address " + address, ex);
+        }
+    }
+
+    /**
+     * Syncs the given directory, so that the files created, renamed or deleted in it are on the storage device, with
+     * {@code fsync} of the directory on Linux and macOS; does nothing on Windows, where directories cannot be opened
+     * as files, and the file system syncs their metadata with the files. Allocates.
+     *
+     * @param directory the directory to sync
+     * @throws UncheckedIOException if opening or syncing the directory fails with an I/O error
+     */
+    public static void forceDirectory(final File directory) {
+        if (OS.WINDOWS) {
+            return;
+        }
+        try (FileChannel channel = FileChannel.open(directory.toPath(), StandardOpenOption.READ)) {
+            channel.force(true);
+        } catch (final IOException ex) {
+            throw new UncheckedIOException("Failed to sync directory " + directory, ex);
+        }
     }
 
     /**
@@ -253,6 +301,8 @@ public enum FileChannels {
         static final MethodHandle MAP;
         /** (long address, long length) */
         static final MethodHandle UNMAP;
+        /** (FileChannel, long address, boolean isSync, long index, long length), isSync being for persistent memory */
+        static final MethodHandle FORCE;
         static final MethodHandle LOCK;
         static final MethodHandle RELEASE;
         static final MethodHandle CREATE_FILE_KEY;
@@ -293,6 +343,10 @@ public enum FileChannels {
                     UNMAP = lookup.unreflect(fileChannelClass.getDeclaredMethod("unmap0", long.class, long.class))
                             .asType(unmapType);
                 }
+                FORCE = MethodHandles.filterArguments(lookup.findStatic(
+                        Class.forName("java.nio.MappedMemoryUtils"), "force", MethodType.methodType(void.class,
+                                FileDescriptor.class, long.class, boolean.class, long.class, long.class)),
+                        0, GET_FILE_DESCRIPTOR);
                 LOCK = lookup.findVirtual(dispatcherClass, "lock", MethodType.methodType(int.class,
                                 FileDescriptor.class, boolean.class, long.class, long.class, boolean.class))
                         .asType(MethodType.methodType(int.class, Object.class, FileDescriptor.class, boolean.class,

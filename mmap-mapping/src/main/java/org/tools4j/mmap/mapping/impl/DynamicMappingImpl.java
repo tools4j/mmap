@@ -266,6 +266,67 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
     }
 
     @Override
+    public void sync() {
+        validateNotClosed(this);
+        final int length = buffer.capacity();
+        if (length > 0 && !readOnly) {
+            regionMapper.sync(mappedRegionPosition, mappedRegionAddress, offset, length);
+        }
+    }
+
+    @Override
+    public void sync(final long position) {
+        validateNotClosed(this);
+        validatePosition(position);
+        if (!readOnly) {
+            syncRegions(position, Long.MAX_VALUE, true);
+        }
+    }
+
+    @Override
+    public void sync(final long position, final long length) {
+        validateNotClosed(this);
+        validatePosition(position);
+        if (length < 0 || position + length < 0) {
+            throw new IllegalArgumentException("Invalid length " + length + " to sync at position " + position);
+        }
+        if (length == 0 || readOnly) {
+            return;
+        }
+        final long end = position + length;
+        final long mappedPosition = mappedRegionPosition;
+        //NOTE: the loop would sync the next region too, and a range only in the overlap through the next region
+        if (mappedPosition != NULL_POSITION && position >= mappedPosition &&
+                end <= mappedPosition + regionMetrics.mappingSize()) {
+            regionMapper.sync(mappedPosition, mappedRegionAddress, (int) (position - mappedPosition), (int) length);
+            return;
+        }
+        syncRegions(position, end, false);
+    }
+
+    /**
+     * Syncs the range region by region, the current region through its own mapping, others through the region mapper,
+     * skipping regions that do not exist, or stopping at the first of them; each region with its overlap as far as the
+     * range reaches into it, as the overlap of the last region of a file is the tail of the file, which the next region
+     * does not map, being in the next rolling file or not existing
+     */
+    private void syncRegions(final long position, final long end, final boolean toFirstMissingRegion) {
+        final RegionMetrics metrics = regionMetrics;
+        long regionPosition = metrics.regionPosition(position);
+        int offset = metrics.regionOffset(position);
+        while (regionPosition < end) {
+            final int regionLength = (int) Math.min(end - regionPosition - offset, metrics.mappingSize() - offset);
+            if (regionPosition == mappedRegionPosition) {
+                regionMapper.sync(regionPosition, mappedRegionAddress, offset, regionLength);
+            } else if (!regionMapper.syncRegion(regionPosition, offset, regionLength) && toFirstMissingRegion) {
+                return;
+            }
+            regionPosition += metrics.regionSize();
+            offset = 0;
+        }
+    }
+
+    @Override
     public void close() {
         if (closed) {
             return;
