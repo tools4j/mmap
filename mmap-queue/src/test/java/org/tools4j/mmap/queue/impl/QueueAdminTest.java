@@ -491,6 +491,49 @@ class QueueAdminTest {
         return new File(dir, dir.getName() + suffix);
     }
 
+    @Test
+    void keepsRolledPayloadFileWhoseOverlapHoldsTheLastEntry() {
+        final File dir = queueDir();
+        final QueueConfig config = config(ChecksumMode.ON, true);
+        final int entryLength = 1000;
+        final int entryBytes = EntryHeader.HEADER_LENGTH + entryLength;
+        final long fileSize = config.maxPayloadFileSize();
+        //the entry starting before the end of payload file 0 and ending in its overlap, beyond the max file size
+        final int lastInFile0 = (int) (fileSize / entryBytes);
+        assertTrue((long) lastInFile0 * entryBytes + entryBytes > fileSize, "entry reaches into the overlap");
+        final List<String> expected = new ArrayList<>();
+        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config);
+             final Appender appender = queue.createAppender()) {
+            for (int i = 0; i <= lastInFile0 + 2; i++) {
+                expected.add(String.format("%04d", i).repeat(entryLength / 4));
+                assertEquals(i, appender.append(expected.get(i).getBytes(StandardCharsets.US_ASCII)));
+            }
+        }
+        final QueueFiles files = new QueueFiles(dir);
+        final File file0 = RollingFiles.fileForIndex(files.payloadFile(0), 0);
+        final File file1 = RollingFiles.fileForIndex(files.payloadFile(0), 1);
+        assertTrue(file1.exists(), "entries after the overlap entry in payload file 1");
+
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        assertEquals(2, admin.truncate(lastInFile0 + 1));
+        final List<String> deleted = names(admin.deleteUnusedFiles());
+        assertTrue(deleted.contains(file1.getName()), deleted.toString());
+        assertEquals(List.of(file0), List.of(RollingFiles.listFiles(files.payloadFile(0))), "files created ahead too");
+
+        final List<String> kept = new ArrayList<>(expected.subList(0, lastInFile0 + 1));
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE)) {
+            assertEquals(kept, readAll(queue, true));
+            try (final Appender appender = queue.createAppender()) {
+                for (int i = lastInFile0 + 1; i < expected.size(); i++) {
+                    kept.add(expected.get(i));
+                    assertEquals(i, appender.append(expected.get(i).getBytes(StandardCharsets.US_ASCII)));
+                }
+            }
+            assertEquals(kept, readAll(queue, true));
+        }
+        assertTrue(file1.exists(), "payload file 1 created again");
+    }
+
     private static List<String> names(final File[] files) {
         final List<String> names = new ArrayList<>();
         for (final File file : files) {
