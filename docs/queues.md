@@ -93,6 +93,14 @@ admin.copyTo(new File("/tmp/myQueueCopy"), true, admin.layout(),
         entry -> entry.storedChecksum() == entry.computeChecksum(),
         index -> System.out.println("removed corrupt entry: " + index));
 ```
+`compact()` rewrites the queue in place with one appender, with exclusive access, so that its entries are stored
+densely; like `copyTo(..)`, it validates the checksums, and also takes another layout and a filter.
+`deleteEntries(indices)` removes the given entries by compacting the queue. All queue instances must be closed first. A
+compaction copies the queue into a directory inside the queue directory, syncs it, and then sets a flag in the meta
+file from which it completes even if interrupted: it replaces the queue files with the copied ones, and finally writes
+the layout of the copy, clearing the flag. While the flag is set, the queue cannot be opened; the next operation with
+exclusive access, for instance `compact()` again, completes it.
+
 `truncate(size)` removes the entries from the given size on, with exclusive access, for instance those of a crash
 that were appended but not synced to disk; the other entries keep their indices. Their files are kept and used again
 by the entries appended next; `deleteUnusedFiles()` deletes the files no entry refers to, with exclusive access: the
@@ -110,6 +118,8 @@ mmap-admin <queue-dir> validate-checksums   # lists invalid entries, exit code 1
 mmap-admin <queue-dir> enable-checksums
 mmap-admin <queue-dir> disable-checksums
 mmap-admin <queue-dir> copy <dir> [--live]  # copies to a new queue, with --live while appenders are running
+mmap-admin <queue-dir> compact               # rewrites the queue in place with one appender
+mmap-admin <queue-dir> delete-entries <index>...  # removes entries, the later ones move down
 mmap-admin <queue-dir> truncate <size>      # removes the entries from the given size on
 mmap-admin <queue-dir> delete-unused-files  # deletes the files no entry refers to
 mmap-admin <queue-dir> release-ids [<id>...]  # appender IDs left by crashed processes, all if none given
