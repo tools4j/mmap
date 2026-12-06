@@ -186,6 +186,7 @@ public enum FileChannels {
         if (OS.WINDOWS) {
             return;
         }
+        //a directory opens for reading only (EISDIR otherwise), and fsync needs no write access
         try (FileChannel channel = FileChannel.open(directory.toPath(), StandardOpenOption.READ)) {
             channel.force(true);
         } catch (final IOException ex) {
