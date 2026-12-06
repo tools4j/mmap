@@ -610,12 +610,13 @@ class QueueAdminTest {
     @Test
     void copyFailsForEntryLongerThanMaxEntryLengthOfCopy() {
         final File dir = queueDir();
-        final QueueConfig largeOverlap = QueueConfig.configure(config(ChecksumMode.ON, false))
-                .payloadOverlapSize(REGION_SIZE)
+        //max entry length 2 * REGION_SIZE + 4096 - 8, versus REGION_SIZE + 4096 - 8 for the copy
+        final QueueConfig largeRegions = QueueConfig.configure(config(ChecksumMode.ON, false))
+                .payloadRegionSize(2 * REGION_SIZE)
                 .toImmutableQueueConfig();
-        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, largeOverlap);
+        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, largeRegions);
              final Appender appender = queue.createAppender()) {
-            appender.append(new byte[REGION_SIZE + 4096]);
+            appender.append(new byte[2 * REGION_SIZE]);
         }
         final File copyDir = copyDir();
         final IllegalStateException exception = assertThrows(IllegalStateException.class,
