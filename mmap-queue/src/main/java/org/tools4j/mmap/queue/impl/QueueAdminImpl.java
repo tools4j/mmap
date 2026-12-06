@@ -29,6 +29,7 @@ import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.concurrent.AtomicIdBitSet;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.core.internal.FileChannelLock;
+import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 import org.tools4j.mmap.mapping.api.Mappings;
@@ -61,6 +62,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import java.util.function.ObjLongConsumer;
 import java.util.function.Predicate;
@@ -146,7 +148,6 @@ public final class QueueAdminImpl implements QueueAdmin {
                 return 0;
             }
             final long entries = checksumAllEntries(access.layout);
-            syncFiles(files, false);
             access.writeLayout(access.layout.withChecksumMode(ChecksumMode.ON));
             return entries;
         }
@@ -210,7 +211,7 @@ public final class QueueAdminImpl implements QueueAdmin {
             final long[] copied = {0};
             try (final Appender appender = queue.createAppender()) {
                 forEachEntry(source, (file, config) -> Mappings.dynamicMapping(file, OpenMode.READ_ONLY, config),
-                        (payload, index) -> {
+                        payload -> {}, (payload, index) -> {
                             entry.wrap(payload.buffer(), index, checksums);
                             if (!filter.test(entry)) {
                                 removedEntries.accept(index);
@@ -230,9 +231,11 @@ public final class QueueAdminImpl implements QueueAdmin {
                         });
             }
             queue.close();
-            syncFiles(target, true);
-            //TODO force the directory of the copy (FileChannels.forceDirectory of the msync work), and its parent if
-            //     the copy created it, so that the new files are durable
+            syncFiles(target);
+            FileChannels.forceDirectory(directory);
+            if (createdDirectory) {
+                FileChannels.forceDirectory(directory.getAbsoluteFile().getParentFile());
+            }
             return copied[0];
         } catch (final Throwable t) {
             Closeables.closeOnFailure(queue, t);
@@ -348,8 +351,8 @@ public final class QueueAdminImpl implements QueueAdmin {
                 move(file, new File(directory, files.queueName() + "_" + name.substring(copyPrefix.length())));
             }
         }
-        //TODO force the queue directory (FileChannels.forceDirectory of the msync work) before clearing the flag, so
-        //     that the deletes, the rename and the moves are durable when the queue can be opened again
+        //the deletes, the rename and the moves are durable before the queue can be opened again
+        FileChannels.forceDirectory(directory);
         access.completeCompacting(QueueLayoutConfigImpl.of(layout));
         deleteDirectory(copied);
     }
@@ -402,22 +405,20 @@ public final class QueueAdminImpl implements QueueAdmin {
                     OpenMode.OPEN_OR_CREATE, headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
                             config.appenderConfig().maxOpenHeaderFiles(), 0, false))) {
                 last = Headers.binarySearchLastIndex(header, size);
-                //from the last entry downwards, so that the headers stay dense if this is interrupted
+                //from the last entry downwards, syncing each block of headers, which lies within one page, before
+                //clearing those of lower indices, so that the headers stay dense if this is interrupted, also on disk
                 for (long index = last; index >= size; index--) {
                     if (!Headers.moveToHeaderIndex(header, index)) {
                         throw new IllegalStateException("Moving to header of entry " + index + " failed for queue " +
                                 files.queueName());
                     }
                     header.buffer().putLongRelease(0, NULL_HEADER);
+                    if (index == size || (index & (Headers.BIJECTION_BLOCK_SIZE - 1)) == 0) {
+                        header.sync();
+                    }
                 }
             }
-            if (last == Index.NULL) {
-                return 0;
-            }
-            //TODO msync the cleared headers from the last one downwards (msync work), so that a machine crash cannot
-            //     leave a gap in the headers by writing back some pages but not those of lower indices
-            syncFiles(files, false);
-            return last - size + 1;
+            return last == Index.NULL ? 0 : last - size + 1;
         }
     }
 
@@ -704,21 +705,32 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     /**
-     * Computes and stores the checksum of every entry up to the first empty header, and returns the entry count.
+     * Computes and stores the checksum of every entry up to the first empty header, syncing them to disk, and returns
+     * the entry count.
      */
     private long checksumAllEntries(final QueueLayoutConfig layout) {
         final MutableMemoryBuffer indexBuffer = MemoryBuffers.allocateDirect(Long.BYTES);
         return forEachEntry(layout,
                 (file, config) -> Mappings.dynamicMutableMapping(file, OpenMode.READ_WRITE, config),
+                QueueAdminImpl::syncRegion,
                 (payload, index) -> storeChecksum(payload.buffer(), index, layout.maxEntryLength(), indexBuffer));
+    }
+
+    /** Syncs the whole region of the payload mapping, with the overlap, into which its last entry may reach */
+    private static void syncRegion(final DynamicMutableMapping payload) {
+        payload.moveTo(payload.regionMetrics().regionPosition(payload.position()), DynamicMapping.STRETCH_LENGTH);
+        payload.sync();
     }
 
     /**
      * Passes the payload mapping of every entry up to the first empty header to the given consumer, moved to the
-     * entry, through mappings created on demand with a synchronous mapping strategy, and returns the entry count.
+     * entry, through mappings created on demand with a synchronous mapping strategy, and returns the entry count;
+     * passes a payload mapping to the region leaver before it moves to another region, and before it is closed if all
+     * entries were passed.
      */
     private <M extends DynamicMapping> long forEachEntry(final QueueLayoutConfig layout,
                                                          final BiFunction<File, MappingConfig, M> payloadMappings,
+                                                         final Consumer<? super M> regionLeaver,
                                                          final ObjLongConsumer<? super M> consumer) {
         final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
         final MappingConfig payloadConfig = payloadMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
@@ -735,12 +747,21 @@ public final class QueueAdminImpl implements QueueAdmin {
                     payloads.set(appenderId, payload);
                 }
                 final long position = Headers.payloadPosition(hdr);
+                if (payload.isMapped() && payload.regionMetrics().regionPosition(position) !=
+                        payload.regionMetrics().regionPosition(payload.position())) {
+                    regionLeaver.accept(payload);
+                }
                 if (!payload.moveTo(position, DynamicMapping.STRETCH_LENGTH)) {
                     throw new IllegalStateException("Moving to payload position " + position + " of entry " + index +
                             " failed for queue " + files.queueName());
                 }
                 consumer.accept(payload, index);
                 index++;
+            }
+            for (final M payload : payloads) {
+                if (payload != null) {
+                    regionLeaver.accept(payload);
+                }
             }
             return index;
         } finally {
@@ -779,18 +800,17 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     /**
-     * Forces the queue files to disk, with or without the meta file, after their mappings were closed: the page cache
-     * holds the pages written through the mappings, which fsync writes on Linux and macOS.
+     * Forces the queue files to disk after their mappings were closed: the page cache holds the pages written through
+     * the mappings, which fsync writes on Linux and macOS.
      */
-    private static void syncFiles(final QueueFiles queue, final boolean metaFile) {
-        //TODO msync through the mappings once mappings can sync, so that it also holds on Windows
+    private static void syncFiles(final QueueFiles queue) {
+        //TODO sync through the appender of the copy once queues sync (msync step 4), as it is not verified that
+        //     FlushFileBuffers writes the pages of unmapped views on Windows
         for (final File file : queue.listFiles()) {
-            if (metaFile || !file.equals(queue.metaFile())) {
-                try (final FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.WRITE)) {
-                    channel.force(true);
-                } catch (final IOException e) {
-                    throw new IllegalStateException("Syncing queue file " + file + " failed: " + e, e);
-                }
+            try (final FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.WRITE)) {
+                channel.force(true);
+            } catch (final IOException e) {
+                throw new IllegalStateException("Syncing queue file " + file + " failed: " + e, e);
             }
         }
     }
