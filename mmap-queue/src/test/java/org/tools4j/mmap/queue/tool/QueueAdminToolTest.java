@@ -234,6 +234,29 @@ class QueueAdminToolTest {
     }
 
     @Test
+    void compactsQueueAndDeletesEntries() {
+        createQueue(ChecksumMode.ON);
+        final String dir = queueDir().getPath();
+        assertEquals(QueueAdminTool.OK, run(dir, "compact"));
+        assertEquals("Compacted, " + ENTRIES + " entries" + System.lineSeparator(), out());
+        out.reset();
+        assertEquals(QueueAdminTool.OK, run(dir, "delete-entries", "3", "0"));
+        assertEquals("Removed 2 entries" + System.lineSeparator(), out());
+        assertEquals(ENTRIES - 2, QueueAdmin.of(queueDir()).size());
+        assertEquals(QueueAdminTool.ERROR, run(dir, "delete-entries", String.valueOf(ENTRIES)));
+        assertTrue(err().startsWith("Error: Invalid index " + ENTRIES), err());
+        err.reset();
+        assertEquals(QueueAdminTool.ERROR, run(dir, "delete-entries", "x"));
+        assertTrue(err().startsWith("Error: Invalid index x"), err());
+        err.reset();
+        assertEquals(QueueAdminTool.ERROR, run(dir, "delete-entries"));
+        assertTrue(err().startsWith("Invalid arguments"), err());
+        err.reset();
+        assertEquals(QueueAdminTool.ERROR, run(dir, "compact", "1"));
+        assertTrue(err().startsWith("Invalid arguments"), err());
+    }
+
+    @Test
     void deletesUnusedFiles() {
         //payload file and rolled header file
         createQueue(ChecksumMode.ON);

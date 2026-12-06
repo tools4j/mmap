@@ -53,6 +53,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -73,6 +75,10 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConf
  * the queue's meta file and all appender IDs while they run, through an {@link ExclusiveAccess}.
  */
 public final class QueueAdminImpl implements QueueAdmin {
+    /** Suffix of the directory inside the queue directory that a compaction copies the queue to */
+    private static final String COPYING = ".compacting";
+    /** Suffix of the directory the copy is renamed to once the queue files are deleted */
+    private static final String COPIED = ".compacted";
     private final File directory;
     private final QueueFiles files;
     private final QueueConfig defaults = QueueConfig.getDefault();
@@ -80,7 +86,9 @@ public final class QueueAdminImpl implements QueueAdmin {
     public QueueAdminImpl(final File directory) {
         this.directory = requireNonNull(directory);
         this.files = new QueueFiles(directory);
-        layout();//fails if the queue does not exist
+        if (QueueMetaFile.read(files.metaFile(), true) == null) {
+            throw queueDoesNotExist();
+        }
     }
 
     @Override
@@ -133,7 +141,7 @@ public final class QueueAdminImpl implements QueueAdmin {
 
     @Override
     public long enableChecksums() {
-        try (final ExclusiveAccess access = new ExclusiveAccess()) {
+        try (final ExclusiveAccess access = exclusiveAccess()) {
             if (access.layout.checksumMode() == ChecksumMode.ON) {
                 return 0;
             }
@@ -146,7 +154,7 @@ public final class QueueAdminImpl implements QueueAdmin {
 
     @Override
     public void disableChecksums() {
-        try (final ExclusiveAccess access = new ExclusiveAccess()) {
+        try (final ExclusiveAccess access = exclusiveAccess()) {
             if (access.layout.checksumMode() != ChecksumMode.OFF) {
                 access.writeLayout(access.layout.withChecksumMode(ChecksumMode.OFF));
             }
@@ -177,7 +185,7 @@ public final class QueueAdminImpl implements QueueAdmin {
             throw new IllegalArgumentException("Queue exists already: " + directory);
         }
         if (exclusive) {
-            try (final ExclusiveAccess access = new ExclusiveAccess()) {
+            try (final ExclusiveAccess access = exclusiveAccess()) {
                 return copyEntries(access.layout, directory, layout == null ? access.layout : layout, filter,
                         removedEntries);
             }
@@ -247,11 +255,144 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     @Override
+    public long compact() {
+        return compactQueue(null, entry -> true, index -> {});
+    }
+
+    @Override
+    public long compact(final QueueLayoutConfig layout, final Predicate<? super Entry> filter,
+                        final LongConsumer removedEntries) {
+        return compactQueue(requireNonNull(layout), requireNonNull(filter), requireNonNull(removedEntries));
+    }
+
+    /** Compacts the queue with the given layout, or the current layout if null */
+    private long compactQueue(final QueueLayoutConfig layout, final Predicate<? super Entry> filter,
+                              final LongConsumer removedEntries) {
+        try (final ExclusiveAccess access = exclusiveAccess()) {
+            return compact(access, layout == null ? access.layout : layout, filter, removedEntries);
+        }
+    }
+
+    @Override
+    public long deleteEntries(final long... indices) {
+        final long[] sorted = Arrays.stream(indices).sorted().distinct().toArray();
+        try (final ExclusiveAccess access = exclusiveAccess()) {
+            if (sorted.length == 0) {
+                return 0;
+            }
+            final long size = size(access.layout);
+            if (sorted[0] < 0 || sorted[sorted.length - 1] >= size) {
+                throw new IllegalArgumentException("Invalid index " + (sorted[0] < 0 ? sorted[0] :
+                        sorted[sorted.length - 1]) + ", not in [0, " + (size - 1) + "]");
+            }
+            compact(access, access.layout, entry -> Arrays.binarySearch(sorted, entry.index()) < 0, index -> {});
+            return sorted.length;
+        }
+    }
+
+    private long size(final QueueLayoutConfig layout) {
+        try (final DynamicMapping header = readHeader(layout)) {
+            return Headers.binarySearchLastIndex(header, Index.FIRST) + 1;
+        }
+    }
+
+    /**
+     * Copies the queue into the copying directory inside the queue directory, deleting what an interrupted compaction
+     * left there, then sets the compacting flag, the commit point, and completes the compaction.
+     */
+    private long compact(final ExclusiveAccess access, final QueueLayoutConfig layout,
+                         final Predicate<? super Entry> filter, final LongConsumer removedEntries) {
+        final File copying = compactionDirectory(COPYING);
+        final File copied = compactionDirectory(COPIED);
+        deleteDirectory(copying);
+        deleteDirectory(copied);
+        final long entries = copyEntries(access.layout, copying, layout, filter, removedEntries);
+        access.markCompacting();
+        completeCompaction(access);
+        return entries;
+    }
+
+    /**
+     * Completes a compaction whose copy is complete and whose compacting flag is set, also one that was interrupted,
+     * each step being repeatable: deletes the queue files but the meta and ID pool files while the copy is in the
+     * copying directory, then renames it to the copied directory, moves the copied files from there into the queue
+     * directory, named after the queue, and finally rewrites the meta file with the layout of the copy, clearing the
+     * flag.
+     */
+    private void completeCompaction(final ExclusiveAccess access) {
+        final File copying = compactionDirectory(COPYING);
+        final File copied = compactionDirectory(COPIED);
+        if (copying.isDirectory()) {
+            for (final File file : files.listFiles()) {
+                if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile())) {
+                    delete(file);
+                }
+            }
+            move(copying, copied);
+        }
+        if (!copied.isDirectory()) {
+            throw new IllegalStateException("Compaction of queue " + files.queueName() + " cannot be completed, " +
+                    "its copy is missing: " + copied);
+        }
+        final QueueFiles copy = new QueueFiles(copying);
+        final QueueLayoutConfig layout = QueueMetaFile.read(new File(copied, copy.metaFile().getName()));
+        if (layout == null) {
+            throw new IllegalStateException("Compaction of queue " + files.queueName() + " cannot be completed, " +
+                    "the meta file of its copy is missing in " + copied);
+        }
+        final String copyPrefix = copy.queueName() + "_";
+        for (final File file : queueFiles(copied)) {
+            final String name = file.getName();
+            if (!name.equals(copy.metaFile().getName()) && !name.equals(copy.idPoolFile().getName())) {
+                assert name.startsWith(copyPrefix) : name;
+                move(file, new File(directory, files.queueName() + "_" + name.substring(copyPrefix.length())));
+            }
+        }
+        //TODO force the queue directory (FileChannels.forceDirectory of the msync work) before clearing the flag, so
+        //     that the deletes, the rename and the moves are durable when the queue can be opened again
+        access.completeCompacting(QueueLayoutConfigImpl.of(layout));
+        deleteDirectory(copied);
+    }
+
+    private File compactionDirectory(final String suffix) {
+        return new File(directory, files.queueName() + suffix);
+    }
+
+    private static File[] queueFiles(final File directory) {
+        final File[] queueFiles = directory.listFiles((dir, name) -> name.endsWith(QueueFiles.FILE_ENDING));
+        return queueFiles == null ? new File[0] : queueFiles;
+    }
+
+    /** Deletes the queue files in the directory and the directory, if it exists */
+    private static void deleteDirectory(final File directory) {
+        if (directory.isDirectory()) {
+            for (final File file : queueFiles(directory)) {
+                delete(file);
+            }
+            delete(directory);
+        }
+    }
+
+    private static void delete(final File file) {
+        if (!file.delete()) {
+            throw new IllegalStateException("Deleting " + file + " failed");
+        }
+    }
+
+    private static void move(final File source, final File target) {
+        try {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        } catch (final IOException e) {
+            throw new IllegalStateException("Moving " + source + " to " + target + " failed: " + e, e);
+        }
+    }
+
+    @Override
     public long truncate(final long size) {
         if (size < 0) {
             throw new IllegalArgumentException("Invalid size " + size + ", must not be negative");
         }
-        try (final ExclusiveAccess access = new ExclusiveAccess()) {
+        try (final ExclusiveAccess access = exclusiveAccess()) {
             if (size > Index.MAX) {
                 return 0;
             }
@@ -282,7 +423,7 @@ public final class QueueAdminImpl implements QueueAdmin {
 
     @Override
     public File[] deleteUnusedFiles() {
-        try (final ExclusiveAccess access = new ExclusiveAccess()) {
+        try (final ExclusiveAccess access = exclusiveAccess()) {
             final List<File> unused = unusedFiles(access.layout);
             for (final File file : unused) {
                 if (!file.delete()) {
@@ -389,6 +530,23 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     /**
+     * Returns exclusive access to the queue, after completing a compaction that was interrupted after its copy was
+     * complete.
+     */
+    private ExclusiveAccess exclusiveAccess() {
+        final ExclusiveAccess access = new ExclusiveAccess();
+        if (access.compacting) {
+            try {
+                completeCompaction(access);
+            } catch (final Throwable t) {
+                Closeables.closeOnFailure(access, t);
+                throw t;
+            }
+        }
+        return access;
+    }
+
+    /**
      * Exclusive access to the queue while open: the exclusive lock of the meta file, so that opening the queue waits,
      * and all appender IDs, so that no appender can be created; closing releases all IDs.
      */
@@ -396,7 +554,8 @@ public final class QueueAdminImpl implements QueueAdmin {
         final RandomAccessFile metaFile;
         final FileChannelLock metaLock;
         final AppenderIdPool idPool;
-        final QueueLayoutConfigImpl layout;
+        QueueLayoutConfigImpl layout;
+        boolean compacting;
 
         ExclusiveAccess() {
             final File file = files.metaFile();
@@ -416,6 +575,7 @@ public final class QueueAdminImpl implements QueueAdmin {
             }
             try {
                 this.layout = readLayout(metaFile.getChannel(), file);
+                this.compacting = readCompacting(metaFile.getChannel(), file);
                 this.idPool = openIdPool();
             } catch (final Throwable t) {
                 unlockOnFailure(t);
@@ -449,7 +609,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         private QueueLayoutConfigImpl readLayout(final FileChannel channel, final File file) {
             final QueueLayoutConfig stored;
             try {
-                stored = QueueMetaFile.read(file, channel);
+                stored = QueueMetaFile.read(file, channel, true);
             } catch (final IOException e) {
                 throw new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
             }
@@ -457,6 +617,14 @@ public final class QueueAdminImpl implements QueueAdmin {
                 throw queueDoesNotExist();
             }
             return QueueLayoutConfigImpl.of(stored);
+        }
+
+        private boolean readCompacting(final FileChannel channel, final File file) {
+            try {
+                return QueueMetaFile.compacting(channel);
+            } catch (final IOException e) {
+                throw new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
+            }
         }
 
         private void unlockOnFailure(final Throwable failure) {
@@ -468,6 +636,28 @@ public final class QueueAdminImpl implements QueueAdmin {
         void writeLayout(final QueueLayoutConfig newLayout) {
             try {
                 QueueMetaFile.rewriteFlags(metaFile.getChannel(), newLayout);
+            } catch (final IOException e) {
+                throw new IllegalStateException("Writing queue meta file " + files.metaFile() + " failed: " + e, e);
+            }
+        }
+
+        /** Rewrites the layout with the compacting flag set, the commit point of a compaction */
+        void markCompacting() {
+            rewriteCompacting(layout);
+            compacting = true;
+        }
+
+        /** Rewrites the layout with the compacting flag set, and then clears the flag, completing a compaction */
+        void completeCompacting(final QueueLayoutConfigImpl newLayout) {
+            rewriteCompacting(newLayout);
+            writeLayout(newLayout);
+            layout = newLayout;
+            compacting = false;
+        }
+
+        private void rewriteCompacting(final QueueLayoutConfig newLayout) {
+            try {
+                QueueMetaFile.rewrite(metaFile.getChannel(), newLayout, true);
             } catch (final IOException e) {
                 throw new IllegalStateException("Writing queue meta file " + files.metaFile() + " failed: " + e, e);
             }

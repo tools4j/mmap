@@ -26,6 +26,7 @@ package org.tools4j.mmap.queue.impl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.impl.RollingFiles;
@@ -37,15 +38,18 @@ import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.QueueAdmin;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
+import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -331,6 +335,160 @@ class QueueAdminTest {
             }
             assertEquals(kept, readAll(queue, true));
         }
+    }
+
+    @ParameterizedTest(name = "rollPayloadFiles={0}")
+    @ValueSource(booleans = {true, false})
+    void compactionStoresEntriesWithOneAppender(final boolean rollPayloadFiles) {
+        final File dir = queueDir();
+        final List<String> expected = appendEntries(dir, config(ChecksumMode.ON, rollPayloadFiles));
+        final QueueFiles files = new QueueFiles(dir);
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        final QueueLayoutConfig layout = admin.layout();
+        assertEquals(ENTRIES, admin.compact());
+        assertEquals(layout, admin.layout());
+        assertTrue(files.firstPayloadFile(0, rollPayloadFiles).exists());
+        assertFalse(files.firstPayloadFile(1, rollPayloadFiles).exists(), "one appender");
+        assertEquals(List.of("queue"), names(requireNonNull(dir.getParentFile().listFiles())));
+        assertFalse(names(requireNonNull(dir.listFiles())).stream().anyMatch(name -> name.contains("compact")),
+                "no copy left");
+        assertEquals(0, acquiredIds(dir), "IDs released");
+        assertEquals(ENTRIES, admin.validateChecksums(index -> fail("invalid entry " + index)));
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE)) {
+            assertEquals(expected, readAll(queue, true));
+            try (final Appender appender = queue.createAppender()) {
+                expected.add("appended after compacting");
+                assertEquals(ENTRIES, appender.append("appended after compacting".getBytes(StandardCharsets.US_ASCII)));
+            }
+            assertEquals(expected, readAll(queue, true));
+        }
+    }
+
+    @Test
+    void compactionWithOtherLayoutRemovesFilteredEntries() {
+        final File dir = queueDir();
+        final List<String> entries = appendEntries(dir, config(ChecksumMode.OFF, false));
+        final List<Long> removed = new ArrayList<>();
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        assertEquals(ENTRIES - 2, admin.compact(config(ChecksumMode.ON, true),
+                entry -> entry.index() != 1 && entry.index() != 7, removed::add));
+        assertEquals(List.of(1L, 7L), removed);
+        assertEquals(ChecksumMode.ON, admin.layout().checksumMode());
+        assertTrue(admin.layout().rollPayloadFiles());
+        final List<String> expected = new ArrayList<>(entries);
+        expected.remove(7);
+        expected.remove(1);
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
+            assertEquals(expected, readAll(queue, true));
+        }
+    }
+
+    @Test
+    void deletingEntriesMovesLaterEntriesDown() {
+        final File dir = queueDir();
+        final List<String> entries = appendEntries(dir, config(ChecksumMode.ON, false));
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        assertThrows(IllegalArgumentException.class, () -> admin.deleteEntries(0, ENTRIES));
+        assertThrows(IllegalArgumentException.class, () -> admin.deleteEntries(-1, 0));
+        assertEquals(ENTRIES, admin.size(), "none removed");
+        assertEquals(0, admin.deleteEntries());
+        assertEquals(3, admin.deleteEntries(ENTRIES - 1, 5, 0, 5));
+        final List<String> expected = new ArrayList<>(entries.subList(1, ENTRIES - 1));
+        expected.remove(4);
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
+            assertEquals(expected, readAll(queue, true));
+        }
+    }
+
+    @Test
+    void failedCompactionLeavesQueueUnchanged() throws IOException {
+        final File dir = queueDir();
+        appendEntries(dir, config(ChecksumMode.ON, false));
+        try (final RandomAccessFile payload = new RandomAccessFile(new QueueFiles(dir).payloadFile(1), "rw")) {
+            payload.seek(EntryHeader.HEADER_LENGTH + 3);
+            payload.write('X');
+        }
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        final IllegalStateException exception = assertThrows(IllegalStateException.class, admin::compact);
+        assertTrue(exception.getMessage().contains("Entry 1 "), exception.getMessage());
+        assertFalse(compactionDir(dir, ".compacting").exists(), "copy deleted");
+        assertEquals(0, acquiredIds(dir), "IDs released");
+        final List<Long> invalid = new ArrayList<>();
+        assertEquals(ENTRIES, admin.validateChecksums(invalid::add), "entries unchanged");
+        assertEquals(List.of(1L), invalid);
+    }
+
+    @Test
+    void compactionDiscardsCopyOfInterruptedCompactionBeforeCommit() throws IOException {
+        final File dir = queueDir();
+        final List<String> entries = appendEntries(dir, config(ChecksumMode.ON, false));
+        final File copying = compactionDir(dir, ".compacting");
+        assertTrue(copying.mkdir());
+        Files.write(copying.toPath().resolve("queue.compacting_hdr.mmq"), new byte[16]);
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
+            assertEquals(entries, readAll(queue, true), "queue unchanged");
+        }
+        assertEquals(ENTRIES, QueueAdmin.of(dir).compact());
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
+            assertEquals(entries, readAll(queue, true));
+        }
+    }
+
+    /** Steps of a compaction after its commit point, at which it is interrupted */
+    enum Interruption { FLAG_SET, FILES_DELETED, FILES_PARTLY_MOVED, LAYOUT_WRITTEN }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Interruption.class)
+    void interruptedCompactionIsCompletedByNextExclusiveOperation(final Interruption interruption) throws IOException {
+        final File dir = queueDir();
+        final List<String> entries = appendEntries(dir, config(ChecksumMode.OFF, true));
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        final QueueLayoutConfig newLayout = config(ChecksumMode.ON, false);
+        final File copying = compactionDir(dir, ".compacting");
+        final File copied = compactionDir(dir, ".compacted");
+        final QueueFiles files = new QueueFiles(dir);
+        admin.copyTo(copying, true, newLayout, entry -> true, index -> {});
+        try (final RandomAccessFile meta = new RandomAccessFile(files.metaFile(), "rw")) {
+            QueueMetaFile.rewrite(meta.getChannel(), admin.layout(), true);
+            if (interruption.compareTo(Interruption.FILES_DELETED) >= 0) {
+                for (final File file : files.listFiles()) {
+                    if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile())) {
+                        Files.delete(file.toPath());
+                    }
+                }
+                Files.move(copying.toPath(), copied.toPath());
+            }
+            if (interruption.compareTo(Interruption.FILES_PARTLY_MOVED) >= 0) {
+                final File header = new File(copied, "queue.compacting_hdr_0.mmq");
+                Files.move(header.toPath(), new File(dir, "queue_hdr_0.mmq").toPath());
+            }
+            if (interruption == Interruption.LAYOUT_WRITTEN) {
+                for (final File file : requireNonNull(copied.listFiles())) {
+                    if (file.getName().contains("_dat_")) {
+                        Files.move(file.toPath(), new File(dir, file.getName().replace("queue.compacting_",
+                                "queue_")).toPath());
+                    }
+                }
+                QueueMetaFile.rewrite(meta.getChannel(), QueueLayoutConfigImpl.of(newLayout), true);
+            }
+        }
+        final IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> Queue.open(dir, OpenMode.READ_ONLY));
+        assertTrue(exception.getMessage().contains("is being compacted"), exception.getMessage());
+        assertThrows(IllegalStateException.class, admin::size);
+
+        assertEquals(0, admin.deleteUnusedFiles().length, "completes the compaction first");
+        assertEquals(ChecksumMode.ON, admin.layout().checksumMode());
+        assertFalse(admin.layout().rollPayloadFiles());
+        assertFalse(copying.exists());
+        assertFalse(copied.exists());
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
+            assertEquals(entries, readAll(queue, true));
+        }
+    }
+
+    private static File compactionDir(final File dir, final String suffix) {
+        return new File(dir, dir.getName() + suffix);
     }
 
     private static List<String> names(final File[] files) {

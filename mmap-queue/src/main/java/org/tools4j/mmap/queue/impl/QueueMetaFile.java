@@ -45,7 +45,7 @@ import java.nio.charset.StandardCharsets;
  *          0     8  magic, the ASCII bytes "t4jmmapq"
  *          8     4  format version
  *         12     4  flags: bit 0 expand header file, bit 1 expand payload files, bit 2 roll header file,
- *                   bit 3 roll payload files, bit 4 checksums; other bits zero
+ *                   bit 3 roll payload files, bit 4 checksums, bit 5 compacting; other bits zero
  *         16     4  header region size
  *         20     4  payload region size
  *         24     8  min header file size
@@ -62,6 +62,9 @@ import java.nio.charset.StandardCharsets;
  * The meta file is written under an exclusive file lock, and read under a shared file lock. The magic number is
  * written last, so that a meta file without magic number is incomplete, for instance because its creator crashed, and
  * is treated as if the queue did not exist, unless it is longer than a meta file, which makes it a foreign file.
+ * <p>
+ * The compacting flag is not part of the layout: it is set while a compaction replaces the queue files, so that the
+ * queue cannot be opened, also by library versions not knowing the flag, until the compaction is complete.
  */
 enum QueueMetaFile {
     ;
@@ -87,15 +90,31 @@ enum QueueMetaFile {
     private static final int ROLL_PAYLOAD_FILES_FLAG = 1 << 3;
     private static final int CHECKSUMS_FLAG = 1 << 4;
     private static final int ALL_FLAGS = (CHECKSUMS_FLAG << 1) - 1;
+    private static final int COMPACTING_FLAG = CHECKSUMS_FLAG << 1;
 
     /**
      * Reads the queue layout from the given meta file, if it exists and is complete.
      *
      * @param file the meta file
      * @return the queue layout, or null if the file does not exist or is incomplete
-     * @throws IllegalStateException if the file is not a queue meta file, or has an unsupported format version
+     * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
+     *                               queue is being compacted
      */
     static QueueLayoutConfig read(final File file) {
+        return read(file, false);
+    }
+
+    /**
+     * Reads the queue layout from the given meta file, if it exists and is complete, also while the queue is being
+     * compacted.
+     *
+     * @param file       the meta file
+     * @param compacting true to read the layout also if the queue is being compacted
+     * @return the queue layout, or null if the file does not exist or is incomplete
+     * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
+     *                               queue is being compacted and compacting is false
+     */
+    static QueueLayoutConfig read(final File file, final boolean compacting) {
         if (!file.isFile()) {
             return null;
         }
@@ -103,7 +122,7 @@ enum QueueMetaFile {
              final FileChannelLock lock = FileChannelLock.create(raf.getChannel())) {
             lock.lockShared();
             try {
-                return read(file, raf.getChannel());
+                return read(file, raf.getChannel(), compacting);
             } finally {
                 lock.unlock();
             }
@@ -185,9 +204,27 @@ enum QueueMetaFile {
      * @param channel the channel of the meta file
      * @return the queue layout, or null if the file is incomplete
      * @throws IOException if reading fails
-     * @throws IllegalStateException if the file is not a queue meta file, or has an unsupported format version
+     * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
+     *                               queue is being compacted
      */
     static QueueLayoutConfig read(final File file, final FileChannel channel) throws IOException {
+        return read(file, channel, false);
+    }
+
+    /**
+     * Reads the queue layout from the given channel of the meta file, which the caller has locked, also while the
+     * queue is being compacted.
+     *
+     * @param file       the meta file, used in exceptions
+     * @param channel    the channel of the meta file
+     * @param compacting true to read the layout also if the queue is being compacted
+     * @return the queue layout, or null if the file is incomplete
+     * @throws IOException if reading fails
+     * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
+     *                               queue is being compacted and compacting is false
+     */
+    static QueueLayoutConfig read(final File file, final FileChannel channel, final boolean compacting)
+            throws IOException {
         final long length = channel.size();
         final ByteBuffer buffer = ByteBuffer.allocate(LENGTH).order(ByteOrder.LITTLE_ENDIAN);
         int read;
@@ -213,9 +250,13 @@ enum QueueMetaFile {
             throw invalidLength(file, length);
         }
         final int flags = buffer.getInt(FLAGS_OFFSET);
-        if ((flags & ~ALL_FLAGS) != 0) {
-            throw new IllegalStateException("Unknown flags 0x" + Integer.toHexString(flags & ~ALL_FLAGS) +
-                    " in queue meta file: " + file);
+        if ((flags & ~(ALL_FLAGS | COMPACTING_FLAG)) != 0) {
+            throw new IllegalStateException("Unknown flags 0x" +
+                    Integer.toHexString(flags & ~(ALL_FLAGS | COMPACTING_FLAG)) + " in queue meta file: " + file);
+        }
+        if (!compacting && (flags & COMPACTING_FLAG) != 0) {
+            throw new IllegalStateException("Queue " + file.getParentFile() + " is being compacted, or its " +
+                    "compaction was interrupted: complete it with QueueAdmin.compact() or mmap-admin compact");
         }
         return new QueueLayoutConfigImpl(
                 buffer.getInt(HEADER_REGION_SIZE_OFFSET),
@@ -270,6 +311,48 @@ enum QueueMetaFile {
         while (buffer.hasRemaining()) {
             channel.write(buffer, FLAGS_OFFSET + buffer.position());
         }
+        channel.force(true);
+    }
+
+    /**
+     * Returns whether the compacting flag is set in the given channel of an existing meta file, which the caller has
+     * locked.
+     *
+     * @param channel the channel of the meta file
+     * @return true if the queue is being compacted
+     * @throws IOException if reading fails
+     */
+    static boolean compacting(final FileChannel channel) throws IOException {
+        final ByteBuffer buffer = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        int read;
+        do {
+            read = channel.read(buffer, FLAGS_OFFSET + buffer.position());
+        } while (read >= 0 && buffer.hasRemaining());
+        return (buffer.getInt(0) & COMPACTING_FLAG) != 0;
+    }
+
+    /**
+     * Rewrites the given layout to the given channel of an existing meta file, which the caller has locked
+     * exclusively, with or without the compacting flag, and forces it to disk: the flags and layout values are written
+     * in one piece, the magic number and format version are unchanged.
+     *
+     * @param channel    the channel of the meta file
+     * @param layout     the layout to write
+     * @param compacting true to set the compacting flag
+     * @throws IOException if writing fails
+     */
+    static void rewrite(final FileChannel channel, final QueueLayoutConfig layout, final boolean compacting)
+            throws IOException {
+        final ByteBuffer buffer = ByteBuffer.allocate(LENGTH).order(ByteOrder.LITTLE_ENDIAN);
+        buffer.putInt(FLAGS_OFFSET, flags(layout) | (compacting ? COMPACTING_FLAG : 0));
+        buffer.putInt(HEADER_REGION_SIZE_OFFSET, layout.headerRegionSize());
+        buffer.putInt(PAYLOAD_REGION_SIZE_OFFSET, layout.payloadRegionSize());
+        buffer.putInt(PAYLOAD_OVERLAP_SIZE_OFFSET, layout.payloadOverlapSize());
+        buffer.putLong(MIN_HEADER_FILE_SIZE_OFFSET, layout.minHeaderFileSize());
+        buffer.putLong(MAX_HEADER_FILE_SIZE_OFFSET, layout.maxHeaderFileSize());
+        buffer.putLong(MIN_PAYLOAD_FILE_SIZE_OFFSET, layout.minPayloadFileSize());
+        buffer.putLong(MAX_PAYLOAD_FILE_SIZE_OFFSET, layout.maxPayloadFileSize());
+        writeFully(channel, buffer.position(FLAGS_OFFSET));
         channel.force(true);
     }
 

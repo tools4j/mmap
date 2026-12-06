@@ -239,10 +239,10 @@ class QueueMetaTest {
     @Test
     void unknownFlagIsRejected() throws IOException {
         Queue.open(queueDir(), OpenMode.CREATE).close();
-        writeMetaBytes(12, ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 1 << 5).array());
+        writeMetaBytes(12, ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 1 << 6).array());
         final IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> Queue.open(queueDir(), OpenMode.READ_ONLY));
-        assertTrue(exception.getMessage().contains("Unknown flags 0x20"), exception.getMessage());
+        assertTrue(exception.getMessage().contains("Unknown flags 0x40"), exception.getMessage());
     }
 
     @Test

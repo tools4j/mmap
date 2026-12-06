@@ -32,7 +32,8 @@ import java.util.function.Predicate;
 
 /**
  * Administration of an existing queue, created with {@link #of(File)}: queue information, checksums, copying,
- * truncation, unused files and appender IDs, see the sections below, after those applying to all operations.
+ * compaction, truncation, unused files and appender IDs, see the sections below, after those applying to all
+ * operations.
  *
  * <h2>All operations</h2>
  * <h3>Access</h3>
@@ -75,6 +76,21 @@ import java.util.function.Predicate;
  * admin.copyTo(directory, true, admin.layout(), entry -> entry.storedChecksum() == entry.computeChecksum(),
  *         index -> System.out.println("Removed corrupt entry " + index));
  * }</pre>
+ *
+ * <h2 id="compaction">Compaction</h2>
+ * {@link #compact()} rewrites the queue in place with one appender, with
+ * <a href="#exclusive-access">exclusive access</a>, so that its entries are stored densely in one payload file or its
+ * rolled files, without the space of the entries of other appenders in between. Like {@code copyTo(..)}, it validates
+ * the checksums, keeps the indices, and also takes another layout and a filter removing entries;
+ * {@link #deleteEntries(long...)} removes the entries with the given indices. All queue instances must be closed
+ * first: instances opened before keep reading the replaced files on Linux and macOS, and replacing them fails on
+ * Windows.
+ * <p>
+ * A compaction copies the queue into a directory inside the queue directory, syncs the copy, and then sets a flag in
+ * the meta file, the point from which the compaction completes even if it is interrupted: then it replaces the queue
+ * files with the copied ones, and finally writes the layout of the copy and clears the flag. While the flag is set,
+ * the queue cannot be opened; an interrupted compaction is completed by the next operation with exclusive access,
+ * for instance {@link #compact()} again. An interruption before the flag is set leaves the queue unchanged.
  *
  * <h2>Truncation</h2>
  * {@link #truncate(long)} removes the entries at the end of the queue, from a given size on, with
@@ -200,6 +216,51 @@ public interface QueueAdmin {
      */
     long copyTo(File directory, boolean exclusive, QueueLayoutConfig layout, Predicate<? super Entry> filter,
                 LongConsumer removedEntries);
+
+    /**
+     * Compacts the queue in place with the same layout, with exclusive access, see
+     * <a href="#compaction">Compaction</a>.
+     *
+     * @return the number of entries of the compacted queue
+     * @throws IllegalArgumentException if the queue no longer exists
+     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or an
+     *                                  entry is corrupt
+     */
+    long compact();
+
+    /**
+     * Compacts the queue in place with the given layout, keeping the entries selected by the filter, with exclusive
+     * access, see <a href="#compaction">Compaction</a>. The filter, the validation and the indices of the entries are
+     * as with {@link #copyTo(File, boolean, QueueLayoutConfig, Predicate, LongConsumer) copyTo(..)}: each entry moves
+     * down by one index for each entry removed before it. If the compaction fails before replacing the queue files,
+     * the queue is unchanged.
+     *
+     * @param layout         the layout of the compacted queue, for instance the {@linkplain #layout() layout} of this
+     *                       queue
+     * @param filter         returns true for each entry to keep, and false for each entry to remove
+     * @param removedEntries receives the index of each removed entry, in index order
+     * @return the number of entries of the compacted queue
+     * @throws IllegalArgumentException if the queue no longer exists, or the layout is invalid
+     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or an
+     *                                  entry kept is corrupt or too long
+     */
+    long compact(QueueLayoutConfig layout, Predicate<? super Entry> filter, LongConsumer removedEntries);
+
+    /**
+     * Removes the entries with the given indices by compacting the queue in place, with exclusive access, see
+     * <a href="#compaction">Compaction</a>: each entry after a removed entry moves down by one index for each entry
+     * removed before it. Does nothing if no index is given.
+     * <p>
+     * Repeating a call after an interruption removes other entries if the first call completed, or if its compaction
+     * was completed by the next operation: check the queue before repeating it.
+     *
+     * @param indices the indices of the entries to remove, each in {@code [0, size())}, in any order
+     * @return the number of entries removed
+     * @throws IllegalArgumentException if the queue no longer exists, or an index is invalid, removing none
+     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or an
+     *                                  entry is corrupt
+     */
+    long deleteEntries(long... indices);
 
     /**
      * Removes the entries from the given size on, with exclusive access, keeping the indices of the other entries:

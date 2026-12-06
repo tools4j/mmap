@@ -35,8 +35,9 @@ import java.util.List;
 
 /**
  * The command line tool {@code mmap-admin}, administering an existing queue through {@link QueueAdmin}, one command
- * per operation: printing its layout, validating, enabling or disabling the checksums of its entries, copying and
- * truncating it, deleting its unused files, and releasing the appender IDs of crashed appenders. Prints its usage when run without arguments.
+ * per operation: printing its layout, validating, enabling or disabling the checksums of its entries, copying,
+ * compacting and truncating it, deleting entries and unused files, and releasing the appender IDs of crashed
+ * appenders. Prints its usage when run without arguments.
  */
 public enum QueueAdminTool {
     ;
@@ -65,6 +66,11 @@ public enum QueueAdminTool {
               disable-checksums    switches checksums off, ignoring the stored checksums from then on
               copy <dir> [--live]  copies the queue to a new queue in the given directory, validating the
                                    checksums; with --live without exclusive access, the entries appended so far
+              compact              rewrites the queue in place with one appender, validating the checksums;
+                                   repeat it if it was interrupted
+              delete-entries <index>...
+                                   removes the given entries by compacting the queue; the later entries move down
+                                   by one index per removed entry
               truncate <size>      removes the entries from the given size on, keeping the first <size> entries
               delete-unused-files  deletes the files no entry refers to, for instance after truncate
               release-ids [<id>...]
@@ -115,6 +121,8 @@ public enum QueueAdminTool {
                 case "enable-checksums" -> enableChecksums(out, QueueAdmin.of(dir));
                 case "disable-checksums" -> disableChecksums(out, QueueAdmin.of(dir));
                 case "copy" -> copy(out, QueueAdmin.of(dir), new File(params.get(0)), live);
+                case "compact" -> compact(out, QueueAdmin.of(dir));
+                case "delete-entries" -> deleteEntries(out, QueueAdmin.of(dir), indices(params));
                 case "truncate" -> truncate(out, QueueAdmin.of(dir), size(params.get(0)));
                 case "delete-unused-files" -> deleteUnusedFiles(out, QueueAdmin.of(dir));
                 case "release-ids" -> releaseIds(out, QueueAdmin.of(dir), appenderIds(params));
@@ -133,6 +141,7 @@ public enum QueueAdminTool {
     private static boolean validParamCount(final String command, final int count) {
         return switch (command) {
             case "release-ids" -> true;
+            case "delete-entries" -> count > 0;
             case "copy", "truncate" -> count == 1;
             default -> count == 0;
         };
@@ -190,6 +199,28 @@ public enum QueueAdminTool {
     private static int copy(final PrintStream out, final QueueAdmin admin, final File target, final boolean live) {
         out.println("Copied " + admin.copyTo(target, !live) + " entries to " + target);
         return OK;
+    }
+
+    private static int compact(final PrintStream out, final QueueAdmin admin) {
+        out.println("Compacted, " + admin.compact() + " entries");
+        return OK;
+    }
+
+    private static int deleteEntries(final PrintStream out, final QueueAdmin admin, final long[] indices) {
+        out.println("Removed " + admin.deleteEntries(indices) + " entries");
+        return OK;
+    }
+
+    private static long[] indices(final List<String> indices) {
+        final long[] parsed = new long[indices.size()];
+        for (int i = 0; i < parsed.length; i++) {
+            try {
+                parsed[i] = Long.parseLong(indices.get(i));
+            } catch (final NumberFormatException e) {
+                throw new IllegalArgumentException("Invalid index " + indices.get(i), e);
+            }
+        }
+        return parsed;
     }
 
     private static int truncate(final PrintStream out, final QueueAdmin admin, final long size) {
