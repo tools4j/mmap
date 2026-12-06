@@ -53,6 +53,22 @@ class RollingFilesTest {
     }
 
     @Test
+    void fileIndexIsInverseOfFileForIndex() {
+        final File dir = tempDir.toFile();
+        for (final String base : new String[] {"data.map", "a.b.map", "data"}) {
+            for (final int index : new int[] {0, 7, 12, Integer.MAX_VALUE}) {
+                assertEquals(index, RollingFiles.fileIndex(new File(dir, base),
+                        RollingFiles.fileForIndex(new File(dir, base), index)), base + " " + index);
+            }
+        }
+        final File base = new File(dir, "data.map");
+        for (final String name : new String[] {"data.map", "data_.map", "data_x.map", "data_-1.map", "data_1.map.bak",
+                "other_1.map", "data_1.mmq", "xdata_1.map", "data_99999999999.map"}) {
+            assertEquals(-1, RollingFiles.fileIndex(base, new File(dir, name)), name);
+        }
+    }
+
+    @Test
     void listFilesReturnsOnlyRollingFilesOfBaseFile() throws IOException {
         for (final String name : new String[] {"data_0.map", "data_1.map", "data_7.map", "data.map", "data_x.map",
                 "data_1.map.bak", "other_1.map", "data_1.mmq", "xdata_1.map"}) {

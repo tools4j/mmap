@@ -36,7 +36,7 @@ import java.util.List;
 /**
  * The command line tool {@code mmap-admin}, administering an existing queue through {@link QueueAdmin}, one command
  * per operation: printing its layout, validating, enabling or disabling the checksums of its entries, copying and
- * truncating it, and releasing the appender IDs of crashed appenders. Prints its usage when run without arguments.
+ * truncating it, deleting its unused files, and releasing the appender IDs of crashed appenders. Prints its usage when run without arguments.
  */
 public enum QueueAdminTool {
     ;
@@ -66,6 +66,7 @@ public enum QueueAdminTool {
               copy <dir> [--live]  copies the queue to a new queue in the given directory, validating the
                                    checksums; with --live without exclusive access, the entries appended so far
               truncate <size>      removes the entries from the given size on, keeping the first <size> entries
+              delete-unused-files  deletes the files no entry refers to, for instance after truncate
               release-ids [<id>...]
                                    releases the given appender IDs, or all, held by appenders of processes that
                                    crashed; never use it while an appender of the queue is running
@@ -115,6 +116,7 @@ public enum QueueAdminTool {
                 case "disable-checksums" -> disableChecksums(out, QueueAdmin.of(dir));
                 case "copy" -> copy(out, QueueAdmin.of(dir), new File(params.get(0)), live);
                 case "truncate" -> truncate(out, QueueAdmin.of(dir), size(params.get(0)));
+                case "delete-unused-files" -> deleteUnusedFiles(out, QueueAdmin.of(dir));
                 case "release-ids" -> releaseIds(out, QueueAdmin.of(dir), appenderIds(params));
                 default -> {
                     err.println("Unknown command: " + command);
@@ -194,6 +196,15 @@ public enum QueueAdminTool {
         final long removed = admin.truncate(size);
         out.println(removed == 0 ? "No entries removed, the queue has no more than " + size + " entries" :
                 "Removed " + removed + " entries, " + size + " kept");
+        return OK;
+    }
+
+    private static int deleteUnusedFiles(final PrintStream out, final QueueAdmin admin) {
+        final File[] deleted = admin.deleteUnusedFiles();
+        for (final File file : deleted) {
+            out.println("deleted: " + file);
+        }
+        out.println(deleted.length + " unused files deleted");
         return OK;
     }
 

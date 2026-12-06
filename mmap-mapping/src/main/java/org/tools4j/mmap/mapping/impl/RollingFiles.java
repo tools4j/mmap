@@ -61,6 +61,35 @@ public enum RollingFiles {
         return files == null ? new File[0] : files;
     }
 
+    /**
+     * Returns the index of the given rolling file of the base file.
+     *
+     * @param baseFile the base file of the rolling files
+     * @param file     a rolling file of the base file
+     * @return the zero-based file index, or -1 if the file is not a rolling file of the base file
+     */
+    public static int fileIndex(final File baseFile, final File file) {
+        final String baseName = baseFile.getName();
+        final int nameEnd = nameEnd(baseName);
+        final String prefix = baseName.substring(0, nameEnd) + "_";
+        final String suffix = baseName.substring(nameEnd);
+        final String name = file.getName();
+        if (!name.startsWith(prefix) || !name.endsWith(suffix) || name.length() <= prefix.length() + suffix.length()) {
+            return -1;
+        }
+        final String index = name.substring(prefix.length(), name.length() - suffix.length());
+        for (int i = 0; i < index.length(); i++) {
+            if (!Character.isDigit(index.charAt(i))) {
+                return -1;
+            }
+        }
+        try {
+            return Integer.parseInt(index);
+        } catch (final NumberFormatException e) {
+            return -1;
+        }
+    }
+
     private static Pattern filePattern(final String name) {
         final int nameEnd = nameEnd(name);
         return Pattern.compile(Pattern.quote(name.substring(0, nameEnd)) + "_\\d+" +

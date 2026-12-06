@@ -233,6 +233,21 @@ class QueueAdminToolTest {
         assertTrue(err().startsWith("Invalid arguments"), err());
     }
 
+    @Test
+    void deletesUnusedFiles() {
+        //payload file and rolled header file
+        createQueue(ChecksumMode.ON);
+        final String dir = queueDir().getPath();
+        assertEquals(QueueAdminTool.OK, run(dir, "truncate", "0"));
+        out.reset();
+        assertEquals(QueueAdminTool.OK, run(dir, "delete-unused-files"));
+        assertTrue(out().startsWith("deleted: "), out());
+        assertTrue(out().endsWith("2 unused files deleted" + System.lineSeparator()), out());
+        out.reset();
+        assertEquals(QueueAdminTool.OK, run(dir, "delete-unused-files"));
+        assertEquals("0 unused files deleted" + System.lineSeparator(), out());
+    }
+
     private File queueDir() {
         return tempDir.resolve("queue").toFile();
     }

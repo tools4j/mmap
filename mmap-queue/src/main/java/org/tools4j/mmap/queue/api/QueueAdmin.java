@@ -32,7 +32,7 @@ import java.util.function.Predicate;
 
 /**
  * Administration of an existing queue, created with {@link #of(File)}: queue information, checksums, copying,
- * truncation and appender IDs, see the sections below, after those applying to all operations.
+ * truncation, unused files and appender IDs, see the sections below, after those applying to all operations.
  *
  * <h2>All operations</h2>
  * <h3>Access</h3>
@@ -79,7 +79,13 @@ import java.util.function.Predicate;
  * <h2>Truncation</h2>
  * {@link #truncate(long)} removes the entries at the end of the queue, from a given size on, with
  * <a href="#exclusive-access">exclusive access</a>; the other entries keep their indices. Their payload is not
- * released, but used again by the entries appended next.
+ * released, but used again by the entries appended next, see also <a href="#unused-files">Unused files</a>.
+ *
+ * <h2 id="unused-files">Unused files</h2>
+ * {@link #deleteUnusedFiles()} deletes the queue files no entry refers to, with exclusive access: the payload files of
+ * appender IDs without entries, for instance after a truncation or of an appender that appended nothing, and the
+ * rolled payload and header files after the last one an entry refers to, for instance after a truncation or created
+ * ahead. Appenders create them again when needed.
  *
  * <h2 id="appender-ids">Appender IDs</h2>
  * An appender of a process that crashed keeps its ID, so that the queue has one appender less, and operations
@@ -199,7 +205,8 @@ public interface QueueAdmin {
      * Removes the entries from the given size on, with exclusive access, keeping the indices of the other entries:
      * clears their headers, from the last entry downwards, and syncs the queue files to disk, so that the queue is
      * consistent if this is interrupted, and calling it again completes it. To remove the last {@code n} entries,
-     * truncate to {@code size() - n}.
+     * truncate to {@code size() - n}. The files of the removed entries are kept and used again by the entries
+     * appended next; {@link #deleteUnusedFiles()} deletes those no longer needed.
      *
      * @param size the number of entries to keep
      * @return the number of entries removed, zero if the queue has no more than {@code size} entries
@@ -207,6 +214,21 @@ public interface QueueAdmin {
      * @throws IllegalStateException    if appender IDs are held, or the queue's meta file cannot be locked in time
      */
     long truncate(long size);
+
+    /**
+     * Deletes the queue files no entry refers to, with exclusive access, see <a href="#unused-files">Unused files</a>.
+     * It finds the last entry of each appender ID with payload files, reading the headers backwards from the last
+     * entry, down to the first entry for an appender ID without entries. Calling it again deletes nothing, unless
+     * entries were removed or files created in the meantime.
+     * <p>
+     * On Windows, deleting a file still mapped by a queue instance fails: close all instances of the queue first.
+     *
+     * @return the files deleted, empty if there were none
+     * @throws IllegalArgumentException if the queue no longer exists
+     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or a
+     *                                  file cannot be deleted
+     */
+    File[] deleteUnusedFiles();
 
     /**
      * Releases all appender IDs that are held, for appenders of processes that crashed without releasing them, see

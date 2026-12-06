@@ -94,7 +94,10 @@ admin.copyTo(new File("/tmp/myQueueCopy"), true, admin.layout(),
         index -> System.out.println("removed corrupt entry: " + index));
 ```
 `truncate(size)` removes the entries from the given size on, with exclusive access, for instance those of a crash
-that were appended but not synced to disk; the other entries keep their indices.
+that were appended but not synced to disk; the other entries keep their indices. Their files are kept and used again
+by the entries appended next; `deleteUnusedFiles()` deletes the files no entry refers to, with exclusive access: the
+payload files of appender IDs without entries, and the rolled payload and header files after the last one an entry
+refers to.
 
 ### Command line tool
 The command line tool `mmap-admin` does the same from a shell, one command per `QueueAdmin` operation. Its
@@ -108,6 +111,7 @@ mmap-admin <queue-dir> enable-checksums
 mmap-admin <queue-dir> disable-checksums
 mmap-admin <queue-dir> copy <dir> [--live]  # copies to a new queue, with --live while appenders are running
 mmap-admin <queue-dir> truncate <size>      # removes the entries from the given size on
+mmap-admin <queue-dir> delete-unused-files  # deletes the files no entry refers to
 mmap-admin <queue-dir> release-ids [<id>...]  # appender IDs left by crashed processes, all if none given
 ```
 It runs on the class path of an application using mmap-queue too, with the JVM options of the library:
