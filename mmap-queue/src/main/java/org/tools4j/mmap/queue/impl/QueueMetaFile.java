@@ -45,7 +45,7 @@ import java.nio.charset.StandardCharsets;
  *          0     8  magic, the ASCII bytes "t4jmmapq"
  *          8     4  format version
  *         12     4  flags: bit 0 expand header file, bit 1 expand payload files, bit 2 roll header file,
- *                   bit 3 roll payload files, bit 4 checksums, bit 5 compacting; other bits zero
+ *                   bit 3 roll payload files, bit 4 checksums, bit 31 compacting; other bits zero
  *         16     4  header region size
  *         20     4  payload region size
  *         24     8  min header file size
@@ -90,7 +90,7 @@ enum QueueMetaFile {
     private static final int ROLL_PAYLOAD_FILES_FLAG = 1 << 3;
     private static final int CHECKSUMS_FLAG = 1 << 4;
     private static final int ALL_FLAGS = (CHECKSUMS_FLAG << 1) - 1;
-    private static final int COMPACTING_FLAG = CHECKSUMS_FLAG << 1;
+    private static final int COMPACTING_FLAG = 1 << 31;
 
     /**
      * Reads the queue layout from the given meta file, if it exists and is complete.
