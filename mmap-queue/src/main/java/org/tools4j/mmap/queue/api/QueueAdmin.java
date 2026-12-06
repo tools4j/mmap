@@ -28,10 +28,11 @@ import org.tools4j.mmap.queue.impl.QueueAdminImpl;
 
 import java.io.File;
 import java.util.function.LongConsumer;
+import java.util.function.Predicate;
 
 /**
- * Administration of an existing queue, created with {@link #of(File)}: queue information, checksums and appender IDs,
- * see the sections below, after those applying to all operations.
+ * Administration of an existing queue, created with {@link #of(File)}: queue information, checksums, copying,
+ * truncation and appender IDs, see the sections below, after those applying to all operations.
  *
  * <h2>All operations</h2>
  * <h3>Access</h3>
@@ -58,6 +59,27 @@ import java.util.function.LongConsumer;
  * Appenders read the checksum mode when they are created, so appenders created after a change use the new mode, also
  * in queue instances opened before. The {@linkplain Queue#layout() layout} and the readers of such instances keep the
  * previous mode: close and reopen them, or open them after the change.
+ *
+ * <h2 id="copying">Copying</h2>
+ * {@link #copyTo(File)} copies the queue to a new queue in another directory, with exclusive access, so that the copy
+ * is a consistent snapshot; {@link #copyTo(File, boolean) copyTo(directory, false)} copies it without, also while
+ * appenders are running, up to the entries appended so far. A copy validates the checksums of the entries it copies,
+ * and keeps their indices.
+ * <p>
+ * {@link #copyTo(File, boolean, QueueLayoutConfig, Predicate, LongConsumer) copyTo(..)} also takes the layout of
+ * the copy, for instance with other region sizes or checksums switched on, and a filter selecting the entries to
+ * copy. The entries after a removed entry move down by one index for each entry removed before them, so indices
+ * stored by applications must be adjusted for the copy; the indices of the removed entries are reported. The filter
+ * also selects the corrupt entries to leave out, which fail the copy otherwise:
+ * <pre>{@code
+ * admin.copyTo(directory, true, admin.layout(), entry -> entry.storedChecksum() == entry.computeChecksum(),
+ *         index -> System.out.println("Removed corrupt entry " + index));
+ * }</pre>
+ *
+ * <h2>Truncation</h2>
+ * {@link #truncate(long)} removes the entries at the end of the queue, from a given size on, with
+ * <a href="#exclusive-access">exclusive access</a>; the other entries keep their indices. Their payload is not
+ * released, but used again by the entries appended next.
  *
  * <h2 id="appender-ids">Appender IDs</h2>
  * An appender of a process that crashed keeps its ID, so that the queue has one appender less, and operations
@@ -117,6 +139,74 @@ public interface QueueAdmin {
      * @throws IllegalStateException    if appender IDs are held, or the queue's meta file cannot be locked in time
      */
     void disableChecksums();
+
+    /**
+     * Copies the queue to a new queue in the given directory, with the same layout, with exclusive access; same as
+     * {@link #copyTo(File, boolean) copyTo(directory, true)}.
+     *
+     * @param directory the directory of the copy, which must not contain a queue
+     * @return the number of entries copied
+     * @throws IllegalArgumentException if the queue no longer exists, or the directory contains a queue
+     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or an
+     *                                  entry is corrupt
+     */
+    long copyTo(File directory);
+
+    /**
+     * Copies the queue to a new queue in the given directory, with the same layout, see
+     * {@link #copyTo(File, boolean, QueueLayoutConfig, Predicate, LongConsumer) copyTo(..)}.
+     *
+     * @param directory the directory of the copy, which must not contain a queue
+     * @param exclusive true to copy with exclusive access, false to copy the entries appended so far, also while
+     *                  appenders are running
+     * @return the number of entries copied
+     * @throws IllegalArgumentException if the queue no longer exists, or the directory contains a queue
+     * @throws IllegalStateException    if copying with exclusive access and appender IDs are held or the queue's meta
+     *                                  file cannot be locked in time, or if an entry is corrupt
+     */
+    long copyTo(File directory, boolean exclusive);
+
+    /**
+     * Copies the entries selected by the filter to a new queue in the given directory, created with the given layout,
+     * and syncs the copy to disk; see <a href="#copying">Copying</a>.
+     * <p>
+     * With exclusive access, the copy is a consistent snapshot of the queue; it fails if an appender holds an ID.
+     * Without, it copies the entries appended so far, also while appenders are running, stopping at the first entry
+     * not appended yet.
+     * <p>
+     * The filter gets each entry in index order, valid only during the call, and returns false to remove it. Each
+     * entry it keeps is validated, comparing its stored and computed checksums, and the copy fails if they differ or
+     * the entry is longer than the {@linkplain QueueLayoutConfig#maxEntryLength() max entry length} of the copy. The
+     * copy keeps the indices if no entry is removed; otherwise each entry moves down by one index for each entry
+     * removed before it. If the copy fails, the new queue is deleted.
+     *
+     * @param directory      the directory of the copy, which must not contain a queue
+     * @param exclusive      true to copy with exclusive access, false to copy the entries appended so far, also while
+     *                       appenders are running
+     * @param layout         the layout of the copy, for instance the {@linkplain #layout() layout} of this queue
+     * @param filter         returns true for each entry to copy, and false for each entry to remove
+     * @param removedEntries receives the index of each removed entry, in index order
+     * @return the number of entries copied
+     * @throws IllegalArgumentException if the queue no longer exists, the directory contains a queue, or the layout is
+     *                                  invalid
+     * @throws IllegalStateException    if copying with exclusive access and appender IDs are held or the queue's meta
+     *                                  file cannot be locked in time, or if an entry kept is corrupt or too long
+     */
+    long copyTo(File directory, boolean exclusive, QueueLayoutConfig layout, Predicate<? super Entry> filter,
+                LongConsumer removedEntries);
+
+    /**
+     * Removes the entries from the given size on, with exclusive access, keeping the indices of the other entries:
+     * clears their headers, from the last entry downwards, and syncs the queue files to disk, so that the queue is
+     * consistent if this is interrupted, and calling it again completes it. To remove the last {@code n} entries,
+     * truncate to {@code size() - n}.
+     *
+     * @param size the number of entries to keep
+     * @return the number of entries removed, zero if the queue has no more than {@code size} entries
+     * @throws IllegalArgumentException if the queue no longer exists, or the size is negative
+     * @throws IllegalStateException    if appender IDs are held, or the queue's meta file cannot be locked in time
+     */
+    long truncate(long size);
 
     /**
      * Releases all appender IDs that are held, for appenders of processes that crashed without releasing them, see
