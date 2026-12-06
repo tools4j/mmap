@@ -341,6 +341,7 @@ enum QueueMetaFile {
      * @param compacting true to set the compacting flag
      * @throws IOException if writing fails
      */
+    @SuppressWarnings("SameParameterValue")
     static void rewrite(final FileChannel channel, final QueueLayoutConfig layout, final boolean compacting)
             throws IOException {
         final ByteBuffer buffer = ByteBuffer.allocate(LENGTH).order(ByteOrder.LITTLE_ENDIAN);
