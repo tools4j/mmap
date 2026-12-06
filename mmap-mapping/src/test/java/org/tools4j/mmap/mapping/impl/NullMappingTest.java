@@ -32,6 +32,7 @@ import org.tools4j.mmap.mapping.api.Mappings;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 
@@ -52,6 +53,14 @@ class NullMappingTest {
         assertSame(MemoryBuffers.EMPTY, mapping.buffer());
         assertFalse(mapping.isMapped());
         assertEquals("NullMapping", mapping.toString());
+    }
+
+    @Test
+    void syncDoesNothingForEmptyRange() {
+        NullMapping.INSTANCE.sync();
+        NullMapping.INSTANCE.sync(0, 0);
+        NullMapping.INSTANCE.sync(64, 0);
+        assertThrows(IndexOutOfBoundsException.class, () -> NullMapping.INSTANCE.sync(0, 1));
     }
 
     @Test

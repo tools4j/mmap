@@ -236,4 +236,20 @@ class LruCacheRegionMapperTest {
         map(mapper, 1);
         assertTrue(mapper.isMappedInCache(position(1)));
     }
+
+    @ParameterizedTest(name = "deferUnmapping={0}")
+    @ValueSource(booleans = {false, true})
+    void syncRegionUsesCachedMappingAndPassesUncachedRegionsOn(final boolean deferUnmapping) {
+        final RegionMapper mapper = new LruCacheRegionMapper(base, 2, deferUnmapping);
+        map(mapper, 1);
+        map(mapper, 2);
+        unmap(mapper, 2);
+        base.takeCalls();
+        mapper.syncRegion(position(1), 8, 16);
+        mapper.syncRegion(position(2), 8, 16);
+        mapper.syncRegion(position(3), 8, 16);
+        assertEquals(List.of("sync:1@8+16", deferUnmapping ? "sync:2@8+16" : "syncRegion:2@8+16",
+                "syncRegion:3@8+16"), base.takeCalls());
+        assertEquals(deferUnmapping ? 2 : 1, base.mapped(), "nothing mapped or unmapped");
+    }
 }

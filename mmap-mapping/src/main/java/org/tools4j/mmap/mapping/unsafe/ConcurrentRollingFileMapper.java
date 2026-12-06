@@ -44,6 +44,7 @@ import java.util.function.IntFunction;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.core.internal.Validations.alreadyClosedException;
+import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFilesToCreateAhead;
@@ -310,9 +311,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
          * @see FileMappers#forThread(FileMapper)
          */
         PerThreadFileMapper newSibling() {
-            if (isClosed()) {
-                throw alreadyClosedException(this);
-            }
+            validateNotClosed(this);
             return new PerThreadFileMapper(false);
         }
 
@@ -336,9 +335,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
                 return NULL_ADDRESS;
             }
             validateRegionLength(length);
-            if (isClosed()) {
-                throw alreadyClosedException(this);
-            }
+            validateNotClosed(this);
             final int fileIndex = positionToFileIndex(position);
             FileMapper mapperForIndex = borrower.tryAcquire(fileIndex);
             if (mapperForIndex == null) {
@@ -374,6 +371,32 @@ public final class ConcurrentRollingFileMapper implements Describable {
             //NOTE: unmapping needs no file mapper, the mapping outlives the file if it was evicted meanwhile; hence
             //      also thread-safe, e.g. for async unmapping via the owner
             FileChannels.unmap(address, length);
+        }
+
+        @Override
+        public void sync(final long position, final long address, final int offset, final int length) {
+            assert position >= 0;
+            validateNotClosed(this);
+            if (accessMode == AccessMode.READ_ONLY) {
+                return;
+            }
+            final int fileIndex = positionToFileIndex(position);
+            FileMapper mapperForIndex = borrower.tryAcquire(fileIndex);
+            if (mapperForIndex == null) {
+                //NOTE: the file was evicted after mapping, the mapping outliving it, and is opened again for its
+                //      channel, but never created, as it then cannot have been mapped
+                final File file = getOrCreateFile(fileIndex);
+                if (!file.exists()) {
+                    throw new IllegalStateException("File " + file + " of the mapping at position " + position +
+                            " to sync does not exist");
+                }
+                mapperForIndex = borrower.acquire(fileIndex, fileMapperByIndexFactory);
+            }
+            try {
+                mapperForIndex.sync(position & positionInFileMask, address, offset, length);
+            } finally {
+                borrower.release();
+            }
         }
 
         @Override

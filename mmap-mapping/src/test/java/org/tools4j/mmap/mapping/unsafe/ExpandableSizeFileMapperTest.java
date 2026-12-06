@@ -96,6 +96,17 @@ class ExpandableSizeFileMapperTest {
     }
 
     @Test
+    void syncWritesMappedRangeAndClosedMapperRejectsSync() {
+        final ExpandableSizeFileMapper mapper = mapper(0);
+        final long address = mapper.map(REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
+        TestBuffers.wrap(address, REGION_SIZE).putLong(8, 42);
+        mapper.sync(REGION_SIZE, address, 8, Long.BYTES);
+        mapper.unmap(REGION_SIZE, address, REGION_SIZE);
+        mapper.close();
+        assertThrows(IllegalStateException.class, () -> mapper.sync(REGION_SIZE, address, 0, REGION_SIZE));
+    }
+
+    @Test
     void growsInMultiplesOfMinFileSize() {
         try (final ExpandableSizeFileMapper mapper = mapper(2L * REGION_SIZE)) {
             mapAndWrite(mapper, 0, 1);

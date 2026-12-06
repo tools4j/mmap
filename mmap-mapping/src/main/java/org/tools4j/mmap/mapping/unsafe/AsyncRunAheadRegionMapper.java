@@ -160,6 +160,16 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     }
 
     @Override
+    public void sync(final long regionPosition, final long regionAddress, final int offset, final int length) {
+        baseMapper.sync(regionPosition, regionAddress, offset, length);
+    }
+
+    @Override
+    public boolean syncRegion(final long position, final int offset, final int length) {
+        return cachingMapper.syncRegion(position, offset, length);
+    }
+
+    @Override
     public boolean isMappedInCache(final long position) {
         return cachingMapper.isMappedInCache(position);
     }
@@ -272,6 +282,17 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         @Override
         public void unmapInternal(final long position, final long address, final int mappingSize) {
             baseMapper.unmapInternal(position, address, mappingSize);
+        }
+
+        @Override
+        public void sync(final long regionPosition, final long regionAddress, final int offset, final int length) {
+            baseMapper.sync(regionPosition, regionAddress, offset, length);
+        }
+
+        @Override
+        public boolean syncRegion(final long position, final int offset, final int length) {
+            //NOTE: regions mapped ahead hold no writes yet
+            return baseMapper.syncRegion(position, offset, length);
         }
 
         @Override

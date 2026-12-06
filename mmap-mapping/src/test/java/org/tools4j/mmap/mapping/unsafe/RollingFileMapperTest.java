@@ -32,6 +32,10 @@ import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -239,6 +243,51 @@ class RollingFileMapperTest {
             assertFalse(OsMappings.isMapped(file0), "region of closed file must still be unmapped");
             mapper.unmap(position(REGIONS_PER_FILE), address1, REGION_SIZE);
         }
+    }
+
+    @Test
+    void syncOpensClosedFileOfMappingAgain() throws IOException {
+        final File baseFile = baseFile("sync.map");
+        try (final FileMapper mapper = readWrite(baseFile, false, 0, 1)) {
+            final long address0 = mapper.map(position(1), REGION_SIZE, MAP_OR_CREATE);
+            final long address1 = mapper.map(position(REGIONS_PER_FILE), REGION_SIZE, MAP_OR_CREATE);//closes file 0
+            TestBuffers.wrap(address0, REGION_SIZE).putLong(8, valueFor(1));
+            mapper.sync(position(1), address0, 8, Long.BYTES);
+            assertTrue(mapper.toString().contains("|openFiles=1|"), mapper.toString());
+            mapper.sync(position(REGIONS_PER_FILE), address1, 0, REGION_SIZE);//closes file 0 again
+            mapper.unmap(position(1), address0, REGION_SIZE);
+            mapper.unmap(position(REGIONS_PER_FILE), address1, REGION_SIZE);
+        }
+        final byte[] file0 = Files.readAllBytes(baseFile("sync_0.map").toPath());
+        assertEquals(valueFor(1), ByteBuffer.wrap(file0).order(ByteOrder.LITTLE_ENDIAN).getLong(REGION_SIZE + 8));
+    }
+
+    @Test
+    void syncOfPositionWithoutFileThrowsAndCreatesNoFile() {
+        try (final FileMapper mapper = readWrite(baseFile("sync-missing.map"), false, 0, 2)) {
+            final long address = mapper.map(position(0), REGION_SIZE, MAP_OR_CREATE);
+            assertThrows(IllegalStateException.class,
+                    () -> mapper.sync(position(3 * REGIONS_PER_FILE), address, 0, REGION_SIZE));
+            assertFalse(baseFile("sync-missing_3.map").exists());
+            mapper.unmap(position(0), address, REGION_SIZE);
+        }
+    }
+
+    @Test
+    void syncOfReadOnlyMapperDoesNothingAndClosedMapperRejectsSync() {
+        final File baseFile = baseFile("sync-ro.map");
+        try (final FileMapper writer = readWrite(baseFile, false, 0, 2)) {
+            writeRegions(writer, 2 * REGIONS_PER_FILE);
+        }
+        final FileMapper mapper = readOnly(baseFile, 1);
+        final long address0 = mapper.map(position(0), REGION_SIZE, MAP_OR_CREATE);
+        final long address1 = mapper.map(position(REGIONS_PER_FILE), REGION_SIZE, MAP_OR_CREATE);//closes file 0
+        mapper.sync(position(0), address0, 0, REGION_SIZE);
+        assertTrue(mapper.toString().contains("|openFiles=1|"), mapper.toString());
+        mapper.unmap(position(0), address0, REGION_SIZE);
+        mapper.unmap(position(REGIONS_PER_FILE), address1, REGION_SIZE);
+        mapper.close();
+        assertThrows(IllegalStateException.class, () -> mapper.sync(position(0), address0, 0, REGION_SIZE));
     }
 
     @Test

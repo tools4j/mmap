@@ -26,6 +26,8 @@ package org.tools4j.mmap.mapping.unsafe;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 
+import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
+
 /**
  * A region mapper with direct access to a {@link FileMapper} to perform the mapping and unmapping operations.
  */
@@ -37,6 +39,28 @@ interface DirectRegionMapper extends RegionMapper {
     }
 
     FileMapper fileMapper();
+
+    @Override
+    default void sync(final long regionPosition, final long regionAddress, final int offset, final int length) {
+        assert offset >= 0 && length >= 0 && offset + length <= regionMetrics().mappingSize();
+        fileMapper().sync(regionPosition, regionAddress, offset, length);
+    }
+
+    @Override
+    default boolean syncRegion(final long position, final int offset, final int length) {
+        final FileMapper fileMapper = fileMapper();
+        final int mappingSize = regionMetrics().mappingSize();
+        final long address = fileMapper.map(position, mappingSize, MappingMode.MAP_IF_EXISTS);
+        if (address <= NULL_ADDRESS) {
+            return false;
+        }
+        try {
+            fileMapper.sync(position, address, offset, length);
+        } finally {
+            fileMapper.unmap(position, address, mappingSize);
+        }
+        return true;
+    }
 
     @Override
     default boolean isMappedInCache(final long position) {

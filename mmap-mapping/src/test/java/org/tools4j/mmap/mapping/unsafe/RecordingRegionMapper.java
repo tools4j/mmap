@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
+import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
 /**
  * Base region mapper for cache tests: records map and unmap calls and returns a synthetic address for every position
@@ -44,7 +45,7 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
  */
 final class RecordingRegionMapper implements RegionMapper {
 
-    static final int REGION_SIZE = 4096;
+    static final int REGION_SIZE = (int) REGION_SIZE_GRANULARITY;
     private static final long ADDRESS_BASE = 1L << 40;
     private static final long GENERATION_STEP = 1L << 36;
 
@@ -116,6 +117,18 @@ final class RecordingRegionMapper implements RegionMapper {
     @Override
     public boolean isMappedInCache(final long position) {
         return false;
+    }
+
+    @Override
+    public void sync(final long regionPosition, final long regionAddress, final int offset, final int length) {
+        calls.add("sync:" + regionPosition / REGION_SIZE + "@" + (regionAddress - address(regionPosition) + offset) + "+" +
+                length);
+    }
+
+    @Override
+    public boolean syncRegion(final long position, final int offset, final int length) {
+        calls.add("syncRegion:" + position / REGION_SIZE + "@" + offset + "+" + length);
+        return position <= maxPosition;
     }
 
     @Override

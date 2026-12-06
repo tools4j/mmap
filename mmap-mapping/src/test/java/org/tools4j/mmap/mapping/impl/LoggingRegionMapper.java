@@ -64,6 +64,19 @@ class LoggingRegionMapper implements RegionMapper {
     }
 
     @Override
+    public void sync(final long regionPosition, final long regionAddress, final int offset, final int length) {
+        mapper.sync(regionPosition, regionAddress, offset, length);
+        LOGGER.info("sync: {} -> @{}+{}+{}", regionPosition, regionAddress, offset, length);
+    }
+
+    @Override
+    public boolean syncRegion(final long position, final int offset, final int length) {
+        final boolean exists = mapper.syncRegion(position, offset, length);
+        LOGGER.info("syncRegion: {} -> {}+{}{}", position, offset, length, exists ? "" : " (no region)");
+        return exists;
+    }
+
+    @Override
     public boolean isClosed() {
         return mapper.isClosed();
     }

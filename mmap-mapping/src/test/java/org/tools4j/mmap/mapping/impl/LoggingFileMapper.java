@@ -65,6 +65,12 @@ class LoggingFileMapper implements FileMapper {
     }
 
     @Override
+    public void sync(final long position, final long address, final int offset, final int length) {
+        mapper.sync(position, address, offset, length);
+        LOGGER.info("sync: {} -> @{}+{}+{}", position, address, offset, length);
+    }
+
+    @Override
     public boolean isClosed() {
         return mapper.isClosed();
     }

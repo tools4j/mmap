@@ -85,6 +85,22 @@ public interface FileMapper extends Closeable {
     void unmap(long position, long address, int length);
 
     /**
+     * Writes the modified pages in the given range of a mapping of this mapper to the storage device, and waits until
+     * they are written, through {@link org.tools4j.mmap.core.internal.FileChannels#force(java.nio.channels.FileChannel,
+     * long, long) FileChannels.force(..)}; does nothing for read-only mappers, whose mappings have no modified pages.
+     * The same thread safety applies as to {@link #map(long, int, MappingMode) map}.
+     *
+     * @param position the position of the mapping, as passed to {@link #map(long, int, MappingMode) map}, identifying
+     *                 the file of a rolling mapper
+     * @param address  the address of the mapping, as returned by {@link #map(long, int, MappingMode) map}
+     * @param offset   the offset of the range in the mapping
+     * @param length   the length of the range, not beyond the end of the mapping
+     * @throws IllegalStateException if this mapper is closed
+     * @throws UncheckedIOException if writing fails with an I/O error
+     */
+    void sync(long position, long address, int offset, int length);
+
+    /**
      * Returns whether this file mapper is closed.
      *
      * @return true if this file mapper is closed

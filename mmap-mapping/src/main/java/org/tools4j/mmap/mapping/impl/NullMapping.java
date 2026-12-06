@@ -28,6 +28,8 @@ import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.MutableMapping;
 
+import java.util.Objects;
+
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 
@@ -72,6 +74,21 @@ public enum NullMapping implements MutableMapping {
     @Override
     public boolean isClosed() {
         return false;
+    }
+
+    @Override
+    public void sync() {
+        //nothing mapped
+    }
+
+    @Override
+    public void sync(final long position) {
+        //nothing mapped
+    }
+
+    @Override
+    public void sync(final long position, final long length) {
+        Objects.checkFromIndexSize(0, length, 0);
     }
 
     @Override
