@@ -35,6 +35,7 @@ import org.tools4j.mmap.mapping.api.Mappings;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.mapping.impl.RollingFiles;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Entry;
 import org.tools4j.mmap.queue.api.EntryHeader;
@@ -222,6 +223,8 @@ public final class QueueAdminImpl implements QueueAdmin {
             }
             queue.close();
             syncFiles(target, true);
+            //TODO force the directory of the copy (FileChannels.forceDirectory of the msync work), and its parent if
+            //     the copy created it, so that the new files are durable
             return copied[0];
         } catch (final Throwable t) {
             Closeables.closeOnFailure(queue, t);
@@ -270,9 +273,77 @@ public final class QueueAdminImpl implements QueueAdmin {
             if (last == Index.NULL) {
                 return 0;
             }
+            //TODO msync the cleared headers from the last one downwards (msync work), so that a machine crash cannot
+            //     leave a gap in the headers by writing back some pages but not those of lower indices
             syncFiles(files, false);
             return last - size + 1;
         }
+    }
+
+    @Override
+    public File[] deleteUnusedFiles() {
+        try (final ExclusiveAccess access = new ExclusiveAccess()) {
+            final List<File> unused = unusedFiles(access.layout);
+            for (final File file : unused) {
+                if (!file.delete()) {
+                    throw new IllegalStateException("Deleting unused file " + file + " of queue " +
+                            files.queueName() + " failed");
+                }
+            }
+            return unused.toArray(new File[0]);
+        }
+    }
+
+    /**
+     * Returns the payload files of appender IDs without entries, and the rolled payload and header files after the
+     * last one an entry refers to: finds the last entry of each appender ID with payload files, searching backwards
+     * from the last entry, as the payload positions of an appender ID increase with the index.
+     */
+    private List<File> unusedFiles(final QueueLayoutConfig layout) {
+        final File[][] payloadFiles = new File[AppenderIdPool.MAX_IDS][];
+        final long[] lastPositions = new long[AppenderIdPool.MAX_IDS];
+        int pending = 0;
+        for (int id = 0; id < AppenderIdPool.MAX_IDS; id++) {
+            final File file = files.payloadFile(id);
+            payloadFiles[id] = layout.rollPayloadFiles() ? RollingFiles.listFiles(file) :
+                    file.exists() ? new File[]{file} : new File[0];
+            lastPositions[id] = -1;
+            if (payloadFiles[id].length > 0) {
+                pending++;
+            }
+        }
+        final long lastIndex;
+        try (final DynamicMapping header = readHeader(layout)) {
+            lastIndex = Headers.binarySearchLastIndex(header, Index.FIRST);
+            for (long index = lastIndex; index >= Index.FIRST && pending > 0; index--) {
+                final long hdr = Headers.moveAndGetHeader(header, index);
+                final int id = Headers.appenderId(hdr);
+                if (lastPositions[id] < 0 && payloadFiles[id].length > 0) {
+                    lastPositions[id] = Headers.payloadPosition(hdr);
+                    pending--;
+                }
+            }
+        }
+        final List<File> unused = new ArrayList<>();
+        for (int id = 0; id < AppenderIdPool.MAX_IDS; id++) {
+            final long lastFileIndex = lastPositions[id] < 0 ? -1 : lastPositions[id] / layout.maxPayloadFileSize();
+            for (final File file : payloadFiles[id]) {
+                if (lastPositions[id] < 0 || layout.rollPayloadFiles() &&
+                        RollingFiles.fileIndex(files.payloadFile(id), file) > lastFileIndex) {
+                    unused.add(file);
+                }
+            }
+        }
+        if (layout.rollHeaderFile()) {
+            final long lastFileIndex = lastIndex == Index.NULL ? -1 :
+                    Headers.headerPositionForIndex(lastIndex) / layout.maxHeaderFileSize();
+            for (final File file : RollingFiles.listFiles(files.headerFile())) {
+                if (RollingFiles.fileIndex(files.headerFile(), file) > lastFileIndex) {
+                    unused.add(file);
+                }
+            }
+        }
+        return unused;
     }
 
     @Override
@@ -394,7 +465,7 @@ public final class QueueAdminImpl implements QueueAdmin {
             Closeables.closeOnFailure(metaFile, failure);
         }
 
-        void writeLayout(final QueueLayoutConfigImpl newLayout) {
+        void writeLayout(final QueueLayoutConfig newLayout) {
             try {
                 QueueMetaFile.rewriteFlags(metaFile.getChannel(), newLayout);
             } catch (final IOException e) {
@@ -460,12 +531,10 @@ public final class QueueAdminImpl implements QueueAdmin {
                                                          final BiFunction<File, MappingConfig, M> payloadMappings,
                                                          final ObjLongConsumer<? super M> consumer) {
         final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
-        final MappingStrategyConfig sync = MappingStrategyConfig.getDefaultSync();
-        final MappingConfig payloadConfig = payloadMappingConfig(config, sync,
+        final MappingConfig payloadConfig = payloadMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
                 config.pollerConfig().maxOpenPayloadFiles(), 0, false);
         final List<M> payloads = new ArrayList<>(Collections.nCopies(AppenderIdPool.MAX_IDS, null));
-        try (final DynamicMapping header = Mappings.dynamicMapping(files.headerFile(), OpenMode.READ_ONLY_LAZY,
-                headerMappingConfig(config, sync, config.pollerConfig().maxOpenHeaderFiles(), 0, false))) {
+        try (final DynamicMapping header = readHeader(layout)) {
             long index = Index.FIRST;
             long hdr;
             while ((hdr = Headers.probeHeader(header, index)) != NULL_HEADER) {
@@ -491,6 +560,13 @@ public final class QueueAdminImpl implements QueueAdmin {
                 }
             }
         }
+    }
+
+    /** Returns a read-only header mapping with a synchronous mapping strategy */
+    private DynamicMapping readHeader(final QueueLayoutConfig layout) {
+        final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
+        return Mappings.dynamicMapping(files.headerFile(), OpenMode.READ_ONLY_LAZY, headerMappingConfig(config,
+                MappingStrategyConfig.getDefaultSync(), config.pollerConfig().maxOpenHeaderFiles(), 0, false));
     }
 
     private void storeChecksum(final MutableMemoryBuffer buffer, final long index, final int maxEntryLength,

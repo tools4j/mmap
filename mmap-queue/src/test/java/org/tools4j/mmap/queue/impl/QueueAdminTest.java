@@ -28,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.mapping.api.OpenMode;
+import org.tools4j.mmap.mapping.impl.RollingFiles;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Entry;
 import org.tools4j.mmap.queue.api.EntryHeader;
@@ -266,7 +267,8 @@ class QueueAdminTest {
             assertEquals(kept, readAll(queue, true));
             try (final Appender appender = queue.createAppender()) {
                 kept.add("appended after truncating");
-                assertEquals(ENTRIES - 10, appender.append("appended after truncating".getBytes(StandardCharsets.US_ASCII)));
+                assertEquals(ENTRIES - 10,
+                        appender.append("appended after truncating".getBytes(StandardCharsets.US_ASCII)));
             }
             assertEquals(kept, readAll(queue, true));
         }
@@ -284,6 +286,59 @@ class QueueAdminTest {
             assertThrows(IllegalStateException.class, () -> QueueAdmin.of(dir).truncate(0));
         }
         assertEquals(ENTRIES, QueueAdmin.of(dir).size());
+    }
+
+    @ParameterizedTest(name = "rollPayloadFiles={0}")
+    @ValueSource(booleans = {true, false})
+    void deletesUnusedFilesAfterTruncating(final boolean rollPayloadFiles) {
+        final File dir = queueDir();
+        final QueueConfig config = QueueConfig.configure(config(ChecksumMode.ON, rollPayloadFiles))
+                .rollHeaderFile(true)
+                .maxHeaderFileSize(REGION_SIZE)
+                .toImmutableQueueConfig();
+        final List<String> expected = appendEntries(dir, config);
+        final QueueFiles files = new QueueFiles(dir);
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        admin.deleteUnusedFiles();
+        assertEquals(0, admin.deleteUnusedFiles().length, "none left");
+        assertTrue(files.firstPayloadFile(1, rollPayloadFiles).exists());
+        assertEquals(3, RollingFiles.listFiles(files.headerFile()).length, "header files");
+        if (rollPayloadFiles) {
+            assertTrue(RollingFiles.listFiles(files.payloadFile(0)).length > 1, "rolled payload files");
+        }
+
+        //keeps entry 0 of appender 0 only
+        assertEquals(ENTRIES - 1, admin.truncate(1));
+        final List<String> deleted = names(admin.deleteUnusedFiles());
+        assertFalse(files.firstPayloadFile(1, rollPayloadFiles).exists(), "no entries of appender 1");
+        assertTrue(deleted.contains(files.firstPayloadFile(1, rollPayloadFiles).getName()), deleted.toString());
+        assertEquals(List.of(RollingFiles.fileForIndex(files.headerFile(), 0)),
+                List.of(RollingFiles.listFiles(files.headerFile())));
+        assertEquals(List.of(files.firstPayloadFile(0, rollPayloadFiles)),
+                List.of(rollPayloadFiles ? RollingFiles.listFiles(files.payloadFile(0)) :
+                        new File[]{files.payloadFile(0)}));
+        assertEquals(0, admin.deleteUnusedFiles().length, "none left");
+
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE)) {
+            final List<String> kept = new ArrayList<>(expected.subList(0, 1));
+            try (final Appender appender0 = queue.createAppender();
+                 final Appender appender1 = queue.createAppender()) {
+                for (int i = 1; i < ENTRIES; i++) {
+                    kept.add(expected.get(i));
+                    assertEquals(i, (i % 2 == 0 ? appender0 : appender1)
+                            .append(expected.get(i).getBytes(StandardCharsets.US_ASCII)));
+                }
+            }
+            assertEquals(kept, readAll(queue, true));
+        }
+    }
+
+    private static List<String> names(final File[] files) {
+        final List<String> names = new ArrayList<>();
+        for (final File file : files) {
+            names.add(file.getName());
+        }
+        return names;
     }
 
     @ParameterizedTest(name = "rollPayloadFiles={0}")
