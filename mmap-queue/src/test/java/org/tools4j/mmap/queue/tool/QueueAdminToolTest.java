@@ -28,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Queue;
+import org.tools4j.mmap.queue.api.QueueAdmin;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 
@@ -184,6 +185,51 @@ class QueueAdminToolTest {
         assertTrue(err().startsWith("Error: Invalid appender ID 256"), err());
         err.reset();
         assertEquals(QueueAdminTool.ERROR, run(queueDir().getPath(), "info", "0"));
+        assertTrue(err().startsWith("Invalid arguments"), err());
+    }
+
+    @Test
+    void copiesQueue() {
+        createQueue(ChecksumMode.ON);
+        final String copy = tempDir.resolve("copy").toString();
+        assertEquals(QueueAdminTool.OK, run(queueDir().getPath(), "copy", copy));
+        assertEquals("Copied " + ENTRIES + " entries to " + copy + System.lineSeparator(), out());
+        assertEquals(ENTRIES, QueueAdmin.of(new File(copy)).size());
+        out.reset();
+        assertEquals(QueueAdminTool.ERROR, run(queueDir().getPath(), "copy", copy));
+        assertTrue(err().startsWith("Error: Queue exists already"), err());
+    }
+
+    @Test
+    void copiesWhileAppenderIsOpenOnlyLive() {
+        createQueue(ChecksumMode.ON);
+        final String copy = tempDir.resolve("copy").toString();
+        try (final Queue queue = Queue.open(queueDir(), OpenMode.READ_WRITE);
+             final Appender ignored = queue.createAppender()) {
+            assertEquals(QueueAdminTool.ERROR, run(queueDir().getPath(), "copy", copy));
+            assertTrue(err().startsWith("Error: Appender IDs [0] are held"), err());
+            assertEquals(QueueAdminTool.OK, run(queueDir().getPath(), "copy", "--live", copy));
+            assertEquals("Copied " + ENTRIES + " entries to " + copy + System.lineSeparator(), out());
+        }
+    }
+
+    @Test
+    void truncatesQueue() {
+        createQueue(ChecksumMode.ON);
+        final String dir = queueDir().getPath();
+        assertEquals(QueueAdminTool.OK, run(dir, "truncate", "100"));
+        assertEquals("Removed " + (ENTRIES - 100) + " entries, 100 kept" + System.lineSeparator(), out());
+        out.reset();
+        assertEquals(QueueAdminTool.OK, run(dir, "truncate", "100"));
+        assertEquals("No entries removed, the queue has no more than 100 entries" + System.lineSeparator(), out());
+        assertEquals(100, QueueAdmin.of(queueDir()).size());
+        assertEquals(QueueAdminTool.ERROR, run(dir, "truncate", "x"));
+        assertTrue(err().startsWith("Error: Invalid size x"), err());
+        err.reset();
+        assertEquals(QueueAdminTool.ERROR, run(dir, "truncate"));
+        assertTrue(err().startsWith("Invalid arguments"), err());
+        err.reset();
+        assertEquals(QueueAdminTool.ERROR, run(dir, "truncate", "--live", "1"));
         assertTrue(err().startsWith("Invalid arguments"), err());
     }
 

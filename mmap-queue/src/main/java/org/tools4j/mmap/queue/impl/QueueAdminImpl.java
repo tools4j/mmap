@@ -35,6 +35,7 @@ import org.tools4j.mmap.mapping.api.Mappings;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Entry;
 import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.EntryIterator;
@@ -54,8 +55,12 @@ import java.nio.channels.FileChannel;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.LongConsumer;
+import java.util.function.ObjLongConsumer;
+import java.util.function.Predicate;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.queue.impl.Headers.NULL_HEADER;
@@ -132,7 +137,7 @@ public final class QueueAdminImpl implements QueueAdmin {
                 return 0;
             }
             final long entries = checksumAllEntries(access.layout);
-            syncQueueFiles();
+            syncFiles(files, false);
             access.writeLayout(access.layout.withChecksumMode(ChecksumMode.ON));
             return entries;
         }
@@ -144,6 +149,129 @@ public final class QueueAdminImpl implements QueueAdmin {
             if (access.layout.checksumMode() != ChecksumMode.OFF) {
                 access.writeLayout(access.layout.withChecksumMode(ChecksumMode.OFF));
             }
+        }
+    }
+
+    @Override
+    public long copyTo(final File directory) {
+        return copyTo(directory, true);
+    }
+
+    @Override
+    public long copyTo(final File directory, final boolean exclusive) {
+        return copy(directory, exclusive, null, entry -> true, index -> {});
+    }
+
+    @Override
+    public long copyTo(final File directory, final boolean exclusive, final QueueLayoutConfig layout,
+                       final Predicate<? super Entry> filter, final LongConsumer removedEntries) {
+        return copy(directory, exclusive, requireNonNull(layout), requireNonNull(filter),
+                requireNonNull(removedEntries));
+    }
+
+    /** Copies to a new queue with the given layout, or the source layout if null */
+    private long copy(final File directory, final boolean exclusive, final QueueLayoutConfig layout,
+                      final Predicate<? super Entry> filter, final LongConsumer removedEntries) {
+        if (new QueueFiles(directory).metaFile().exists()) {
+            throw new IllegalArgumentException("Queue exists already: " + directory);
+        }
+        if (exclusive) {
+            try (final ExclusiveAccess access = new ExclusiveAccess()) {
+                return copyEntries(access.layout, directory, layout == null ? access.layout : layout, filter,
+                        removedEntries);
+            }
+        }
+        final QueueLayoutConfig source = layout();
+        return copyEntries(source, directory, layout == null ? source : layout, filter, removedEntries);
+    }
+
+    /**
+     * Appends the entries up to the first empty header that the filter keeps to a new queue created with the given
+     * layout, validating their checksums, and syncs the new queue; deletes the new queue if this fails.
+     */
+    private long copyEntries(final QueueLayoutConfig source, final File directory, final QueueLayoutConfig layout,
+                             final Predicate<? super Entry> filter, final LongConsumer removedEntries) {
+        final boolean createdDirectory = !directory.exists();
+        final QueueFiles target = new QueueFiles(directory);
+        final Queue queue = Queue.open(directory, OpenMode.CREATE, QueueLayoutConfigs.applyLayout(defaults, layout));
+        try {
+            final boolean checksums = source.checksumMode() == ChecksumMode.ON;
+            final int maxEntryLength = queue.layout().maxEntryLength();
+            final EntryFlyweight entry = new EntryFlyweight();
+            final long[] copied = {0};
+            try (final Appender appender = queue.createAppender()) {
+                forEachEntry(source, (file, config) -> Mappings.dynamicMapping(file, OpenMode.READ_ONLY, config),
+                        (payload, index) -> {
+                            entry.wrap(payload.buffer(), index, checksums);
+                            if (!filter.test(entry)) {
+                                removedEntries.accept(index);
+                                return;
+                            }
+                            if (entry.storedChecksum() != entry.computeChecksum()) {
+                                throw new IllegalStateException("Entry " + index + " of queue " + files.queueName() +
+                                        " is corrupt: its checksums differ");
+                            }
+                            if (entry.length() > maxEntryLength) {
+                                throw new IllegalStateException("Entry " + index + " of queue " + files.queueName() +
+                                        " is longer than the max entry length " + maxEntryLength + " of the copy: " +
+                                        entry.length());
+                            }
+                            appender.append(entry.buffer(), 0, entry.length());
+                            copied[0]++;
+                        });
+            }
+            queue.close();
+            syncFiles(target, true);
+            return copied[0];
+        } catch (final Throwable t) {
+            Closeables.closeOnFailure(queue, t);
+            deleteOnFailure(target, createdDirectory ? directory : null, t);
+            throw t;
+        }
+    }
+
+    /** Deletes the files of a queue whose creation failed, and its directory if not null */
+    private static void deleteOnFailure(final QueueFiles queue, final File directory, final Throwable failure) {
+        final File[] queueFiles = queue.listFiles();
+        for (final File file : queueFiles == null ? new File[0] : queueFiles) {
+            if (!file.delete()) {
+                failure.addSuppressed(new IllegalStateException("Deleting file " + file + " failed"));
+            }
+        }
+        if (directory != null && !directory.delete()) {
+            failure.addSuppressed(new IllegalStateException("Deleting directory " + directory + " failed"));
+        }
+    }
+
+    @Override
+    public long truncate(final long size) {
+        if (size < 0) {
+            throw new IllegalArgumentException("Invalid size " + size + ", must not be negative");
+        }
+        try (final ExclusiveAccess access = new ExclusiveAccess()) {
+            if (size > Index.MAX) {
+                return 0;
+            }
+            final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, access.layout);
+            final long last;
+            try (final DynamicMutableMapping header = Mappings.dynamicMutableMapping(files.headerFile(),
+                    OpenMode.OPEN_OR_CREATE, headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
+                            config.appenderConfig().maxOpenHeaderFiles(), 0, false))) {
+                last = Headers.binarySearchLastIndex(header, size);
+                //from the last entry downwards, so that the headers stay dense if this is interrupted
+                for (long index = last; index >= size; index--) {
+                    if (!Headers.moveToHeaderIndex(header, index)) {
+                        throw new IllegalStateException("Moving to header of entry " + index + " failed for queue " +
+                                files.queueName());
+                    }
+                    header.buffer().putLongRelease(0, NULL_HEADER);
+                }
+            }
+            if (last == Index.NULL) {
+                return 0;
+            }
+            syncFiles(files, false);
+            return last - size + 1;
         }
     }
 
@@ -315,38 +443,49 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     /**
-     * Computes and stores the checksum of every entry up to the first empty header, through payload mappings created
-     * on demand with a synchronous mapping strategy, and returns the entry count.
+     * Computes and stores the checksum of every entry up to the first empty header, and returns the entry count.
      */
     private long checksumAllEntries(final QueueLayoutConfig layout) {
         final MutableMemoryBuffer indexBuffer = MemoryBuffers.allocateDirect(Long.BYTES);
+        return forEachEntry(layout,
+                (file, config) -> Mappings.dynamicMutableMapping(file, OpenMode.READ_WRITE, config),
+                (payload, index) -> storeChecksum(payload.buffer(), index, layout.maxEntryLength(), indexBuffer));
+    }
+
+    /**
+     * Passes the payload mapping of every entry up to the first empty header to the given consumer, moved to the
+     * entry, through mappings created on demand with a synchronous mapping strategy, and returns the entry count.
+     */
+    private <M extends DynamicMapping> long forEachEntry(final QueueLayoutConfig layout,
+                                                         final BiFunction<File, MappingConfig, M> payloadMappings,
+                                                         final ObjLongConsumer<? super M> consumer) {
         final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
         final MappingStrategyConfig sync = MappingStrategyConfig.getDefaultSync();
         final MappingConfig payloadConfig = payloadMappingConfig(config, sync,
                 config.pollerConfig().maxOpenPayloadFiles(), 0, false);
-        final DynamicMutableMapping[] payloads = new DynamicMutableMapping[AppenderIdPool.MAX_IDS];
+        final List<M> payloads = new ArrayList<>(Collections.nCopies(AppenderIdPool.MAX_IDS, null));
         try (final DynamicMapping header = Mappings.dynamicMapping(files.headerFile(), OpenMode.READ_ONLY_LAZY,
                 headerMappingConfig(config, sync, config.pollerConfig().maxOpenHeaderFiles(), 0, false))) {
             long index = Index.FIRST;
             long hdr;
             while ((hdr = Headers.probeHeader(header, index)) != NULL_HEADER) {
                 final int appenderId = Headers.appenderId(hdr);
-                if (payloads[appenderId] == null) {
-                    payloads[appenderId] = Mappings.dynamicMutableMapping(files.payloadFile(appenderId),
-                            OpenMode.READ_WRITE, payloadConfig);
+                M payload = payloads.get(appenderId);
+                if (payload == null) {
+                    payload = payloadMappings.apply(files.payloadFile(appenderId), payloadConfig);
+                    payloads.set(appenderId, payload);
                 }
-                final DynamicMutableMapping payload = payloads[appenderId];
                 final long position = Headers.payloadPosition(hdr);
                 if (!payload.moveTo(position, DynamicMapping.STRETCH_LENGTH)) {
                     throw new IllegalStateException("Moving to payload position " + position + " of entry " + index +
                             " failed for queue " + files.queueName());
                 }
-                storeChecksum(payload.buffer(), index, layout.maxEntryLength(), indexBuffer);
+                consumer.accept(payload, index);
                 index++;
             }
             return index;
         } finally {
-            for (final DynamicMutableMapping payload : payloads) {
+            for (final M payload : payloads) {
                 if (payload != null) {
                     payload.close();
                 }
@@ -374,13 +513,13 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     /**
-     * Forces all queue files but the meta file to disk, after their mappings were closed: the page cache holds the
-     * pages written through the mappings, which fsync writes on Linux and macOS.
+     * Forces the queue files to disk, with or without the meta file, after their mappings were closed: the page cache
+     * holds the pages written through the mappings, which fsync writes on Linux and macOS.
      */
-    private void syncQueueFiles() {
+    private static void syncFiles(final QueueFiles queue, final boolean metaFile) {
         //TODO msync through the mappings once mappings can sync, so that it also holds on Windows
-        for (final File file : files.listFiles()) {
-            if (!file.equals(files.metaFile())) {
+        for (final File file : queue.listFiles()) {
+            if (metaFile || !file.equals(queue.metaFile())) {
                 try (final FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.WRITE)) {
                     channel.force(true);
                 } catch (final IOException e) {

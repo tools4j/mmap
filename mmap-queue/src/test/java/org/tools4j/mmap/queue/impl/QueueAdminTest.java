@@ -47,6 +47,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -249,6 +250,152 @@ class QueueAdminTest {
         final File dir = queueDir();
         appendEntries(dir, config(ChecksumMode.OFF, true));
         assertThrows(IllegalStateException.class, () -> QueueAdmin.of(dir).validateChecksums(index -> {}));
+    }
+
+    @Test
+    void truncatingRemovesEntriesFromTheEnd() {
+        final File dir = queueDir();
+        final List<String> expected = appendEntries(dir, config(ChecksumMode.ON, true));
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        assertEquals(10, admin.truncate(ENTRIES - 10));
+        assertEquals(ENTRIES - 10, admin.size());
+        assertEquals(0, admin.truncate(ENTRIES - 10), "truncated already");
+        assertEquals(0, admin.truncate(ENTRIES), "beyond the end");
+        final List<String> kept = new ArrayList<>(expected.subList(0, ENTRIES - 10));
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE)) {
+            assertEquals(kept, readAll(queue, true));
+            try (final Appender appender = queue.createAppender()) {
+                kept.add("appended after truncating");
+                assertEquals(ENTRIES - 10, appender.append("appended after truncating".getBytes(StandardCharsets.US_ASCII)));
+            }
+            assertEquals(kept, readAll(queue, true));
+        }
+        assertEquals(ENTRIES - 9, admin.truncate(0));
+        assertEquals(0, admin.size());
+        assertThrows(IllegalArgumentException.class, () -> admin.truncate(-1));
+    }
+
+    @Test
+    void truncatingRequiresExclusiveAccess() {
+        final File dir = queueDir();
+        appendEntries(dir, config(ChecksumMode.ON, false));
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE);
+             final Appender ignored = queue.createAppender()) {
+            assertThrows(IllegalStateException.class, () -> QueueAdmin.of(dir).truncate(0));
+        }
+        assertEquals(ENTRIES, QueueAdmin.of(dir).size());
+    }
+
+    @ParameterizedTest(name = "rollPayloadFiles={0}")
+    @ValueSource(booleans = {true, false})
+    void copyKeepsEntriesIndicesAndLayout(final boolean rollPayloadFiles) {
+        final File dir = queueDir();
+        final List<String> expected = appendEntries(dir, config(ChecksumMode.ON, rollPayloadFiles));
+        final File copyDir = copyDir();
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        assertEquals(ENTRIES, admin.copyTo(copyDir));
+        assertEquals(admin.layout(), QueueAdmin.of(copyDir).layout());
+        try (final Queue copy = Queue.open(copyDir, OpenMode.READ_ONLY)) {
+            assertEquals(expected, readAll(copy, true));
+        }
+        assertEquals(0, acquiredIds(dir), "IDs released");
+    }
+
+    @Test
+    void copyWithOtherLayoutRemovesFilteredEntries() {
+        final File dir = queueDir();
+        final List<String> entries = appendEntries(dir, config(ChecksumMode.OFF, false));
+        final File copyDir = copyDir();
+        final List<Long> removed = new ArrayList<>();
+        final long copied = QueueAdmin.of(dir).copyTo(copyDir, true, config(ChecksumMode.ON, true),
+                entry -> entry.index() % 5 != 0, removed::add);
+        final List<String> expected = new ArrayList<>();
+        final List<Long> expectedRemoved = new ArrayList<>();
+        for (int i = 0; i < ENTRIES; i++) {
+            if (i % 5 == 0) {
+                expectedRemoved.add((long) i);
+            } else {
+                expected.add(entries.get(i));
+            }
+        }
+        assertEquals(expected.size(), copied);
+        assertEquals(expectedRemoved, removed);
+        assertEquals(ChecksumMode.ON, QueueAdmin.of(copyDir).layout().checksumMode());
+        assertEquals(copied, QueueAdmin.of(copyDir).validateChecksums(index -> fail("invalid entry " + index)));
+        try (final Queue copy = Queue.open(copyDir, OpenMode.READ_ONLY)) {
+            assertEquals(expected, readAll(copy, true));
+        }
+    }
+
+    @Test
+    void copyFailsForCorruptEntryUnlessRemoved() throws IOException {
+        final File dir = queueDir();
+        final List<String> entries = appendEntries(dir, config(ChecksumMode.ON, false));
+        try (final RandomAccessFile payload = new RandomAccessFile(new QueueFiles(dir).payloadFile(0), "rw")) {
+            payload.seek(EntryHeader.HEADER_LENGTH + 3);
+            payload.write('X');
+        }
+        final File copyDir = copyDir();
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        final IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> admin.copyTo(copyDir));
+        assertTrue(exception.getMessage().contains("Entry 0 "), exception.getMessage());
+        assertFalse(copyDir.exists(), "copy deleted");
+
+        final List<Long> removed = new ArrayList<>();
+        assertEquals(ENTRIES - 1, admin.copyTo(copyDir, true, admin.layout(),
+                entry -> entry.storedChecksum() == entry.computeChecksum(), removed::add));
+        assertEquals(List.of(0L), removed);
+        try (final Queue copy = Queue.open(copyDir, OpenMode.READ_ONLY)) {
+            assertEquals(entries.subList(1, ENTRIES), readAll(copy, true));
+        }
+    }
+
+    @Test
+    void copyFailsForEntryLongerThanMaxEntryLengthOfCopy() {
+        final File dir = queueDir();
+        final QueueConfig largeOverlap = QueueConfig.configure(config(ChecksumMode.ON, false))
+                .payloadOverlapSize(REGION_SIZE)
+                .toImmutableQueueConfig();
+        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, largeOverlap);
+             final Appender appender = queue.createAppender()) {
+            appender.append(new byte[REGION_SIZE + 4096]);
+        }
+        final File copyDir = copyDir();
+        final IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> QueueAdmin.of(dir).copyTo(copyDir, true, config(ChecksumMode.ON, false), entry -> true,
+                        index -> {}));
+        assertTrue(exception.getMessage().contains("max entry length"), exception.getMessage());
+        assertFalse(copyDir.exists(), "copy deleted");
+    }
+
+    @Test
+    void copyToExistingQueueIsRejected() {
+        final File dir = queueDir();
+        appendEntries(dir, config(ChecksumMode.ON, false));
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        assertThrows(IllegalArgumentException.class, () -> admin.copyTo(dir));
+        assertEquals(ENTRIES, admin.copyTo(copyDir()));
+        assertThrows(IllegalArgumentException.class, () -> admin.copyTo(copyDir()));
+    }
+
+    @Test
+    void copyWithoutExclusiveAccessWhileAppenderIsOpen() {
+        final File dir = queueDir();
+        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config(ChecksumMode.ON, false));
+             final Appender appender = queue.createAppender()) {
+            appender.append(new byte[8]);
+            appender.append(new byte[16]);
+            final QueueAdmin admin = QueueAdmin.of(dir);
+            assertThrows(IllegalStateException.class, () -> admin.copyTo(copyDir()));
+            assertFalse(copyDir().exists(), "no copy");
+            assertEquals(2, admin.copyTo(copyDir(), false));
+        }
+        assertEquals(2, QueueAdmin.of(copyDir()).size());
+    }
+
+    private File copyDir() {
+        return tempDir.resolve("copy").toFile();
     }
 
     private File queueDir() {

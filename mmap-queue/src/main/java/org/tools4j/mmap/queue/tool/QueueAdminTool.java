@@ -29,13 +29,14 @@ import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
 import java.io.File;
 import java.io.PrintStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
 /**
  * The command line tool {@code mmap-admin}, administering an existing queue through {@link QueueAdmin}, one command
- * per operation: printing its layout, validating, enabling or disabling the checksums of its entries, and releasing
- * the appender IDs of crashed appenders. Prints its usage when run without arguments.
+ * per operation: printing its layout, validating, enabling or disabling the checksums of its entries, copying and
+ * truncating it, and releasing the appender IDs of crashed appenders. Prints its usage when run without arguments.
  */
 public enum QueueAdminTool {
     ;
@@ -49,11 +50,11 @@ public enum QueueAdminTool {
     static final int MAX_LISTED_INVALID_ENTRIES = 100;
 
     static final String USAGE = """
-            Usage: mmap-admin <queue-dir> <command> [<id>...]
+            Usage: mmap-admin <queue-dir> <command> [<argument>...]
             Administers an existing queue. info and validate-checksums only read the queue, also while it is in use.
-            enable-checksums and disable-checksums change it offline, with exclusive access: they fail while an
-            appender is open, and opening the queue elsewhere waits until they are done. Close all instances of the
-            queue first.
+            The other commands but release-ids have exclusive access: they fail while an appender is open, and
+            opening the queue elsewhere waits until they are done; copy --live copies without. Close all instances
+            of the queue before changing it.
 
             Commands:
               info                 prints the queue layout and the number of entries
@@ -62,6 +63,9 @@ public enum QueueAdminTool {
               enable-checksums     computes and stores the checksums of all entries, syncs them to disk and then
                                    switches checksums on; repeat it if it was interrupted
               disable-checksums    switches checksums off, ignoring the stored checksums from then on
+              copy <dir> [--live]  copies the queue to a new queue in the given directory, validating the
+                                   checksums; with --live without exclusive access, the entries appended so far
+              truncate <size>      removes the entries from the given size on, keeping the first <size> entries
               release-ids [<id>...]
                                    releases the given appender IDs, or all, held by appenders of processes that
                                    crashed; never use it while an appender of the queue is running
@@ -94,9 +98,10 @@ public enum QueueAdminTool {
             return OK;
         }
         final String command = arguments.size() < 2 ? "" : arguments.get(1);
-        final List<String> ids = arguments.subList(Math.min(2, arguments.size()), arguments.size());
-        if (command.isEmpty() || arguments.stream().anyMatch(arg -> arg.startsWith("-")) ||
-                !ids.isEmpty() && !command.equals("release-ids")) {
+        final List<String> params = new ArrayList<>(arguments.subList(Math.min(2, arguments.size()), arguments.size()));
+        final boolean live = command.equals("copy") && params.remove("--live");
+        if (command.isEmpty() || arguments.get(0).startsWith("-") || params.stream().anyMatch(p -> p.startsWith("-"))
+                || !validParamCount(command, params.size())) {
             err.println("Invalid arguments: " + String.join(" ", args));
             err.print(USAGE);
             return ERROR;
@@ -108,7 +113,9 @@ public enum QueueAdminTool {
                 case "validate-checksums" -> validateChecksums(out, QueueAdmin.of(dir));
                 case "enable-checksums" -> enableChecksums(out, QueueAdmin.of(dir));
                 case "disable-checksums" -> disableChecksums(out, QueueAdmin.of(dir));
-                case "release-ids" -> releaseIds(out, QueueAdmin.of(dir), appenderIds(ids));
+                case "copy" -> copy(out, QueueAdmin.of(dir), new File(params.get(0)), live);
+                case "truncate" -> truncate(out, QueueAdmin.of(dir), size(params.get(0)));
+                case "release-ids" -> releaseIds(out, QueueAdmin.of(dir), appenderIds(params));
                 default -> {
                     err.println("Unknown command: " + command);
                     err.print(USAGE);
@@ -119,6 +126,14 @@ public enum QueueAdminTool {
             err.println("Error: " + e.getMessage());
             return ERROR;
         }
+    }
+
+    private static boolean validParamCount(final String command, final int count) {
+        return switch (command) {
+            case "release-ids" -> true;
+            case "copy", "truncate" -> count == 1;
+            default -> count == 0;
+        };
     }
 
     private static int info(final PrintStream out, final File dir, final QueueAdmin admin) {
@@ -168,6 +183,26 @@ public enum QueueAdminTool {
             out.println("Checksums disabled");
         }
         return OK;
+    }
+
+    private static int copy(final PrintStream out, final QueueAdmin admin, final File target, final boolean live) {
+        out.println("Copied " + admin.copyTo(target, !live) + " entries to " + target);
+        return OK;
+    }
+
+    private static int truncate(final PrintStream out, final QueueAdmin admin, final long size) {
+        final long removed = admin.truncate(size);
+        out.println(removed == 0 ? "No entries removed, the queue has no more than " + size + " entries" :
+                "Removed " + removed + " entries, " + size + " kept");
+        return OK;
+    }
+
+    private static long size(final String size) {
+        try {
+            return Long.parseLong(size);
+        } catch (final NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid size " + size, e);
+        }
     }
 
     private static int releaseIds(final PrintStream out, final QueueAdmin admin, final int[] ids) {

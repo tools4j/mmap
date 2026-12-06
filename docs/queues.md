@@ -82,6 +82,20 @@ of those instances keep the previous one: close the instances of the queue first
 sets the mode, so that an interrupted call leaves the queue without checksums and can be repeated.
 `disableChecksums()` only changes the mode; the stored checksums are ignored from then on.
 
+`copyTo(dir)` copies the queue to a new queue in another directory, with exclusive access, so that the copy is a
+consistent snapshot; `copyTo(dir, false)` copies the entries appended so far, also while appenders are running. A copy
+validates the checksums of the entries it copies and keeps their indices. `copyTo(..)` with a layout and a filter
+creates the copy with another layout, for instance other region sizes or checksums switched on, and removes the
+entries the filter rejects, for instance corrupt ones, which fail the copy otherwise; the entries after a removed
+entry move down by one index per entry removed before them, so indices stored by applications must be adjusted:
+```java
+admin.copyTo(new File("/tmp/myQueueCopy"), true, admin.layout(),
+        entry -> entry.storedChecksum() == entry.computeChecksum(),
+        index -> System.out.println("removed corrupt entry: " + index));
+```
+`truncate(size)` removes the entries from the given size on, with exclusive access, for instance those of a crash
+that were appended but not synced to disk; the other entries keep their indices.
+
 ### Command line tool
 The command line tool `mmap-admin` does the same from a shell, one command per `QueueAdmin` operation. Its
 distribution, `mmap-queue-<version>-admin.zip`,
@@ -92,6 +106,8 @@ mmap-admin <queue-dir> info                 # the queue layout and the number of
 mmap-admin <queue-dir> validate-checksums   # lists invalid entries, exit code 1 if there are any
 mmap-admin <queue-dir> enable-checksums
 mmap-admin <queue-dir> disable-checksums
+mmap-admin <queue-dir> copy <dir> [--live]  # copies to a new queue, with --live while appenders are running
+mmap-admin <queue-dir> truncate <size>      # removes the entries from the given size on
 mmap-admin <queue-dir> release-ids [<id>...]  # appender IDs left by crashed processes, all if none given
 ```
 It runs on the class path of an application using mmap-queue too, with the JVM options of the library:
