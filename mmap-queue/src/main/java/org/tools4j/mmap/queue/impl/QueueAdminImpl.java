@@ -338,7 +338,7 @@ public final class QueueAdminImpl implements QueueAdmin {
                     "its copy is missing: " + copied);
         }
         final QueueFiles copy = new QueueFiles(copying);
-        final QueueLayoutConfig layout = QueueMetaFile.read(new File(copied, copy.metaFile().getName()));
+        final QueueLayoutConfigImpl layout = QueueMetaFile.read(new File(copied, copy.metaFile().getName()));
         if (layout == null) {
             throw new IllegalStateException("Compaction of queue " + files.queueName() + " cannot be completed, " +
                     "the meta file of its copy is missing in " + copied);
@@ -353,7 +353,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         }
         //the deletes, the rename and the moves are durable before the queue can be opened again
         FileChannels.forceDirectory(directory);
-        access.completeCompacting(QueueLayoutConfigImpl.of(layout));
+        access.completeCompacting(layout);
         deleteDirectory(copied);
     }
 
@@ -608,7 +608,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         }
 
         private QueueLayoutConfigImpl readLayout(final FileChannel channel, final File file) {
-            final QueueLayoutConfig stored;
+            final QueueLayoutConfigImpl stored;
             try {
                 stored = QueueMetaFile.read(file, channel, true);
             } catch (final IOException e) {
@@ -617,7 +617,7 @@ public final class QueueAdminImpl implements QueueAdmin {
             if (stored == null) {
                 throw queueDoesNotExist();
             }
-            return QueueLayoutConfigImpl.of(stored);
+            return stored;
         }
 
         private boolean readCompacting(final FileChannel channel, final File file) {

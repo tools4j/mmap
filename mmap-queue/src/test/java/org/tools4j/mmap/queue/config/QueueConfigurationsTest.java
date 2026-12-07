@@ -427,6 +427,17 @@ class QueueConfigurationsTest {
     }
 
     @Test
+    void syncModePropertyIsParsedAndValidated() {
+        assertEquals(QueueConfigurations.SYNC_MODE_DEFAULT, QueueConfigurations.defaultSyncMode());
+        for (final SyncMode mode : SyncMode.values()) {
+            setProperty(QueueConfigurations.SYNC_MODE_PROPERTY, mode);
+            assertEquals(mode, QueueConfigurations.defaultSyncMode());
+        }
+        setProperty(QueueConfigurations.SYNC_MODE_PROPERTY, "SOMETIMES");
+        assertThrows(IllegalArgumentException.class, QueueConfigurations::defaultSyncMode);
+    }
+
+    @Test
     void checksumModePropertyIsParsedAndValidated() {
         assertEquals(QueueConfigurations.CHECKSUMS_DEFAULT, QueueConfigurations.defaultChecksumMode());
         for (final ChecksumMode mode : ChecksumMode.values()) {

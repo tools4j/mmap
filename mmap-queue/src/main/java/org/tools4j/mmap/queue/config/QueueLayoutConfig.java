@@ -140,6 +140,15 @@ public interface QueueLayoutConfig {
     boolean rollPayloadFiles();
 
     /**
+     * Returns whether the queue syncs its entries to disk. In the layout of an existing queue it is
+     * {@link SyncMode#ON ON} or {@link SyncMode#OFF OFF}, as {@link SyncMode#AUTO AUTO} is resolved when the queue is
+     * created, from the type of the file system of the queue directory.
+     *
+     * @return the sync mode
+     */
+    SyncMode syncMode();
+
+    /**
      * Returns whether appenders store a checksum with each entry. In the layout of an existing queue it is
      * {@link ChecksumMode#ON ON} or {@link ChecksumMode#OFF OFF}, as {@link ChecksumMode#AUTO AUTO} is resolved when
      * the queue is created.

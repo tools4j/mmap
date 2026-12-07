@@ -46,6 +46,15 @@ property `mmap.queue.payloadOverlapSize`, or `QueueConfigurator.payloadOverlapSi
 size unless set explicitly, and a positive multiple of 4096 up to the payload region size. Payload files are
 physically larger than the max payload file size by the overlap size.
 
+## Sync mode
+Whether a queue syncs its entries to disk is part of the queue layout, stored when the queue is created, as all
+writers of a queue must agree on it: `SyncMode` `ON`, `OFF` or `AUTO` (system property `mmap.queue.syncMode`, or
+`QueueConfigurator.syncMode(..)`). The default `AUTO` is off for a queue in memory, on a file system of type `tmpfs`,
+`ramfs` or `hugetlbfs`, for instance a queue in `/dev/shm` used to exchange data between processes, and on otherwise:
+it is off only if the file system is known to be in memory, since syncing in memory only costs time, whereas not
+syncing on disk loses entries on a crash of the operating system. `Queue.layout().syncMode()` returns the stored mode,
+`ON` or `OFF`. Queues do not sync their entries yet; the mode is stored for the durability support to come.
+
 ## Checksums
 With checksums, the appender stores a CRC-32C with each entry: of the data length and data, continued with the entry
 index, which is not stored, so that it also detects an entry header pointing to the payload of another entry. Readers
@@ -57,9 +66,8 @@ JVM's CRC intrinsics.
 
 Whether entries have checksums is part of the queue layout, stored when the queue is created: `ChecksumMode` `ON`,
 `OFF` or `AUTO` (system property `mmap.queue.checksums`, or `QueueConfigurator.checksumMode(..)`). The default `AUTO`
-is meant to follow whether the queue syncs its entries to disk, as checksums detect almost nothing otherwise; as queues
-don't sync their entries yet, it is currently off. `Queue.layout().checksumMode()` returns the stored mode, `ON` or
-`OFF`.
+follows the [sync mode](#sync-mode): checksums are on if the queue syncs its entries to disk, and off otherwise, as
+they detect almost nothing in memory. `Queue.layout().checksumMode()` returns the stored mode, `ON` or `OFF`.
 
 `QueueAdmin` validates the checksums of an existing queue, or switches them on or off. It holds nothing between
 operations; each operation takes the access it needs while it runs:

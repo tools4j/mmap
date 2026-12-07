@@ -160,6 +160,16 @@ public interface QueueConfigurator extends QueueConfig {
     QueueConfigurator rollPayloadFiles(boolean rollPayloadFiles);
 
     /**
+     * Sets whether the queue syncs its entries to disk, see {@link QueueLayoutConfig#syncMode()}. It is part of the
+     * queue layout, used only when the queue is created, which resolves {@link SyncMode#AUTO AUTO}; an existing queue
+     * uses its stored layout.
+     *
+     * @param syncMode the sync mode
+     * @return this configurator for method chaining
+     */
+    QueueConfigurator syncMode(SyncMode syncMode);
+
+    /**
      * Sets whether appenders store a checksum with each entry, see {@link QueueLayoutConfig#checksumMode()}. It is
      * part of the queue layout, used only when the queue is created, which resolves {@link ChecksumMode#AUTO AUTO};
      * an existing queue uses its stored layout.

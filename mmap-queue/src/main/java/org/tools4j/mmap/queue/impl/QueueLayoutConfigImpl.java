@@ -26,6 +26,12 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFileSizes;
@@ -50,6 +56,7 @@ import static org.tools4j.mmap.queue.impl.QueueValidations.validatePayloadOverla
  * @param expandPayloadFiles true if payload files are expanded
  * @param rollHeaderFile     true if the header file is rolled
  * @param rollPayloadFiles   true if payload files are rolled
+ * @param syncMode           {@link SyncMode#ON ON} or {@link SyncMode#OFF OFF}, resolved when the queue was created
  * @param checksumMode       {@link ChecksumMode#ON ON} or {@link ChecksumMode#OFF OFF}, resolved when the queue was
  *                           created
  */
@@ -64,6 +71,7 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                              boolean expandPayloadFiles,
                              boolean rollHeaderFile,
                              boolean rollPayloadFiles,
+                             SyncMode syncMode,
                              ChecksumMode checksumMode) implements QueueLayoutConfig {
 
     QueueLayoutConfigImpl {
@@ -76,18 +84,26 @@ record QueueLayoutConfigImpl(int headerRegionSize,
         validateMaxFileSize(maxPayloadFileSize);
         validateFileSizes(minHeaderFileSize, maxHeaderFileSize, expandHeaderFile, headerRegionSize);
         validateFileSizes(minPayloadFileSize, maxPayloadFileSize, expandPayloadFiles, payloadRegionSize);
+        if (requireNonNull(syncMode) == SyncMode.AUTO) {
+            throw new IllegalArgumentException("Sync mode of a queue layout must be resolved: " + syncMode);
+        }
         if (requireNonNull(checksumMode) == ChecksumMode.AUTO) {
             throw new IllegalArgumentException("Checksum mode of a queue layout must be resolved: " + checksumMode);
         }
     }
 
     /**
-     * Returns the layout of a queue created with the given configuration, with the checksum mode resolved.
+     * Returns the layout of a queue created with the given configuration in the given directory, with the sync and
+     * checksum modes resolved.
      *
-     * @param config the layout configuration of the queue to create
+     * @param config    the layout configuration of the queue to create
+     * @param directory the directory of the queue, an existing directory, whose file system resolves
+     *                  {@link SyncMode#AUTO AUTO}
      * @return the layout to store
+     * @throws UncheckedIOException if the file system of the directory cannot be determined
      */
-    static QueueLayoutConfigImpl of(final QueueLayoutConfig config) {
+    static QueueLayoutConfigImpl of(final QueueLayoutConfig config, final File directory) {
+        final SyncMode syncMode = resolve(config.syncMode(), directory);
         return new QueueLayoutConfigImpl(
                 config.headerRegionSize(),
                 config.payloadRegionSize(),
@@ -100,7 +116,8 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                 config.expandPayloadFiles(),
                 config.rollHeaderFile(),
                 config.rollPayloadFiles(),
-                resolve(config.checksumMode()));
+                syncMode,
+                resolve(config.checksumMode(), syncMode));
     }
 
     /**
@@ -112,12 +129,40 @@ record QueueLayoutConfigImpl(int headerRegionSize,
     QueueLayoutConfigImpl withChecksumMode(final ChecksumMode checksumMode) {
         return new QueueLayoutConfigImpl(headerRegionSize, payloadRegionSize, payloadOverlapSize, minHeaderFileSize,
                 maxHeaderFileSize, minPayloadFileSize, maxPayloadFileSize, expandHeaderFile, expandPayloadFiles,
-                rollHeaderFile, rollPayloadFiles, checksumMode);
+                rollHeaderFile, rollPayloadFiles, syncMode, checksumMode);
     }
 
-    private static ChecksumMode resolve(final ChecksumMode checksumMode) {
-        //TODO AUTO: the resolved sync mode, once queues sync their entries
-        return checksumMode == ChecksumMode.AUTO ? ChecksumMode.OFF : checksumMode;
+    private static ChecksumMode resolve(final ChecksumMode checksumMode, final SyncMode syncMode) {
+        if (checksumMode != ChecksumMode.AUTO) {
+            return checksumMode;
+        }
+        return syncMode == SyncMode.ON ? ChecksumMode.ON : ChecksumMode.OFF;
+    }
+
+    /**
+     * Resolves {@link SyncMode#AUTO AUTO} to {@link SyncMode#OFF OFF} if the directory is on a file system in memory,
+     * and to {@link SyncMode#ON ON} otherwise.
+     *
+     * @param syncMode  the sync mode to resolve
+     * @param directory an existing directory
+     * @return the sync mode, resolved
+     * @throws UncheckedIOException if the file system of the directory cannot be determined
+     */
+    static SyncMode resolve(final SyncMode syncMode, final File directory) {
+        if (syncMode != SyncMode.AUTO) {
+            return syncMode;
+        }
+        final String type;
+        try {
+            type = Files.getFileStore(directory.toPath()).type();
+        } catch (final IOException e) {
+            throw new UncheckedIOException("Determining the file system of queue directory " + directory +
+                    " failed: " + e, e);
+        }
+        return switch (type) {
+            case "tmpfs", "ramfs", "hugetlbfs" -> SyncMode.OFF;
+            default -> SyncMode.ON;
+        };
     }
 
     @Override
@@ -134,6 +179,7 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                 "|expandPayloadFiles=" + expandPayloadFiles +
                 "|rollHeaderFile=" + rollHeaderFile +
                 "|rollPayloadFiles=" + rollPayloadFiles +
+                "|syncMode=" + syncMode +
                 "|checksumMode=" + checksumMode;
     }
 }

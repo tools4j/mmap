@@ -32,6 +32,7 @@ import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.ReaderConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultChecksumMode;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultExpandHeaderFile;
@@ -46,6 +47,7 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPayloadOv
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPayloadRegionSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultRollHeaderFile;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultRollPayloadFiles;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncMode;
 import static org.tools4j.mmap.queue.impl.AppenderConfigDefaults.APPENDER_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.IndexReaderConfigDefaults.INDEX_READER_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.ReaderConfigDefaults.ENTRY_ITERATOR_CONFIG_DEFAULTS;
@@ -116,6 +118,11 @@ public enum QueueConfigDefaults implements QueueConfig {
     }
 
     @Override
+    public SyncMode syncMode() {
+        return defaultSyncMode();
+    }
+
+    @Override
     public ChecksumMode checksumMode() {
         return defaultChecksumMode();
     }
@@ -175,6 +182,7 @@ public enum QueueConfigDefaults implements QueueConfig {
                 "|expandPayloadFiles=" + expandPayloadFiles() +
                 "|rollHeaderFile=" + rollHeaderFile() +
                 "|rollPayloadFiles=" + rollPayloadFiles() +
+                "|syncMode=" + syncMode() +
                 "|checksumMode=" + checksumMode() +
                 "|appenderConfig={" + appenderConfig() + "}" +
                 "|pollerConfig={" + pollerConfig() + "}" +

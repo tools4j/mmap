@@ -469,7 +469,7 @@ class QueueAdminTest {
                                 "queue_")).toPath());
                     }
                 }
-                QueueMetaFile.rewrite(meta.getChannel(), QueueLayoutConfigImpl.of(newLayout), true);
+                QueueMetaFile.rewrite(meta.getChannel(), QueueLayoutConfigImpl.of(newLayout, dir), true);
             }
         }
         final IllegalStateException exception = assertThrows(IllegalStateException.class,

@@ -30,6 +30,7 @@ import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.ReaderConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.queue.impl.QueueConfigDefaults.QUEUE_CONFIG_DEFAULTS;
@@ -47,6 +48,7 @@ public class QueueConfigImpl implements QueueConfig {
     private final boolean expandPayloadFiles;
     private final boolean rollHeaderFile;
     private final boolean rollPayloadFiles;
+    private final SyncMode syncMode;
     private final ChecksumMode checksumMode;
     private final AppenderConfig appenderConfig;
     private final ReaderConfig pollerConfig;
@@ -73,6 +75,7 @@ public class QueueConfigImpl implements QueueConfig {
                 queueConfig.expandPayloadFiles(),
                 queueConfig.rollHeaderFile(),
                 queueConfig.rollPayloadFiles(),
+                queueConfig.syncMode(),
                 queueConfig.checksumMode(),
                 queueConfig.appenderConfig(),
                 queueConfig.pollerConfig(),
@@ -95,6 +98,7 @@ public class QueueConfigImpl implements QueueConfig {
                            final boolean expandPayloadFiles,
                            final boolean rollHeaderFile,
                            final boolean rollPayloadFiles,
+                           final SyncMode syncMode,
                            final ChecksumMode checksumMode,
                            final AppenderConfig appenderConfig,
                            final ReaderConfig pollerConfig,
@@ -115,6 +119,7 @@ public class QueueConfigImpl implements QueueConfig {
         this.expandPayloadFiles = expandPayloadFiles;
         this.rollHeaderFile = rollHeaderFile;
         this.rollPayloadFiles = rollPayloadFiles;
+        this.syncMode = requireNonNull(syncMode);
         this.checksumMode = requireNonNull(checksumMode);
         this.appenderConfig = appenderConfig.toImmutableAppenderConfig();
         this.pollerConfig = pollerConfig.toImmutableReaderConfig();
@@ -186,6 +191,11 @@ public class QueueConfigImpl implements QueueConfig {
     }
 
     @Override
+    public SyncMode syncMode() {
+        return syncMode;
+    }
+
+    @Override
     public ChecksumMode checksumMode() {
         return checksumMode;
     }
@@ -245,6 +255,7 @@ public class QueueConfigImpl implements QueueConfig {
                 "|expandPayloadFiles=" + expandPayloadFiles +
                 "|rollHeaderFile=" + rollHeaderFile +
                 "|rollPayloadFiles=" + rollPayloadFiles +
+                "|syncMode=" + syncMode +
                 "|checksumMode=" + checksumMode +
                 "|appenderConfig={" + appenderConfig + "}" +
                 "|pollerConfig={" + pollerConfig + "}" +

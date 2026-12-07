@@ -26,6 +26,7 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 /**
  * Contains static helper methods related to {@link QueueLayoutConfig}.
@@ -54,6 +55,7 @@ enum QueueLayoutConfigs {
                 layout.expandPayloadFiles(),
                 layout.rollHeaderFile(),
                 layout.rollPayloadFiles(),
+                layout.syncMode(),
                 layout.checksumMode(),
                 config.appenderConfig(),
                 config.pollerConfig(),
@@ -86,6 +88,9 @@ enum QueueLayoutConfigs {
         diffs = appendDiff(diffs, "expandPayloadFiles", layout.expandPayloadFiles(), config.expandPayloadFiles());
         diffs = appendDiff(diffs, "rollHeaderFile", layout.rollHeaderFile(), config.rollHeaderFile());
         diffs = appendDiff(diffs, "rollPayloadFiles", layout.rollPayloadFiles(), config.rollPayloadFiles());
+        if (config.syncMode() != SyncMode.AUTO) {//the layout has it resolved
+            diffs = appendDiff(diffs, "sync", layout.syncMode() == SyncMode.ON, config.syncMode() == SyncMode.ON);
+        }
         if (config.checksumMode() != ChecksumMode.AUTO) {//the layout has it resolved
             diffs = appendDiff(diffs, "checksums", layout.checksumMode() == ChecksumMode.ON,
                     config.checksumMode() == ChecksumMode.ON);
