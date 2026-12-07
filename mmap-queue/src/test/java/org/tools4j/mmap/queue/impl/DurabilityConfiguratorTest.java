@@ -1,0 +1,149 @@
+/*
+ * The MIT License (MIT)
+ *
+ * Copyright (c) 2016-2026 tools4j.org (Marco Terzer, Anton Anufriev)
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.tools4j.mmap.queue.impl;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.tools4j.mmap.core.idle.Idler;
+import org.tools4j.mmap.mapping.api.AsyncRuntime;
+import org.tools4j.mmap.mapping.config.SharingPolicy;
+import org.tools4j.mmap.queue.config.DurabilityConfig;
+import org.tools4j.mmap.queue.config.DurabilityConfigurator;
+import org.tools4j.mmap.queue.config.QueueConfigurations;
+
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
+
+/**
+ * Unit test for {@link DurabilityConfiguratorImpl}, {@link DurabilityConfigImpl} and {@link DurabilityConfigDefaults}.
+ */
+class DurabilityConfiguratorTest {
+
+    static final Supplier<AsyncRuntime> RUNTIME_A = () -> null;
+    static final Supplier<AsyncRuntime> RUNTIME_B = () -> null;
+
+    @AfterEach
+    void clearProperties() {
+        System.clearProperty(QueueConfigurations.SYNC_INTERVAL_PROPERTY);
+        System.clearProperty(QueueConfigurations.SYNCER_RUNTIME_SHARING_POLICY_PROPERTY);
+    }
+
+    /** Defaults returning the "unset" sentinel for every value, forcing fallback to system defaults */
+    private static DurabilityConfig unsetDefaults() {
+        return new DurabilityConfig() {
+            @Override
+            public long syncIntervalNanos() {
+                return -1;
+            }
+
+            @Override
+            public Supplier<? extends AsyncRuntime> syncerRuntimeSupplier() {
+                return null;
+            }
+
+            @Override
+            public DurabilityConfig toImmutableDurabilityConfig() {
+                throw new UnsupportedOperationException();
+            }
+        };
+    }
+
+    private static DurabilityConfig customDefaults() {
+        return new DurabilityConfigImpl(5_000_000, RUNTIME_A);
+    }
+
+    @Test
+    void unsetValuesResolveToSystemDefaults() {
+        final DurabilityConfig config = DurabilityConfigurator.configure(unsetDefaults());
+        assertEquals(QueueConfigurations.SYNC_INTERVAL_DEFAULT, config.syncIntervalNanos());
+        assertSame(SyncerRuntimes.syncerRuntimeSupplier(SharingPolicy.SHARED), config.syncerRuntimeSupplier());
+        assertEquals(new DurabilityConfigImpl(DURABILITY_CONFIG_DEFAULTS), DurabilityConfig.configure()
+                .toImmutableDurabilityConfig());
+        assertSame(DURABILITY_CONFIG_DEFAULTS, DurabilityConfig.getDefault());
+    }
+
+    @Test
+    void systemPropertiesDefineDefaults() {
+        System.setProperty(QueueConfigurations.SYNC_INTERVAL_PROPERTY, "250us");
+        System.setProperty(QueueConfigurations.SYNCER_RUNTIME_SHARING_POLICY_PROPERTY, "INDIVIDUAL");
+        assertEquals(250_000, DURABILITY_CONFIG_DEFAULTS.syncIntervalNanos());
+        assertSame(SyncerRuntimes.syncerRuntimeSupplier(SharingPolicy.INDIVIDUAL),
+                DURABILITY_CONFIG_DEFAULTS.syncerRuntimeSupplier());
+        System.setProperty(QueueConfigurations.SYNC_INTERVAL_PROPERTY, "-1ms");
+        assertThrows(IllegalArgumentException.class, DURABILITY_CONFIG_DEFAULTS::syncIntervalNanos);
+    }
+
+    @Test
+    void valuesAreResolvedFromDefaults() {
+        assertEquals(customDefaults(), DurabilityConfigurator.configure(customDefaults())
+                .toImmutableDurabilityConfig());
+    }
+
+    @Test
+    void explicitValuesOverrideDefaultsUntilReset() {
+        final DurabilityConfigurator config = DurabilityConfigurator.configure(customDefaults())
+                .syncInterval(2, TimeUnit.MILLISECONDS)
+                .syncerRuntimeSupplier(RUNTIME_B);
+        assertEquals(new DurabilityConfigImpl(2_000_000, RUNTIME_B), config.toImmutableDurabilityConfig());
+        config.reset();
+        assertEquals(customDefaults(), config.toImmutableDurabilityConfig());
+    }
+
+    @Test
+    void zeroIntervalSyncsOnRequestOnlyAndNegativeIsRejected() {
+        final DurabilityConfigurator config = DurabilityConfigurator.configure(customDefaults());
+        assertEquals(0, config.syncInterval(0, TimeUnit.SECONDS).syncIntervalNanos());
+        assertThrows(IllegalArgumentException.class, () -> config.syncInterval(-1, TimeUnit.NANOSECONDS));
+        assertEquals(0, config.syncIntervalNanos());
+    }
+
+    @Test
+    void syncerRuntimeMethodsSetTheSupplier() {
+        final DurabilityConfigurator config = DurabilityConfigurator.configure(customDefaults());
+        for (final SharingPolicy policy : SharingPolicy.values()) {
+            assertSame(SyncerRuntimes.syncerRuntimeSupplier(policy), config.syncerRuntime(policy).syncerRuntimeSupplier());
+        }
+        try (final AsyncRuntime runtime = SyncerRuntimes.newSyncerRuntime(Idler.backoff())) {
+            assertSame(runtime, config.syncerRuntime(runtime).syncerRuntimeSupplier().get());
+        }
+        config.syncerRuntimeUsing(Idler.backoff());
+        try (final AsyncRuntime first = config.syncerRuntimeSupplier().get();
+             final AsyncRuntime second = config.syncerRuntimeSupplier().get()) {
+            assertNotSame(first, second, "a new runtime per queue instance");
+        }
+    }
+
+    @Test
+    void sharedSyncerRuntimeIsOnePerJvm() {
+        final AsyncRuntime shared = SyncerRuntimes.sharedSyncerRuntime();
+        assertSame(shared, SyncerRuntimes.syncerRuntimeSupplier(SharingPolicy.SHARED).get());
+        assertSame(shared, SyncerRuntimes.sharedSyncerRuntime());
+    }
+}

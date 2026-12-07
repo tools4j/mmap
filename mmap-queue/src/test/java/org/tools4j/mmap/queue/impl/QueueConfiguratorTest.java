@@ -30,6 +30,7 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.ChecksumMode;
+import org.tools4j.mmap.queue.config.DurabilityConfig;
 import org.tools4j.mmap.queue.config.MappingStrategy;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
@@ -74,6 +75,7 @@ class QueueConfiguratorTest {
                 new ReaderConfigImpl(STRATEGY_B, STRATEGY_A, 31, 32),
                 new ReaderConfigImpl(STRATEGY_A, STRATEGY_A, 41, 42),
                 new IndexReaderConfigImpl(STRATEGY_B, 51),
+                new DurabilityConfigImpl(61, DurabilityConfiguratorTest.RUNTIME_A),
                 LIFECYCLE_LISTENER, ERROR_LISTENER);
     }
 
@@ -102,6 +104,8 @@ class QueueConfiguratorTest {
                 actual.entryIteratorConfig().toImmutableReaderConfig(), "entryIteratorConfig");
         assertEquals(expected.indexReaderConfig().toImmutableIndexReaderConfig(),
                 actual.indexReaderConfig().toImmutableIndexReaderConfig(), "indexReaderConfig");
+        assertEquals(expected.durabilityConfig().toImmutableDurabilityConfig(),
+                actual.durabilityConfig().toImmutableDurabilityConfig(), "durabilityConfig");
         assertSame(expected.lifecycleListener(), actual.lifecycleListener(), "lifecycleListener");
         assertSame(expected.errorListener(), actual.errorListener(), "errorListener");
     }
@@ -129,6 +133,7 @@ class QueueConfiguratorTest {
         assertSame(ENTRY_READER_CONFIG_DEFAULTS, config.entryReaderConfig());
         assertSame(ENTRY_ITERATOR_CONFIG_DEFAULTS, config.entryIteratorConfig());
         assertSame(INDEX_READER_CONFIG_DEFAULTS, config.indexReaderConfig());
+        assertSame(DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS, config.durabilityConfig());
 
         assertQueueConfig(QUEUE_CONFIG_DEFAULTS, config);
         assertQueueConfig(QUEUE_CONFIG_DEFAULTS, QUEUE_CONFIG_DEFAULTS.toImmutableQueueConfig());
@@ -149,6 +154,7 @@ class QueueConfiguratorTest {
         final ReaderConfig entryReaderConfig = new ReaderConfigImpl(STRATEGY_A, STRATEGY_B, 33, 34);
         final ReaderConfig entryIteratorConfig = new ReaderConfigImpl(STRATEGY_B, STRATEGY_A, 43, 44);
         final IndexReaderConfig indexReaderConfig = new IndexReaderConfigImpl(STRATEGY_A, 53);
+        final DurabilityConfig durabilityConfig = new DurabilityConfigImpl(63, DurabilityConfiguratorTest.RUNTIME_B);
         final QueueConfigurator config = QueueConfig.configure(customDefaults())
                 .maxAppenders(7)
                 .minHeaderFileSize(0)
@@ -169,12 +175,13 @@ class QueueConfiguratorTest {
                 .entryReaderConfig(entryReaderConfig)
                 .entryIteratorConfig(entryIteratorConfig)
                 .indexReaderConfig(indexReaderConfig)
+                .durabilityConfig(durabilityConfig)
                 .lifecycleListener(LifecycleListener.NO_OP)
                 .errorListener(ErrorListener.NO_OP);
         assertQueueConfig(new QueueConfigImpl(7, 0, FILE_SIZE, 0, 2 * FILE_SIZE,
                 4 * REGION_SIZE, 8 * REGION_SIZE, 8192, false, true, true, false, SyncMode.ON, ChecksumMode.OFF,
                 appenderConfig, pollerConfig, entryReaderConfig, entryIteratorConfig, indexReaderConfig,
-                LifecycleListener.NO_OP, ErrorListener.NO_OP), config);
+                durabilityConfig, LifecycleListener.NO_OP, ErrorListener.NO_OP), config);
         config.reset();
         assertQueueConfig(customDefaults(), config);
     }

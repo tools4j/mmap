@@ -1,0 +1,82 @@
+/*
+ * The MIT License (MIT)
+ *
+ * Copyright (c) 2016-2026 tools4j.org (Marco Terzer, Anton Anufriev)
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.tools4j.mmap.queue.config;
+
+import org.tools4j.mmap.mapping.api.AsyncRuntime;
+
+import java.util.function.Supplier;
+
+/**
+ * Configuration of the durability of a queue instance: how often its entries are synced to disk in the background,
+ * and the runtime syncing them. It is not part of the queue layout: whether the queue syncs at all is its
+ * {@linkplain QueueLayoutConfig#syncMode() sync mode}, stored with the queue.
+ * <p>
+ * The {@link #getDefault() default} configuration is defined through system properties, see
+ * {@link QueueConfigurations}. Custom configurations are built with a {@link DurabilityConfigurator} obtained through
+ * {@link #configure()}.
+ */
+public interface DurabilityConfig {
+    /**
+     * Returns the interval in nanoseconds at which the entries appended so far are synced in the background, or zero
+     * to sync only when requested. Requests are served right away also with an interval.
+     *
+     * @return the sync interval in nanoseconds, zero to sync only on request
+     */
+    long syncIntervalNanos();
+
+    /**
+     * Returns the supplier of the runtime syncing the entries in the background, invoked once per queue instance when
+     * it first needs to sync. Syncing takes milliseconds per round, so the runtime should not be one used for mapping.
+     *
+     * @return the supplier of the syncer runtime
+     */
+    Supplier<? extends AsyncRuntime> syncerRuntimeSupplier();
+
+    /**
+     * Returns an immutable snapshot of this configuration, or this configuration itself if it is immutable already.
+     *
+     * @return an immutable durability configuration with the values of this configuration
+     */
+    DurabilityConfig toImmutableDurabilityConfig();
+
+    /**
+     * Returns a new configurator to build a durability configuration, with values not set explicitly taken from the
+     * {@link #getDefault() default} configuration.
+     *
+     * @return a new durability configurator
+     */
+    static DurabilityConfigurator configure() {
+        return DurabilityConfigurator.configure();
+    }
+
+    /**
+     * Returns the default durability configuration, with values defined through system properties.
+     *
+     * @return the default durability configuration
+     * @see QueueConfigurations
+     */
+    static DurabilityConfig getDefault() {
+        return QueueConfigurations.defaultDurabilityConfig();
+    }
+}

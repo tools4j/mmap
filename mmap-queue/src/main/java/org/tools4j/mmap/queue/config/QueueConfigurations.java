@@ -24,18 +24,25 @@
 package org.tools4j.mmap.queue.config;
 
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.idle.IdleMode;
+import org.tools4j.mmap.core.idle.Idler;
 import org.tools4j.mmap.core.internal.SystemProperties.PropertyInstance;
+import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfigurator;
+import org.tools4j.mmap.mapping.config.SharingPolicy;
 import org.tools4j.mmap.mapping.impl.MappingValidations;
 import org.tools4j.mmap.queue.impl.AppenderIdPool;
 import org.tools4j.mmap.queue.impl.QueueValidations;
+import org.tools4j.mmap.queue.impl.SyncerRuntimes;
 
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 import static org.tools4j.mmap.core.internal.SystemProperties.booleanProperty;
+import static org.tools4j.mmap.core.internal.SystemProperties.durationNanosProperty;
 import static org.tools4j.mmap.core.internal.SystemProperties.enumProperty;
 import static org.tools4j.mmap.core.internal.SystemProperties.intProperty;
 import static org.tools4j.mmap.core.internal.SystemProperties.longProperty;
@@ -43,6 +50,7 @@ import static org.tools4j.mmap.core.internal.SystemProperties.namedOrClassInstan
 import static org.tools4j.mmap.queue.config.MappingStrategy.AsyncMapAheadStrategy;
 import static org.tools4j.mmap.queue.config.MappingStrategy.SyncMappingStrategyWithAsyncUnmapping;
 import static org.tools4j.mmap.queue.impl.AppenderConfigDefaults.APPENDER_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.IndexReaderConfigDefaults.INDEX_READER_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.QueueConfigDefaults.QUEUE_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.ReaderConfigDefaults.ENTRY_ITERATOR_CONFIG_DEFAULTS;
@@ -61,6 +69,7 @@ import static org.tools4j.mmap.queue.impl.ReaderConfigDefaults.POLLER_CONFIG_DEF
 public enum QueueConfigurations {
     ;
     private static final AtomicReference<PropertyInstance> LIFECYCLE_LISTENER_INSTANCE = new AtomicReference<>();
+    private static final AtomicReference<PropertyInstance> SYNCER_RUNTIME_IDLER_INSTANCE = new AtomicReference<>();
 
     /**
      * The default maximum number of rolled header or payload files kept open at once by an appender or reader: one each
@@ -208,6 +217,36 @@ public enum QueueConfigurations {
      * {@value #CHECKSUMS_PROPERTY} is not set.
      */
     public static final ChecksumMode CHECKSUMS_DEFAULT = ChecksumMode.AUTO;
+
+    /**
+     * Name of the system property to override the default {@linkplain DurabilityConfig#syncIntervalNanos() sync
+     * interval}, a whole number with one of the units {@code ns}, {@code us}, {@code ms} or {@code s}, for instance
+     * {@code 10ms}, or {@code 0} to sync only on request.
+     */
+    public static final String SYNC_INTERVAL_PROPERTY = "mmap.queue.syncInterval";
+    /**
+     * The default {@linkplain DurabilityConfig#syncIntervalNanos() sync interval} in nanoseconds, zero to sync only on
+     * request, used if system property {@value #SYNC_INTERVAL_PROPERTY} is not set.
+     */
+    public static final long SYNC_INTERVAL_DEFAULT = 0;
+    /**
+     * Name of the system property to override the idler of syncer runtimes created by default, with the name of an
+     * {@link IdleMode} such as {@code BUSY_SPIN} or {@code BACKOFF}, or the class name of an {@link Idler} (with a
+     * public no-arg constructor).
+     */
+    public static final String SYNCER_RUNTIME_IDLER_PROPERTY = "mmap.queue.syncerRuntimeIdler";
+    /** The default idle mode of syncer runtimes, used if the idler property is not set. */
+    public static final IdleMode SYNCER_RUNTIME_IDLER_DEFAULT = IdleMode.BACKOFF;
+    /**
+     * Name of the system property to override the default sharing policy of syncer runtimes, with the name of a
+     * {@link SharingPolicy}: {@code SHARED}, {@code PER_THREAD} or {@code INDIVIDUAL}.
+     */
+    public static final String SYNCER_RUNTIME_SHARING_POLICY_PROPERTY = "mmap.queue.syncerRuntimeSharingPolicy";
+    /**
+     * The default sharing policy of syncer runtimes, used if system property {@value #SYNCER_RUNTIME_SHARING_POLICY_PROPERTY}
+     * is not set.
+     */
+    public static final SharingPolicy SYNCER_RUNTIME_SHARING_POLICY_DEFAULT = SharingPolicy.SHARED;
 
     /**
      * Name of the system property to override the default
@@ -702,6 +741,59 @@ public enum QueueConfigurations {
      */
     public static ChecksumMode defaultChecksumMode() {
         return enumProperty(CHECKSUMS_PROPERTY, ChecksumMode.class, CHECKSUMS_DEFAULT);
+    }
+
+    // DURABILITY
+
+    /**
+     * Returns the default {@linkplain DurabilityConfig#syncIntervalNanos() sync interval}.
+     *
+     * @return the sync interval in nanoseconds given by system property {@value #SYNC_INTERVAL_PROPERTY} if set, and
+     *         {@link #SYNC_INTERVAL_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a duration with unit, or negative
+     */
+    public static long defaultSyncIntervalNanos() {
+        return durationNanosProperty(SYNC_INTERVAL_PROPERTY, QueueValidations::validateSyncInterval,
+                SYNC_INTERVAL_DEFAULT);
+    }
+
+    /**
+     * Returns the idler of syncer runtimes created by default, shared by all of them.
+     *
+     * @return the idler of the idle mode or class given by system property {@value #SYNCER_RUNTIME_IDLER_PROPERTY} if
+     *         set, and of {@link #SYNCER_RUNTIME_IDLER_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the idler class cannot be instantiated or is not an idler
+     */
+    public static Idler defaultSyncerRuntimeIdler() {
+        return namedOrClassInstanceProperty(SYNCER_RUNTIME_IDLER_PROPERTY, Idler.class,
+                SYNCER_RUNTIME_IDLER_DEFAULT.name(), QueueConfigurations::idlerForName, SYNCER_RUNTIME_IDLER_INSTANCE);
+    }
+
+    private static Idler idlerForName(final String name) {
+        final IdleMode mode = IdleMode.forName(name);
+        return mode != null ? mode.idler() : null;
+    }
+
+    /**
+     * Returns the default sharing policy of syncer runtimes.
+     *
+     * @return the sharing policy named by system property {@value #SYNCER_RUNTIME_SHARING_POLICY_PROPERTY} if set, and
+     *         {@link #SYNCER_RUNTIME_SHARING_POLICY_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a {@link SharingPolicy} constant name
+     */
+    public static SharingPolicy defaultSyncerRuntimeSharingPolicy() {
+        return enumProperty(SYNCER_RUNTIME_SHARING_POLICY_PROPERTY, SharingPolicy.class,
+                SYNCER_RUNTIME_SHARING_POLICY_DEFAULT);
+    }
+
+    /**
+     * Returns the default {@linkplain DurabilityConfig#syncerRuntimeSupplier() syncer runtime supplier}, for the
+     * {@linkplain #defaultSyncerRuntimeSharingPolicy() default sharing policy}.
+     *
+     * @return the supplier of syncer runtimes shared according to the default sharing policy
+     */
+    public static Supplier<? extends AsyncRuntime> defaultSyncerRuntimeSupplier() {
+        return SyncerRuntimes.syncerRuntimeSupplier(defaultSyncerRuntimeSharingPolicy());
     }
 
 
@@ -1282,6 +1374,16 @@ public enum QueueConfigurations {
      */
     public static AppenderConfig defaultAppenderConfig() {
         return APPENDER_CONFIG_DEFAULTS;
+    }
+
+    /**
+     * Returns the default durability configuration, whose values are given by the {@code default..()} methods of this
+     * class, that is, by system properties if set.
+     *
+     * @return the default durability configuration
+     */
+    public static DurabilityConfig defaultDurabilityConfig() {
+        return DURABILITY_CONFIG_DEFAULTS;
     }
 
     /**

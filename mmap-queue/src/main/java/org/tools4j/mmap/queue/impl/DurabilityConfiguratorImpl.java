@@ -1,0 +1,128 @@
+/*
+ * The MIT License (MIT)
+ *
+ * Copyright (c) 2016-2026 tools4j.org (Marco Terzer, Anton Anufriev)
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.tools4j.mmap.queue.impl;
+
+import org.tools4j.mmap.core.idle.Idler;
+import org.tools4j.mmap.mapping.api.AsyncRuntime;
+import org.tools4j.mmap.mapping.config.SharingPolicy;
+import org.tools4j.mmap.queue.config.DurabilityConfig;
+import org.tools4j.mmap.queue.config.DurabilityConfigurator;
+
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+
+import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
+import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncIntervalNanos;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncerRuntimeSupplier;
+import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.queue.impl.QueueValidations.validateSyncInterval;
+
+public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
+    private final DurabilityConfig defaults;
+    private long syncIntervalNanos;
+    private Supplier<? extends AsyncRuntime> syncerRuntimeSupplier;
+
+    public DurabilityConfiguratorImpl() {
+        this(DURABILITY_CONFIG_DEFAULTS);
+    }
+
+    public DurabilityConfiguratorImpl(final DurabilityConfig defaults) {
+        this.defaults = requireNonNull(defaults);
+        reset();
+    }
+
+    @Override
+    public DurabilityConfigurator reset() {
+        syncIntervalNanos = -1;
+        syncerRuntimeSupplier = null;
+        return this;
+    }
+
+    @Override
+    public long syncIntervalNanos() {
+        if (syncIntervalNanos < 0) {
+            syncIntervalNanos = defaults.syncIntervalNanos();
+        }
+        if (syncIntervalNanos < 0) {
+            syncIntervalNanos = defaultSyncIntervalNanos();
+        }
+        return syncIntervalNanos;
+    }
+
+    @Override
+    public DurabilityConfigurator syncInterval(final long interval, final TimeUnit unit) {
+        final long nanos = unit.toNanos(interval);
+        validateSyncInterval(nanos);
+        this.syncIntervalNanos = nanos;
+        return this;
+    }
+
+    @Override
+    public Supplier<? extends AsyncRuntime> syncerRuntimeSupplier() {
+        if (syncerRuntimeSupplier == null) {
+            syncerRuntimeSupplier = defaults.syncerRuntimeSupplier();
+        }
+        if (syncerRuntimeSupplier == null) {
+            syncerRuntimeSupplier = defaultSyncerRuntimeSupplier();
+        }
+        return syncerRuntimeSupplier;
+    }
+
+    @Override
+    public DurabilityConfigurator syncerRuntime(final AsyncRuntime syncerRuntime) {
+        requireNonNull(syncerRuntime);
+        return syncerRuntimeSupplier(() -> syncerRuntime);
+    }
+
+    @Override
+    public DurabilityConfigurator syncerRuntime(final SharingPolicy sharingPolicy) {
+        return syncerRuntimeSupplier(SyncerRuntimes.syncerRuntimeSupplier(sharingPolicy));
+    }
+
+    @Override
+    public DurabilityConfigurator syncerRuntimeSupplier(final Supplier<? extends AsyncRuntime> syncerRuntimeSupplier) {
+        this.syncerRuntimeSupplier = requireNonNull(syncerRuntimeSupplier);
+        return this;
+    }
+
+    @Override
+    public DurabilityConfigurator syncerRuntimeUsing(final Idler idler) {
+        requireNonNull(idler);
+        return syncerRuntimeSupplier(() -> SyncerRuntimes.newSyncerRuntime(idler));
+    }
+
+    @Override
+    public DurabilityConfig toImmutableDurabilityConfig() {
+        return new DurabilityConfigImpl(this);
+    }
+
+    @Override
+    public String toString() {
+        return "DurabilityConfiguratorImpl" +
+                ":syncInterval=" + (syncIntervalNanos < 0 ? "unset" : formatDurationNanos(syncIntervalNanos)) +
+                "|syncerRuntimeSupplier=" + syncerRuntimeSupplier +
+                "|defaults=" + defaults;
+    }
+}
