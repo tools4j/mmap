@@ -71,6 +71,13 @@ class LoggingFileMapper implements FileMapper {
     }
 
     @Override
+    public long nextFilePosition(final long position) {
+        final long next = mapper.nextFilePosition(position);
+        LOGGER.info("nextFilePosition: {} -> {}", position, next);
+        return next;
+    }
+
+    @Override
     public boolean isClosed() {
         return mapper.isClosed();
     }

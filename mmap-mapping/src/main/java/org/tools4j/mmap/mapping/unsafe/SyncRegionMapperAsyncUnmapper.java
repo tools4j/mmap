@@ -95,7 +95,7 @@ record SyncRegionMapperAsyncUnmapper(AsyncRuntime asyncRuntime,
     }
 
     @Override
-    public boolean syncRegion(final long position, final int offset, final int length) {
+    public long syncRegion(final long position, final int offset, final int length) {
         return DirectRegionMapper.super.syncRegion(position, offset, length);
     }
 

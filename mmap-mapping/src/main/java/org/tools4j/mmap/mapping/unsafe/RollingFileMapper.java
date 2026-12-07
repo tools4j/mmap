@@ -378,6 +378,16 @@ public class RollingFileMapper implements FileMapper, Describable {
         mapperForIndex.sync(position & positionInFileMask, address, offset, length);
     }
 
+    @Override
+    public long nextFilePosition(final long position) {
+        assert position >= 0;
+        validateNotClosed(this);
+        final int fileIndex = positionToFileIndex(position);
+        final boolean open = fileIndex < fileMappers.size() && fileMappers.get(fileIndex) != null;
+        return open || getOrCreateFile(fileIndex).exists() ? (position & ~positionInFileMask) + maxFileSize
+                : NULL_POSITION;
+    }
+
     private void closeFilesIfNecessary() {
         while (openFiles > maxOpenFiles) {
             final int lruIndex = lruFileIndex();

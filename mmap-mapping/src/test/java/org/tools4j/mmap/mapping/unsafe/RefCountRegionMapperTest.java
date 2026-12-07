@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
+import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 import static org.tools4j.mmap.mapping.unsafe.RecordingRegionMapper.address;
 import static org.tools4j.mmap.mapping.unsafe.RecordingRegionMapper.position;
@@ -125,9 +126,9 @@ class RefCountRegionMapperTest {
         final RegionMapper mapper = new RefCountRegionMapper(base, 4);
         mapper.map(position(1), MAP_OR_CREATE);
         base.takeCalls();
-        assertTrue(mapper.syncRegion(position(1), 8, 16));
-        mapper.syncRegion(position(2), 8, 16);
+        assertEquals(position(2), mapper.syncRegion(position(1), 8, 16));
+        assertEquals(position(3), mapper.syncRegion(position(2), 8, 16));
         assertEquals(List.of("sync:1@8+16", "syncRegion:2@8+16"), base.takeCalls());
-        assertFalse(mapper.syncRegion(position(64), 8, 16), "beyond the last region");
+        assertEquals(NULL_POSITION, mapper.syncRegion(position(64), 8, 16), "beyond the last region");
     }
 }

@@ -29,6 +29,8 @@ import org.tools4j.mmap.mapping.api.AccessMode;
 
 import java.io.UncheckedIOException;
 
+import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
+
 /**
  * Maps a file to specified position and length.
  * Various implementations may work with single of multiple files
@@ -99,6 +101,20 @@ public interface FileMapper extends Closeable {
      * @throws UncheckedIOException if writing fails with an I/O error
      */
     void sync(long position, long address, int offset, int length);
+
+    /**
+     * Returns the position to continue syncing at after a region at the given position that does not exist: the start
+     * of the next file of a rolling mapper if the file of the position exists, the region lying beyond its end, and
+     * {@link org.tools4j.mmap.mapping.api.NullValues#NULL_POSITION NULL_POSITION} otherwise, nothing existing beyond the
+     * end of a file that does not roll, and syncing ending at a missing rolling file. Never creates a file.
+     *
+     * @param position the position of the region that does not exist
+     * @return the start position of the next file, or {@code NULL_POSITION} if there is nothing to continue syncing at
+     * @throws IllegalStateException if this mapper is closed
+     */
+    default long nextFilePosition(final long position) {
+        return NULL_POSITION;
+    }
 
     /**
      * Returns whether this file mapper is closed.

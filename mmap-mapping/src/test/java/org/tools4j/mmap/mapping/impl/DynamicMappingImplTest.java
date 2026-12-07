@@ -50,11 +50,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 
 /**
  * Unit test for {@link DynamicMappingImpl} length handling, in particular {@link DynamicMapping#STRETCH_LENGTH}, with
@@ -375,11 +377,13 @@ class DynamicMappingImplTest {
     }
 
     @Test
-    void syncToEndStopsAtFirstRegionThatDoesNotExist() {
+    void syncEndsWhereRegionMapperEndsIt() {
         final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(2 * REGION_SIZE);
         final RegionMapper regionMapper = regionMapper(AccessMode.READ_WRITE, data.address());
-        when(regionMapper.syncRegion(anyLong(), anyInt(), anyInt()))
-                .thenAnswer(invocation -> (long) invocation.getArgument(0) < 3L * REGION_SIZE);
+        when(regionMapper.syncRegion(anyLong(), anyInt(), anyInt())).thenAnswer(invocation -> {
+            final long position = invocation.getArgument(0);
+            return position < 3L * REGION_SIZE ? position + REGION_SIZE : NULL_POSITION;
+        });
         final DynamicMutableMapping dynamic = new DynamicMappingImpl(regionMapper, false);
         assertTrue(dynamic.moveTo(REGION_SIZE + 16L, 64));
         dynamic.sync(8);
@@ -389,12 +393,42 @@ class DynamicMappingImplTest {
         verify(regionMapper).syncRegion(2L * REGION_SIZE, 0, REGION_SIZE);
         verify(regionMapper).syncRegion(3L * REGION_SIZE, 0, REGION_SIZE);
         verify(regionMapper, times(3)).syncRegion(anyLong(), anyInt(), anyInt());
-        //an explicit range skips missing regions
+        //an explicit range ends there too
         dynamic.sync(3L * REGION_SIZE, 2L * REGION_SIZE);
-        verify(regionMapper).syncRegion(4L * REGION_SIZE, 0, REGION_SIZE);
+        verify(regionMapper, times(2)).syncRegion(3L * REGION_SIZE, 0, REGION_SIZE);
+        verify(regionMapper, never()).syncRegion(eq(4L * REGION_SIZE), anyInt(), anyInt());
         assertThrows(IllegalArgumentException.class, () -> dynamic.sync(-1));
         dynamic.close();
         assertThrows(IllegalStateException.class, () -> dynamic.sync(0));
+    }
+
+    @Test
+    void syncContinuesAtPositionReturnedByRegionMapper() {
+        final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(2 * REGION_SIZE);
+        final RegionMapper regionMapper = regionMapper(AccessMode.READ_WRITE, data.address());
+        //region 1 beyond the end of its rolling file, the next file starting at region 4
+        when(regionMapper.syncRegion(eq((long) REGION_SIZE), anyInt(), anyInt())).thenReturn(4L * REGION_SIZE);
+        try (final DynamicMutableMapping dynamic = new DynamicMappingImpl(regionMapper, false)) {
+            dynamic.sync(0, 5L * REGION_SIZE + 8);
+        }
+        verify(regionMapper).syncRegion(0, 0, REGION_SIZE);
+        verify(regionMapper).syncRegion(REGION_SIZE, 0, REGION_SIZE);
+        verify(regionMapper).syncRegion(4L * REGION_SIZE, 0, REGION_SIZE);
+        verify(regionMapper).syncRegion(5L * REGION_SIZE, 0, 8);
+        verify(regionMapper, times(4)).syncRegion(anyLong(), anyInt(), anyInt());
+    }
+
+    @Test
+    void syncEndsAfterLastRegionInsteadOfOverflowing() {
+        final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(2 * REGION_SIZE);
+        final RegionMapper regionMapper = regionMapper(AccessMode.READ_WRITE, data.address());
+        final long lastRegion = Long.MAX_VALUE - REGION_SIZE + 1;
+        try (final DynamicMutableMapping dynamic = new DynamicMappingImpl(regionMapper, false)) {
+            dynamic.sync(lastRegion + 8);
+        }
+        //NOTE: Long.MAX_VALUE as exclusive end leaves out the last byte
+        verify(regionMapper).syncRegion(lastRegion, 8, REGION_SIZE - 9);
+        verify(regionMapper, times(1)).syncRegion(anyLong(), anyInt(), anyInt());
     }
 
     @Test
@@ -422,6 +456,8 @@ class DynamicMappingImplTest {
         when(regionMapper.accessMode()).thenReturn(accessMode);
         when(regionMapper.regionMetrics()).thenReturn(new RegionMetricsImpl(REGION_SIZE, overlapSize));
         when(regionMapper.map(anyLong(), any(MappingMode.class))).thenReturn(address);
+        when(regionMapper.syncRegion(anyLong(), anyInt(), anyInt()))
+                .thenAnswer(invocation -> (long) invocation.getArgument(0) + REGION_SIZE);
         return regionMapper;
     }
 }

@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
+import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
 /**
@@ -126,9 +127,9 @@ final class RecordingRegionMapper implements RegionMapper {
     }
 
     @Override
-    public boolean syncRegion(final long position, final int offset, final int length) {
+    public long syncRegion(final long position, final int offset, final int length) {
         calls.add("syncRegion:" + position / REGION_SIZE + "@" + offset + "+" + length);
-        return position <= maxPosition;
+        return position <= maxPosition ? position + REGION_SIZE : NULL_POSITION;
     }
 
     @Override

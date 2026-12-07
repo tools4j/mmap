@@ -29,7 +29,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 import static org.tools4j.mmap.mapping.unsafe.RecordingRegionMapper.address;
 import static org.tools4j.mmap.mapping.unsafe.RecordingRegionMapper.position;
@@ -49,7 +48,7 @@ class RingCacheRegionMapperTest {
         mapper.map(position(2), MAP_OR_CREATE);
         mapper.unmap(position(2), address(position(2)));
         base.takeCalls();
-        assertTrue(mapper.syncRegion(position(1), 8, 16));
+        assertEquals(position(2), mapper.syncRegion(position(1), 8, 16));
         mapper.syncRegion(position(2), 8, 16);
         //same slot as region 1
         mapper.syncRegion(position(5), 8, 16);

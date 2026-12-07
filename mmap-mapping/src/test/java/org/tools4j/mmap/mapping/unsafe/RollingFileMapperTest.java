@@ -44,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
+import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_IF_EXISTS;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
@@ -270,6 +271,23 @@ class RollingFileMapperTest {
                     () -> mapper.sync(position(3 * REGIONS_PER_FILE), address, 0, REGION_SIZE));
             assertFalse(baseFile("sync-missing_3.map").exists());
             mapper.unmap(position(0), address, REGION_SIZE);
+        }
+    }
+
+    @Test
+    void nextFilePositionIsStartOfNextFileIfFileExistsAndCreatesNoFile() {
+        try (final FileMapper mapper = readWrite(baseFile("next.map"), false, 0, 1)) {
+            final long address0 = mapper.map(position(0), REGION_SIZE, MAP_OR_CREATE);
+            final long address2 = mapper.map(position(2 * REGIONS_PER_FILE), REGION_SIZE, MAP_OR_CREATE);//closes file 0
+            assertEquals(position(REGIONS_PER_FILE), mapper.nextFilePosition(position(1)), "file 0 closed, exists");
+            assertEquals(position(3 * REGIONS_PER_FILE), mapper.nextFilePosition(position(2 * REGIONS_PER_FILE + 1)),
+                    "file 2 open");
+            assertEquals(NULL_POSITION, mapper.nextFilePosition(position(REGIONS_PER_FILE)), "file 1 missing");
+            assertFalse(baseFile("next_1.map").exists());
+            mapper.unmap(position(0), address0, REGION_SIZE);
+            mapper.unmap(position(2 * REGIONS_PER_FILE), address2, REGION_SIZE);
+            mapper.close();
+            assertThrows(IllegalStateException.class, () -> mapper.nextFilePosition(position(1)));
         }
     }
 
