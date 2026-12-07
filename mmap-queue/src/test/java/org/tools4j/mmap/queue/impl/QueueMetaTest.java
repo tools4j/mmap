@@ -28,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.tools4j.mmap.core.internal.OS;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Move;
@@ -36,10 +37,12 @@ import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -48,6 +51,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -104,7 +108,7 @@ class QueueMetaTest {
     @Test
     void metaFileRoundTripsCreatorSettings() {
         Queue.open(queueDir(), OpenMode.CREATE, CREATOR_CONFIG).close();
-        assertEquals(QueueLayoutConfigImpl.of(CREATOR_CONFIG), QueueMetaFile.read(metaFile()));
+        assertEquals(layout(CREATOR_CONFIG), QueueMetaFile.read(metaFile()));
         assertNull(QueueLayoutConfigs.diff(CREATOR_CONFIG, CREATOR_CONFIG));
     }
 
@@ -121,8 +125,9 @@ class QueueMetaTest {
                         "|expandPayloadFiles=" + CREATOR_CONFIG.expandPayloadFiles() +
                         "|rollHeaderFile=true" +
                         "|rollPayloadFiles=true" +
+                        "|syncMode=ON" +
                         "|checksumMode=ON",
-                QueueLayoutConfigImpl.of(CREATOR_CONFIG).toString());
+                layout(QueueConfig.configure(CREATOR_CONFIG).syncMode(SyncMode.ON)).toString());
     }
 
     @Test
@@ -142,7 +147,7 @@ class QueueMetaTest {
         final QueueConfig singleAppenderConfig = QueueConfig.configure().maxAppenders(1).toImmutableQueueConfig();
         try (final Queue single = Queue.open(dir, OpenMode.CREATE, singleAppenderConfig);
              final Queue multi = Queue.open(dir, OpenMode.READ_WRITE)) {
-            assertEquals(QueueLayoutConfigImpl.of(QueueConfig.getDefault()), QueueMetaFile.read(metaFile()));
+            assertEquals(layout(QueueConfig.getDefault()), QueueMetaFile.read(metaFile()));
             single.createAppender();
             assertThrows(IllegalStateException.class, single::createAppender);
             multi.createAppender();
@@ -156,7 +161,7 @@ class QueueMetaTest {
         Queue.open(dir, OpenMode.CREATE, CREATOR_CONFIG).close();
         for (final OpenMode openMode : List.of(OpenMode.READ_ONLY, OpenMode.READ_WRITE)) {
             try (final Queue queue = Queue.open(dir, openMode, QueueConfig.getDefault())) {
-                assertEquals(QueueLayoutConfigImpl.of(CREATOR_CONFIG), QueueLayoutConfigImpl.of(queue.layout()),
+                assertEquals(layout(CREATOR_CONFIG), layout(queue.layout()),
                         openMode.toString());
             }
         }
@@ -168,7 +173,7 @@ class QueueMetaTest {
         try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY_LAZY)) {
             assertNull(queue.layout());
             Queue.open(dir, OpenMode.CREATE, CREATOR_CONFIG).close();
-            assertEquals(QueueLayoutConfigImpl.of(CREATOR_CONFIG), QueueLayoutConfigImpl.of(queue.layout()));
+            assertEquals(layout(CREATOR_CONFIG), layout(queue.layout()));
         }
     }
 
@@ -190,7 +195,7 @@ class QueueMetaTest {
         final File dir = queueDir();
         appendEntries(dir, OpenMode.CREATE, CREATOR_CONFIG, 0, 1);
         appendEntries(dir, OpenMode.RECREATE, QueueConfig.getDefault(), 1, 2);
-        assertEquals(QueueLayoutConfigImpl.of(QueueConfig.getDefault()), QueueMetaFile.read(metaFile()));
+        assertEquals(layout(QueueConfig.getDefault()), QueueMetaFile.read(metaFile()));
         try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
             assertEquals(expectedEntries(1, 2), pollAll(queue.createPoller()));
         }
@@ -205,7 +210,7 @@ class QueueMetaTest {
         assertThrows(IllegalArgumentException.class, () -> Queue.open(dir, OpenMode.READ_ONLY));
         assertThrows(IllegalArgumentException.class, () -> Queue.open(dir, OpenMode.READ_WRITE));
         Queue.open(dir, OpenMode.OPEN_OR_CREATE).close();
-        assertEquals(QueueLayoutConfigImpl.of(QueueConfig.getDefault()), QueueMetaFile.read(metaFile()));
+        assertEquals(layout(QueueConfig.getDefault()), QueueMetaFile.read(metaFile()));
     }
 
     @ParameterizedTest
@@ -239,18 +244,24 @@ class QueueMetaTest {
     @Test
     void unknownFlagIsRejected() throws IOException {
         Queue.open(queueDir(), OpenMode.CREATE).close();
-        writeMetaBytes(12, ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 1 << 6).array());
+        final int unknownFlag = QueueMetaFile.ALL_FLAGS + 1;
+        writeMetaBytes(12, ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, unknownFlag)
+                .array());
         final IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> Queue.open(queueDir(), OpenMode.READ_ONLY));
-        assertTrue(exception.getMessage().contains("Unknown flags 0x40"), exception.getMessage());
+        assertTrue(exception.getMessage().contains("Unknown flags 0x" + Integer.toHexString(unknownFlag)),
+                exception.getMessage());
     }
 
     @Test
     void checksumModeAutoIsStoredResolvedAndExistingLayoutWins() {
         final File dir = queueDir();
-        Queue.open(dir, OpenMode.CREATE, QueueConfig.configure().checksumMode(ChecksumMode.AUTO)).close();
-        //AUTO is off as long as queues do not sync their entries
-        assertEquals(ChecksumMode.OFF, storedLayout().checksumMode());
+        Queue.open(dir, OpenMode.CREATE, QueueConfig.configure().checksumMode(ChecksumMode.AUTO)
+                .syncMode(SyncMode.ON)).close();
+        assertEquals(ChecksumMode.ON, storedLayout().checksumMode(), "AUTO follows the sync mode");
+        Queue.open(dir, OpenMode.RECREATE, QueueConfig.configure().checksumMode(ChecksumMode.AUTO)
+                .syncMode(SyncMode.OFF)).close();
+        assertEquals(ChecksumMode.OFF, storedLayout().checksumMode(), "AUTO follows the sync mode");
         try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE,
                 QueueConfig.configure().checksumMode(ChecksumMode.ON))) {
             assertEquals(ChecksumMode.OFF, queue.layout().checksumMode());
@@ -264,17 +275,56 @@ class QueueMetaTest {
     }
 
     @Test
+    void syncModeIsStoredResolvedAndExistingLayoutWins() throws IOException {
+        final File dir = queueDir();
+        Queue.open(dir, OpenMode.CREATE, QueueConfig.configure().syncMode(SyncMode.AUTO)).close();
+        final SyncMode resolved = inMemory(dir) ? SyncMode.OFF : SyncMode.ON;
+        assertEquals(resolved, storedLayout().syncMode());
+        final SyncMode other = resolved == SyncMode.ON ? SyncMode.OFF : SyncMode.ON;
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE, QueueConfig.configure().syncMode(other))) {
+            assertEquals(resolved, queue.layout().syncMode());
+        }
+        Queue.open(dir, OpenMode.RECREATE, QueueConfig.configure().syncMode(other)).close();
+        assertEquals(other, storedLayout().syncMode());
+    }
+
+    @Test
+    void syncModeAutoIsOffOnlyInMemory() throws IOException {
+        final File dir = tempDir.toFile();
+        assertEquals(inMemory(dir) ? SyncMode.OFF : SyncMode.ON, QueueLayoutConfigImpl.resolve(SyncMode.AUTO, dir));
+        assertEquals(SyncMode.ON, QueueLayoutConfigImpl.resolve(SyncMode.ON, dir));
+        assertEquals(SyncMode.OFF, QueueLayoutConfigImpl.resolve(SyncMode.OFF, dir));
+        final File shm = new File("/dev/shm");
+        if (OS.LINUX && shm.isDirectory()) {
+            assertEquals(SyncMode.OFF, QueueLayoutConfigImpl.resolve(SyncMode.AUTO, shm), "tmpfs");
+        }
+        assertThrows(UncheckedIOException.class,
+                () -> QueueLayoutConfigImpl.resolve(SyncMode.AUTO, new File(dir, "missing")));
+    }
+
+    @Test
+    void configuredAutoSyncModeMatchesEitherLayout() {
+        final QueueLayoutConfig on = layout(QueueConfig.configure(CREATOR_CONFIG).syncMode(SyncMode.ON));
+        assertNull(QueueLayoutConfigs.diff(on, QueueConfig.configure(CREATOR_CONFIG).syncMode(SyncMode.AUTO)));
+        assertEquals("sync=true (configured false)", String.valueOf(
+                QueueLayoutConfigs.diff(on, QueueConfig.configure(CREATOR_CONFIG).syncMode(SyncMode.OFF))));
+    }
+
+    @Test
     void configuredAutoChecksumModeMatchesEitherLayout() {
-        final QueueLayoutConfig on = QueueLayoutConfigImpl.of(CREATOR_CONFIG);
+        final QueueLayoutConfig on = layout(CREATOR_CONFIG);
         assertNull(QueueLayoutConfigs.diff(on, QueueConfig.configure(CREATOR_CONFIG).checksumMode(ChecksumMode.AUTO)));
         assertEquals("checksums=true (configured false)", String.valueOf(
                 QueueLayoutConfigs.diff(on, QueueConfig.configure(CREATOR_CONFIG).checksumMode(ChecksumMode.OFF))));
     }
 
     @Test
-    void layoutWithUnresolvedChecksumModeIsRejected() {
+    void layoutWithUnresolvedChecksumOrSyncModeIsRejected() {
         assertThrows(IllegalArgumentException.class, () -> new QueueLayoutConfigImpl(REGION_SIZE, REGION_SIZE,
-                PAYLOAD_OVERLAP_SIZE, 0, REGION_SIZE, 0, REGION_SIZE, true, true, true, true, ChecksumMode.AUTO));
+                PAYLOAD_OVERLAP_SIZE, 0, REGION_SIZE, 0, REGION_SIZE, true, true, true, true, SyncMode.ON, ChecksumMode.AUTO));
+        assertThrows(IllegalArgumentException.class, () -> new QueueLayoutConfigImpl(REGION_SIZE, REGION_SIZE,
+                PAYLOAD_OVERLAP_SIZE, 0, REGION_SIZE, 0, REGION_SIZE, true, true, true, true, SyncMode.AUTO,
+                ChecksumMode.ON));
     }
 
     @Test
@@ -320,11 +370,15 @@ class QueueMetaTest {
 
     @Test
     void allFlagCombinationsRoundTrip() {
-        for (int flags = 0; flags < 32; flags++) {
+        for (int flags = 0; flags <= QueueMetaFile.ALL_FLAGS; flags++) {
             final QueueLayoutConfigImpl layout = new QueueLayoutConfigImpl(REGION_SIZE, 2 * REGION_SIZE,
                     PAYLOAD_OVERLAP_SIZE, REGION_SIZE, 4L * REGION_SIZE, 2L * REGION_SIZE, 8L * REGION_SIZE,
-                    (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0,
-                    (flags & 16) != 0 ? ChecksumMode.ON : ChecksumMode.OFF);
+                    (flags & QueueMetaFile.EXPAND_HEADER_FILE_FLAG) != 0,
+                    (flags & QueueMetaFile.EXPAND_PAYLOAD_FILES_FLAG) != 0,
+                    (flags & QueueMetaFile.ROLL_HEADER_FILE_FLAG) != 0,
+                    (flags & QueueMetaFile.ROLL_PAYLOAD_FILES_FLAG) != 0,
+                    (flags & QueueMetaFile.SYNC_FLAG) != 0 ? SyncMode.ON : SyncMode.OFF,
+                    (flags & QueueMetaFile.CHECKSUMS_FLAG) != 0 ? ChecksumMode.ON : ChecksumMode.OFF);
             final File dir = tempDir.resolve("queue_" + flags).toFile();
             assertTrue(dir.mkdir());
             final QueueFiles files = new QueueFiles(dir);
@@ -394,5 +448,14 @@ class QueueMetaTest {
             //poll until no more entries
         }
         return entries;
+    }
+
+    private static boolean inMemory(final File dir) throws IOException {
+        return Set.of("tmpfs", "ramfs", "hugetlbfs").contains(Files.getFileStore(dir.toPath()).type());
+    }
+
+    /** Returns the layout a queue created with the given configuration in the temp directory stores */
+    private QueueLayoutConfigImpl layout(final QueueLayoutConfig config) {
+        return QueueLayoutConfigImpl.of(config, tempDir.toFile());
     }
 }

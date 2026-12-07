@@ -163,7 +163,7 @@ public record PerfOptions(QueueType queue,
               --prefill <mode>           prefill new space of header and/or payload files: none, header, payload,
                                          both (default: system default, none unless set by system property)
               --checksums <mode>         store a checksum with each message: on, off, auto (default: system
-                                         default, auto unless set by system property, currently off)
+                                         default, auto unless set by system property: on on disk)
             """.formatted(MessageCodec.MIN_MESSAGE_LENGTH, DEFAULT_PIN_CPUS, Arrays.stream(MappingStrategy.values())
                     .map(Enum::name).collect(Collectors.joining(", ")));
 

@@ -28,6 +28,7 @@ import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.api.ReadWriteOpenMode;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
@@ -45,7 +46,7 @@ import java.nio.charset.StandardCharsets;
  *          0     8  magic, the ASCII bytes "t4jmmapq"
  *          8     4  format version
  *         12     4  flags: bit 0 expand header file, bit 1 expand payload files, bit 2 roll header file,
- *                   bit 3 roll payload files, bit 4 checksums, bit 31 compacting; other bits zero
+ *                   bit 3 roll payload files, bit 4 sync, bit 5 checksums, bit 31 compacting; other bits zero
  *         16     4  header region size
  *         20     4  payload region size
  *         24     8  min header file size
@@ -84,12 +85,13 @@ enum QueueMetaFile {
     private static final int MIN_PAYLOAD_FILE_SIZE_OFFSET = 40;
     private static final int MAX_PAYLOAD_FILE_SIZE_OFFSET = 48;
     private static final int PAYLOAD_OVERLAP_SIZE_OFFSET = 56;
-    private static final int EXPAND_HEADER_FILE_FLAG = 1;
-    private static final int EXPAND_PAYLOAD_FILES_FLAG = 1 << 1;
-    private static final int ROLL_HEADER_FILE_FLAG = 1 << 2;
-    private static final int ROLL_PAYLOAD_FILES_FLAG = 1 << 3;
-    private static final int CHECKSUMS_FLAG = 1 << 4;
-    private static final int ALL_FLAGS = (CHECKSUMS_FLAG << 1) - 1;
+    static final int EXPAND_HEADER_FILE_FLAG = 1;
+    static final int EXPAND_PAYLOAD_FILES_FLAG = 1 << 1;
+    static final int ROLL_HEADER_FILE_FLAG = 1 << 2;
+    static final int ROLL_PAYLOAD_FILES_FLAG = 1 << 3;
+    static final int SYNC_FLAG = 1 << 4;
+    static final int CHECKSUMS_FLAG = 1 << 5;
+    static final int ALL_FLAGS = (CHECKSUMS_FLAG << 1) - 1;
     private static final int COMPACTING_FLAG = 1 << 31;
 
     /**
@@ -100,7 +102,7 @@ enum QueueMetaFile {
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
      *                               queue is being compacted
      */
-    static QueueLayoutConfig read(final File file) {
+    static QueueLayoutConfigImpl read(final File file) {
         return read(file, false);
     }
 
@@ -114,7 +116,7 @@ enum QueueMetaFile {
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
      *                               queue is being compacted and compacting is false
      */
-    static QueueLayoutConfig read(final File file, final boolean compacting) {
+    static QueueLayoutConfigImpl read(final File file, final boolean compacting) {
         if (!file.isFile()) {
             return null;
         }
@@ -192,7 +194,10 @@ enum QueueMetaFile {
             }
             default -> throw new IllegalArgumentException("Unsupported open mode: " + openMode);
         }
-        final QueueLayoutConfig layout = QueueLayoutConfigImpl.of(layoutToCreate);
+        final QueueLayoutConfig layout = QueueLayoutConfigImpl.of(layoutToCreate, file.getParentFile());
+        if (layout.syncMode() == SyncMode.ON) {
+            QueueSyncFile.create(files.syncFile());
+        }
         write(channel, layout);
         return layout;
     }
@@ -207,7 +212,7 @@ enum QueueMetaFile {
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
      *                               queue is being compacted
      */
-    static QueueLayoutConfig read(final File file, final FileChannel channel) throws IOException {
+    static QueueLayoutConfigImpl read(final File file, final FileChannel channel) throws IOException {
         return read(file, channel, false);
     }
 
@@ -223,7 +228,7 @@ enum QueueMetaFile {
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
      *                               queue is being compacted and compacting is false
      */
-    static QueueLayoutConfig read(final File file, final FileChannel channel, final boolean compacting)
+    static QueueLayoutConfigImpl read(final File file, final FileChannel channel, final boolean compacting)
             throws IOException {
         final long length = channel.size();
         final ByteBuffer buffer = ByteBuffer.allocate(LENGTH).order(ByteOrder.LITTLE_ENDIAN);
@@ -270,6 +275,7 @@ enum QueueMetaFile {
                 (flags & EXPAND_PAYLOAD_FILES_FLAG) != 0,
                 (flags & ROLL_HEADER_FILE_FLAG) != 0,
                 (flags & ROLL_PAYLOAD_FILES_FLAG) != 0,
+                (flags & SYNC_FLAG) != 0 ? SyncMode.ON : SyncMode.OFF,
                 (flags & CHECKSUMS_FLAG) != 0 ? ChecksumMode.ON : ChecksumMode.OFF);
     }
 
@@ -368,6 +374,7 @@ enum QueueMetaFile {
                 | (layout.expandPayloadFiles() ? EXPAND_PAYLOAD_FILES_FLAG : 0)
                 | (layout.rollHeaderFile() ? ROLL_HEADER_FILE_FLAG : 0)
                 | (layout.rollPayloadFiles() ? ROLL_PAYLOAD_FILES_FLAG : 0)
+                | (layout.syncMode() == SyncMode.ON ? SYNC_FLAG : 0)
                 | (layout.checksumMode() == ChecksumMode.ON ? CHECKSUMS_FLAG : 0);
     }
 }

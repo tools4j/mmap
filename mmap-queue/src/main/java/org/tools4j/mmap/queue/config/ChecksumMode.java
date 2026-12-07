@@ -38,9 +38,9 @@ public enum ChecksumMode {
     /** No checksums are stored: the stored checksum of every entry is zero, and so is a computed one. */
     OFF,
     /**
-     * Checksums as entries are synced to disk: on if the queue syncs its entries, off if it doesn't, e.g. in memory on
-     * tmpfs, where they would detect almost nothing; the default. Off for now, since queues do not sync their entries
-     * yet.
+     * Checksums as entries are synced to disk: on if the queue's {@linkplain QueueLayoutConfig#syncMode() sync mode}
+     * resolves to {@link SyncMode#ON ON}, off if it resolves to {@link SyncMode#OFF OFF}, e.g. in memory on tmpfs,
+     * where they would detect almost nothing; the default.
      */
     AUTO
 }

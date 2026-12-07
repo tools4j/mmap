@@ -40,6 +40,7 @@ final class QueueFiles {
     private final File metaFile;
     private final File headerFile;
     private final File idPoolFile;
+    private final File syncFile;
     //NOTE: lazily filled by plain writes from appender and reader threads; the race is benign: File is immutable with
     //      final fields, so a racily published instance is fully constructed, and racing threads at worst create
     //      equal duplicates
@@ -53,6 +54,7 @@ final class QueueFiles {
         this.metaFile = new File(queueFile, queueFile.getName() + "_met.mmq");
         this.headerFile = new File(queueFile, queueFile.getName() + "_hdr.mmq");
         this.idPoolFile = new File(queueFile, queueFile.getName() + "_ids.mmq");
+        this.syncFile = new File(queueFile, queueFile.getName() + "_syn.mmq");
         this.payloadFiles = new File[Headers.MAX_APPENDERS];
         this.firstRollingPayloadFiles = new File[Headers.MAX_APPENDERS];
         this.payloadFileFactory = appenderId -> new File(queueFile, queueFile.getName() + "_dat_" + appenderId + ".mmq");
@@ -73,6 +75,10 @@ final class QueueFiles {
 
     public File idPoolFile() {
         return idPoolFile;
+    }
+
+    public File syncFile() {
+        return syncFile;
     }
 
     public File payloadFile(final int appenderId) {

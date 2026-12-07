@@ -88,6 +88,7 @@ class QueueAdminToolTest {
         assertEquals(QueueAdminTool.OK, run(queueDir().getPath(), "info"));
         assertTrue(out().contains("entries            : " + ENTRIES), out());
         assertTrue(out().contains("checksums          : OFF"), out());
+        assertTrue(out().matches("(?s).*sync               : (ON|OFF).*"), out());
     }
 
     @Test
@@ -160,7 +161,8 @@ class QueueAdminToolTest {
     @Test
     void failsWhileAppenderIsOpenUntilItsIdIsReleased() {
         final String dir = queueDir().getPath();
-        try (final Queue queue = Queue.open(queueDir(), OpenMode.CREATE);
+        try (final Queue queue = Queue.open(queueDir(), OpenMode.CREATE,
+                QueueConfig.configure().checksumMode(ChecksumMode.OFF));
              final Appender appender = queue.createAppender()) {
             appender.append(new byte[8]);
             assertEquals(QueueAdminTool.ERROR, run(dir, "enable-checksums"));

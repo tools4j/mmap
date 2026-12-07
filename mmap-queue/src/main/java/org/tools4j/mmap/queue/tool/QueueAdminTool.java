@@ -151,6 +151,7 @@ public enum QueueAdminTool {
         final QueueLayoutConfig layout = admin.layout();
         out.println("queue              : " + dir);
         out.println("entries            : " + admin.size());
+        out.println("sync               : " + layout.syncMode());
         out.println("checksums          : " + layout.checksumMode());
         out.println("headerRegionSize   : " + layout.headerRegionSize());
         out.println("payloadRegionSize  : " + layout.payloadRegionSize());

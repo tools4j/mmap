@@ -39,6 +39,7 @@ import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.QueueConfigurator;
 import org.tools4j.mmap.queue.config.ReaderConfig;
 import org.tools4j.mmap.queue.config.ReaderConfigurator;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.util.function.Consumer;
 
@@ -72,6 +73,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
     private Boolean expandPayloadFiles;
     private Boolean rollHeaderFile;
     private Boolean rollPayloadFiles;
+    private SyncMode syncMode;
     private ChecksumMode checksumMode;
     private AppenderConfig appenderConfig;
     private ReaderConfig pollerConfig;
@@ -104,6 +106,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
         expandPayloadFiles = null;
         rollHeaderFile = null;
         rollPayloadFiles = null;
+        syncMode = null;
         checksumMode = null;
         appenderConfig = null;
         pollerConfig = null;
@@ -317,6 +320,20 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
     @Override
     public QueueConfigurator rollPayloadFiles(final boolean rollPayloadFiles) {
         this.rollPayloadFiles = rollPayloadFiles;
+        return this;
+    }
+
+    @Override
+    public SyncMode syncMode() {
+        if (syncMode == null) {
+            syncMode = defaults.syncMode();
+        }
+        return syncMode;
+    }
+
+    @Override
+    public QueueConfigurator syncMode(final SyncMode syncMode) {
+        this.syncMode = requireNonNull(syncMode);
         return this;
     }
 
@@ -602,6 +619,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
                 "|expandPayloadFiles=" + expandPayloadFiles +
                 "|rollHeaderFile=" + rollHeaderFile +
                 "|rollPayloadFiles=" + rollPayloadFiles +
+                "|syncMode=" + syncMode +
                 "|checksumMode=" + checksumMode +
                 "|appenderConfig={" + appenderConfig + "}" +
                 "|pollerConfig={" + pollerConfig + "}" +
