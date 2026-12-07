@@ -87,6 +87,15 @@ public interface QueueConfig extends QueueLayoutConfig {
     IndexReaderConfig indexReaderConfig();
 
     /**
+     * Returns the durability configuration of this queue instance: how often its entries are synced to disk in the
+     * background, and the runtime syncing them. It is not part of the queue layout; whether the queue syncs at all is
+     * its {@linkplain #syncMode() sync mode}.
+     *
+     * @return the durability configuration of this queue
+     */
+    DurabilityConfig durabilityConfig();
+
+    /**
      * Returns the listener for lifecycle events of the queue, its appenders and readers, and of the files and other
      * resources they use. It is not part of the queue layout. The default is defined by system property, see
      * {@link QueueConfigurations#defaultLifecycleListener()}.

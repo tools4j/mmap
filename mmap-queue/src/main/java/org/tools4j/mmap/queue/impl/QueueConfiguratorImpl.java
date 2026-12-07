@@ -31,6 +31,8 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfigurator;
 import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.AppenderConfigurator;
 import org.tools4j.mmap.queue.config.ChecksumMode;
+import org.tools4j.mmap.queue.config.DurabilityConfig;
+import org.tools4j.mmap.queue.config.DurabilityConfigurator;
 import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.IndexReaderConfigurator;
 import org.tools4j.mmap.queue.config.MappingStrategy;
@@ -80,6 +82,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
     private ReaderConfig entryReaderConfig;
     private ReaderConfig entryIteratorConfig;
     private IndexReaderConfig indexReaderConfig;
+    private DurabilityConfig durabilityConfig;
     private LifecycleListener lifecycleListener;
     private ErrorListener errorListener;
 
@@ -113,6 +116,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
         entryReaderConfig = null;
         entryIteratorConfig = null;
         indexReaderConfig = null;
+        durabilityConfig = null;
         lifecycleListener = null;
         errorListener = null;
         return this;
@@ -566,6 +570,28 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
     }
 
     @Override
+    public DurabilityConfig durabilityConfig() {
+        if (durabilityConfig == null) {
+            durabilityConfig = defaults.durabilityConfig();
+        }
+        return durabilityConfig;
+    }
+
+    @Override
+    public QueueConfigurator durabilityConfig(final DurabilityConfig config) {
+        this.durabilityConfig = requireNonNull(config);
+        return this;
+    }
+
+    @Override
+    public QueueConfigurator durabilityConfig(final Consumer<? super DurabilityConfigurator> configurator) {
+        final DurabilityConfigurator config = DurabilityConfigurator.configure(durabilityConfig());
+        configurator.accept(config);
+        this.durabilityConfig = config;
+        return this;
+    }
+
+    @Override
     public LifecycleListener lifecycleListener() {
         if (lifecycleListener == null) {
             lifecycleListener = defaults.lifecycleListener();
@@ -626,6 +652,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
                 "|entryReaderConfig={" + entryReaderConfig + "}" +
                 "|entryIteratorConfig={" + entryIteratorConfig + "}" +
                 "|indexReaderConfig={" + indexReaderConfig + "}" +
+                "|durabilityConfig={" + durabilityConfig + "}" +
                 "|lifecycleListener=" + lifecycleListener +
                 "|errorListener=" + errorListener;
     }

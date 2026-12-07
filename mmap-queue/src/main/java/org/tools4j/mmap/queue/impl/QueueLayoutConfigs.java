@@ -62,6 +62,7 @@ enum QueueLayoutConfigs {
                 config.entryReaderConfig(),
                 config.entryIteratorConfig(),
                 config.indexReaderConfig(),
+                config.durabilityConfig(),
                 config.lifecycleListener(),
                 config.errorListener());
     }

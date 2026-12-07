@@ -384,6 +384,26 @@ public interface QueueConfigurator extends QueueConfig {
     QueueConfigurator indexReaderConfig(Consumer<? super IndexReaderConfigurator> configurator);
 
     /**
+     * Sets the durability configuration of the queue instance.
+     *
+     * @param config the durability configuration
+     * @return this configurator for method chaining
+     */
+    QueueConfigurator durabilityConfig(DurabilityConfig config);
+
+    /**
+     * Configures the durability configuration, usually provided in lambda-format, for instance:
+     * <pre>{@code
+     * config.durabilityConfig(cfg -> cfg.syncInterval(10, TimeUnit.MILLISECONDS));
+     * }</pre>
+     * The configurator passed to the consumer starts from the current durability configuration of this configurator.
+     *
+     * @param configurator a consumer for the configurator to customize the durability configuration
+     * @return this configurator for method chaining
+     */
+    QueueConfigurator durabilityConfig(Consumer<? super DurabilityConfigurator> configurator);
+
+    /**
      * Sets the listener for lifecycle events of the queue, its appenders and readers, and of the files and other
      * resources they use.
      *

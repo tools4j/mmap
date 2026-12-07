@@ -28,6 +28,7 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.config.CoreConfigurations;
 import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.ChecksumMode;
+import org.tools4j.mmap.queue.config.DurabilityConfig;
 import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
@@ -49,6 +50,7 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultRollHeade
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultRollPayloadFiles;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncMode;
 import static org.tools4j.mmap.queue.impl.AppenderConfigDefaults.APPENDER_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.IndexReaderConfigDefaults.INDEX_READER_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.ReaderConfigDefaults.ENTRY_ITERATOR_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.ReaderConfigDefaults.ENTRY_READER_CONFIG_DEFAULTS;
@@ -153,6 +155,11 @@ public enum QueueConfigDefaults implements QueueConfig {
     }
 
     @Override
+    public DurabilityConfig durabilityConfig() {
+        return DURABILITY_CONFIG_DEFAULTS;
+    }
+
+    @Override
     public LifecycleListener lifecycleListener() {
         return QueueConfigurations.defaultLifecycleListener();
     }
@@ -189,6 +196,7 @@ public enum QueueConfigDefaults implements QueueConfig {
                 "|entryReaderConfig={" + entryReaderConfig() + "}" +
                 "|entryIteratorConfig={" + entryIteratorConfig() + "}" +
                 "|indexReaderConfig={" + indexReaderConfig() + "}" +
+                "|durabilityConfig={" + durabilityConfig() + "}" +
                 "|lifecycleListener=" + lifecycleListener() +
                 "|errorListener=" + errorListener();
     }
