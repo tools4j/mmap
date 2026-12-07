@@ -23,6 +23,8 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.core.buffer.MemoryBuffer;
+import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
@@ -51,6 +53,11 @@ import java.io.RandomAccessFile;
 enum QueueSyncFile {
     ;
     static final int LENGTH = 128;
+    private static final int PERSISTED_INDEX_OFFSET = 0;
+    private static final int SYNC_COUNTER_OFFSET = 8;
+    private static final int FLAGS_OFFSET = 40;
+    private static final int VISIBLE_INDEX_OFFSET = 64;
+    private static final int FAILED_FLAG = 1;
 
     /**
      * Creates the sync file zero-filled, replacing the file of an incomplete queue creation, and syncs it.
@@ -64,5 +71,93 @@ enum QueueSyncFile {
             raf.setLength(LENGTH);
             raf.getChannel().force(true);
         }
+    }
+
+    /**
+     * Validates the length of the sync file of an existing queue.
+     *
+     * @param file the sync file
+     * @throws IllegalStateException if the file does not exist or does not have the sync file length
+     */
+    static void validate(final File file) {
+        final long length = file.length();
+        if (length != LENGTH) {
+            throw new IllegalStateException("Invalid queue sync file of length " + length + ", expected " + LENGTH +
+                    ": " + file);
+        }
+    }
+
+    /**
+     * Returns the persisted durable index, up to which entries are on disk.
+     *
+     * @param buffer the buffer of the mapped sync file
+     * @return the persisted durable index, {@link org.tools4j.mmap.queue.api.Index#NULL Index.NULL} if no entry is
+     *         durable
+     */
+    static long persistedIndex(final MemoryBuffer buffer) {
+        return buffer.getLongAcquire(PERSISTED_INDEX_OFFSET) - 1;
+    }
+
+    /**
+     * Returns the visible durable index, the persisted durable index once the sync file itself is on disk.
+     *
+     * @param buffer the buffer of the mapped sync file
+     * @return the visible durable index, {@link org.tools4j.mmap.queue.api.Index#NULL Index.NULL} if no entry is
+     *         durable
+     */
+    static long visibleIndex(final MemoryBuffer buffer) {
+        return buffer.getLongAcquire(VISIBLE_INDEX_OFFSET) - 1;
+    }
+
+    /**
+     * Raises the persisted durable index to the given index unless it is higher already, and counts the sync; to be
+     * invoked once the entries up to the index are on disk, and followed by syncing the sync file.
+     *
+     * @param buffer the buffer of the mapped sync file
+     * @param index  the index up to which entries are on disk
+     */
+    static void persist(final MutableMemoryBuffer buffer, final long index) {
+        raise(buffer, PERSISTED_INDEX_OFFSET, index + 1);
+        buffer.getAndAddLong(SYNC_COUNTER_OFFSET, 1);
+    }
+
+    /**
+     * Raises the visible durable index to the given index unless it is higher already; to be invoked once the sync file
+     * with the persisted index is on disk.
+     *
+     * @param buffer the buffer of the mapped sync file
+     * @param index  the persisted durable index
+     */
+    static void publish(final MutableMemoryBuffer buffer, final long index) {
+        raise(buffer, VISIBLE_INDEX_OFFSET, index + 1);
+    }
+
+    private static void raise(final MutableMemoryBuffer buffer, final int offset, final long value) {
+        long current;
+        do {
+            current = buffer.getLongVolatile(offset);
+        } while (current < value && !buffer.compareAndSetLong(offset, current, value));
+    }
+
+    /**
+     * Returns whether a sync failed, in any process, since the queue was created or last repaired.
+     *
+     * @param buffer the buffer of the mapped sync file
+     * @return true if a sync failed
+     */
+    static boolean failed(final MemoryBuffer buffer) {
+        return (buffer.getIntAcquire(FLAGS_OFFSET) & FAILED_FLAG) != 0;
+    }
+
+    /**
+     * Sets the failed flag, which stops every syncer of the queue from raising the durable index.
+     *
+     * @param buffer the buffer of the mapped sync file
+     */
+    static void markFailed(final MutableMemoryBuffer buffer) {
+        int flags;
+        do {
+            flags = buffer.getIntVolatile(FLAGS_OFFSET);
+        } while ((flags & FAILED_FLAG) == 0 && !buffer.compareAndSetInt(FLAGS_OFFSET, flags, flags | FAILED_FLAG));
     }
 }

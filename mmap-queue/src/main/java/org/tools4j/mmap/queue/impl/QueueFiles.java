@@ -39,6 +39,7 @@ final class QueueFiles {
     private final File queueFile;
     private final File metaFile;
     private final File headerFile;
+    private final File firstRollingHeaderFile;
     private final File idPoolFile;
     private final File syncFile;
     //NOTE: lazily filled by plain writes from appender and reader threads; the race is benign: File is immutable with
@@ -53,6 +54,7 @@ final class QueueFiles {
         this.queueFile = requireNonNull(queueFile);
         this.metaFile = new File(queueFile, queueFile.getName() + "_met.mmq");
         this.headerFile = new File(queueFile, queueFile.getName() + "_hdr.mmq");
+        this.firstRollingHeaderFile = RollingFiles.fileForIndex(headerFile, 0);
         this.idPoolFile = new File(queueFile, queueFile.getName() + "_ids.mmq");
         this.syncFile = new File(queueFile, queueFile.getName() + "_syn.mmq");
         this.payloadFiles = new File[Headers.MAX_APPENDERS];
@@ -71,6 +73,17 @@ final class QueueFiles {
 
     public File headerFile() {
         return headerFile;
+    }
+
+    /**
+     * Returns the first header file, which exists once the queue has an entry, or an appender was created: the header
+     * file itself, or the first of its rolling files.
+     *
+     * @param rollFiles true if the header file is rolled
+     * @return the header file or the first rolling header file
+     */
+    public File firstHeaderFile(final boolean rollFiles) {
+        return rollFiles ? firstRollingHeaderFile : headerFile;
     }
 
     public File idPoolFile() {
