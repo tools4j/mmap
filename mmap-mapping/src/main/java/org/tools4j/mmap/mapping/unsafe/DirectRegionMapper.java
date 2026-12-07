@@ -25,6 +25,7 @@ package org.tools4j.mmap.mapping.unsafe;
 
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
+import org.tools4j.mmap.mapping.api.RegionMetrics;
 
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 
@@ -47,19 +48,20 @@ interface DirectRegionMapper extends RegionMapper {
     }
 
     @Override
-    default boolean syncRegion(final long position, final int offset, final int length) {
+    default long syncRegion(final long position, final int offset, final int length) {
         final FileMapper fileMapper = fileMapper();
-        final int mappingSize = regionMetrics().mappingSize();
+        final RegionMetrics metrics = regionMetrics();
+        final int mappingSize = metrics.mappingSize();
         final long address = fileMapper.map(position, mappingSize, MappingMode.MAP_IF_EXISTS);
         if (address <= NULL_ADDRESS) {
-            return false;
+            return fileMapper.nextFilePosition(position);
         }
         try {
             fileMapper.sync(position, address, offset, length);
         } finally {
             fileMapper.unmap(position, address, mappingSize);
         }
-        return true;
+        return position + metrics.regionSize();
     }
 
     @Override

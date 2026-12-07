@@ -66,8 +66,8 @@ public interface MutableMapping extends Mapping {
     /**
      * Writes the modified pages from the given file position to the end to the storage device, and waits until they are
      * written, as described in {@link #sync(long, long)}: to the end of the positions a fixed mapping maps, and for a
-     * dynamic mapping up to the first region that does not exist, which is the end of the file, or of the last of its
-     * rolling files; {@code sync(0)} syncs the whole file of a dynamic mapping.
+     * dynamic mapping to the end of the file, or of the last of its rolling files; {@code sync(0)} syncs the whole file
+     * of a dynamic mapping, unless earlier rolling files were deleted, as syncing ends at a missing rolling file.
      *
      * @param position the file position to sync from
      * @throws IndexOutOfBoundsException if the position is not within the mapped positions of a fixed mapping, or its
@@ -86,8 +86,9 @@ public interface MutableMapping extends Mapping {
      * A fixed mapping syncs a range within the positions it maps. A dynamic mapping syncs any range of the file,
      * whatever position it is at, which it keeps: a range within its current region and its overlap entirely through
      * its own mapping, else region by region, its current region through its own mapping, other regions through cached
-     * mappings where its caches hold them, and through temporary mappings otherwise, which no cache sees; it skips
-     * regions that do not exist, and creates nothing.
+     * mappings where its caches hold them, and through temporary mappings otherwise, which no cache sees. It creates
+     * nothing: syncing ends at the end of the file, or at a missing rolling file, and continues after the end of an
+     * existing rolling file at the start of the next one.
      * <p>
      * On Windows, it is not verified yet that syncing through another mapping of a region than the one modifying it
      * writes the modified pages while that mapping is still mapped, for instance by another mapping of the file.

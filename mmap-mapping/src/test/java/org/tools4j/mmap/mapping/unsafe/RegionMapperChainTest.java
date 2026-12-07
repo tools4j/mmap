@@ -254,6 +254,33 @@ class RegionMapperChainTest {
         }
     }
 
+    /**
+     * Syncing continues after the end of an existing rolling file at the start of the next one, and ends at a missing
+     * rolling file
+     */
+    @Test
+    void syncContinuesAtNextRollingFileAndEndsAtMissingFile() {
+        final long maxFileSize = 4L * REGION_SIZE;
+        final List<String> syncs = new ArrayList<>();
+        final FileMapper fileMapper = new SyncRecordingFileMapper(RollingFileMapper.forReadWrite(
+                tempDir.resolve("chain-gap.map").toFile(), AccessMode.READ_WRITE, true, REGION_SIZE, maxFileSize,
+                REGION_SIZE, 0, 0, 4, FileInitialiser.LAZY), syncs);
+        try (final DynamicMutableMapping mapping = new DynamicMappingImpl(RegionMappers.create(fileMapper,
+                new RegionMetricsImpl(REGION_SIZE, 0), MappingStrategyConfig.getDefaultSync()), true)) {
+            //one region in files 0 and 1, none in file 2, one in file 3
+            for (final long position : new long[]{0, maxFileSize, 3 * maxFileSize}) {
+                assertTrue(mapping.moveTo(position));
+                mapping.buffer().putLong(0, valueFor((int) (position / REGION_SIZE)));
+            }
+            mapping.sync(0);
+            assertEquals(List.of("0+" + REGION_SIZE, maxFileSize + "+" + REGION_SIZE), positionsAndLengths(syncs));
+            syncs.clear();
+            mapping.sync(8, 4 * maxFileSize);
+            assertEquals(List.of("0+" + (REGION_SIZE - 8), maxFileSize + "+" + REGION_SIZE),
+                    positionsAndLengths(syncs), "explicit range");
+        }
+    }
+
     /** Returns the recorded syncs as position+length, without the address */
     private static List<String> positionsAndLengths(final List<String> syncs) {
         final List<String> result = new ArrayList<>();
@@ -289,6 +316,11 @@ class RegionMapperChainTest {
         public void sync(final long position, final long address, final int offset, final int length) {
             fileMapper.sync(position, address, offset, length);
             syncs.add(position + "@" + (address + offset) + "+" + length);
+        }
+
+        @Override
+        public long nextFilePosition(final long position) {
+            return fileMapper.nextFilePosition(position);
         }
 
         @Override

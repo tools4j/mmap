@@ -130,15 +130,21 @@ public interface RegionMapper extends Closeable {
      * {@link #sync(long, long, int, int)}: through the mapping of a cache of
      * this mapper if it holds the region, else through a temporary mapping of the file that no cache sees; does nothing
      * if the region does not exist.
+     * <p>
+     * Returns the position to continue syncing at: the next region's if the region exists, else the one of
+     * {@link FileMapper#nextFilePosition(long)}, the start of the next rolling file if the region lies beyond the end
+     * of an existing rolling file, or {@link org.tools4j.mmap.mapping.api.NullValues#NULL_POSITION NULL_POSITION} if
+     * syncing ends, the region lying beyond the end of a file that does not roll, or in a missing rolling file. The
+     * returned position is negative if it overflows.
      *
      * @param position the position of the region, a multiple of the region size
      * @param offset   the offset of the range in the region
      * @param length   the length of the range, not beyond the end of the region's mapping
+     * @return the position to continue syncing at, a region position, or a negative value if syncing ends
      * @throws IllegalStateException if this mapper is closed
-     * @return true if the region exists, false if it does not exist and nothing was synced
      * @throws UncheckedIOException if mapping or writing fails with an I/O error
      */
-    boolean syncRegion(long position, int offset, int length);
+    long syncRegion(long position, int offset, int length);
 
     boolean isMappedInCache(long position);
 

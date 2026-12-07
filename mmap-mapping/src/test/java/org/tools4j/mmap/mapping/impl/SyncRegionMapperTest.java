@@ -44,7 +44,6 @@ import org.tools4j.mmap.mapping.unsafe.RegionMapper;
 import org.tools4j.mmap.mapping.unsafe.RegionMappers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -316,13 +315,15 @@ public class SyncRegionMapperTest {
         when(fileMapper.map(regionSize, regionSize, MappingMode.MAP_IF_EXISTS)).thenReturn(data.address());
         when(fileMapper.map(2L * regionSize, regionSize, MappingMode.MAP_IF_EXISTS)).thenReturn(NULL_ADDRESS);
 
-        assertTrue(regionMapper.syncRegion(regionSize, 8, 16));
+        assertEquals(2L * regionSize, regionMapper.syncRegion(regionSize, 8, 16), "next region");
         inOrder.verify(fileMapper).map(regionSize, regionSize, MappingMode.MAP_IF_EXISTS);
         inOrder.verify(fileMapper).sync(regionSize, data.address(), 8, 16);
         inOrder.verify(fileMapper).unmap(regionSize, data.address(), regionSize);
 
-        assertFalse(regionMapper.syncRegion(2L * regionSize, 8, 16));
+        when(fileMapper.nextFilePosition(2L * regionSize)).thenReturn(4L * regionSize);
+        assertEquals(4L * regionSize, regionMapper.syncRegion(2L * regionSize, 8, 16), "next file");
         inOrder.verify(fileMapper).map(2L * regionSize, regionSize, MappingMode.MAP_IF_EXISTS);
+        inOrder.verify(fileMapper).nextFilePosition(2L * regionSize);
         verify(fileMapper, never()).sync(eq(2L * regionSize), anyLong(), anyInt(), anyInt());
         verify(fileMapper, never()).unmap(eq(2L * regionSize), anyLong(), anyInt());
     }

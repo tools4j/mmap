@@ -400,6 +400,14 @@ public final class ConcurrentRollingFileMapper implements Describable {
         }
 
         @Override
+        public long nextFilePosition(final long position) {
+            assert position >= 0;
+            validateNotClosed(this);
+            return getOrCreateFile(positionToFileIndex(position)).exists()
+                    ? (position & ~positionInFileMask) + maxFileSize : NULL_POSITION;
+        }
+
+        @Override
         public boolean isClosed() {
             return closed.getAcquire() || borrower.isClosed();
         }

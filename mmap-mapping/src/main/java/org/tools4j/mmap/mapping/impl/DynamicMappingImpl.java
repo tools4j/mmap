@@ -279,7 +279,7 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         validateNotClosed(this);
         validatePosition(position);
         if (!readOnly) {
-            syncRegions(position, Long.MAX_VALUE, true);
+            syncRegions(position, Long.MAX_VALUE);
         }
     }
 
@@ -301,27 +301,28 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
             regionMapper.sync(mappedPosition, mappedRegionAddress, (int) (position - mappedPosition), (int) length);
             return;
         }
-        syncRegions(position, end, false);
+        syncRegions(position, end);
     }
 
     /**
      * Syncs the range region by region, the current region through its own mapping, others through the region mapper,
-     * skipping regions that do not exist, or stopping at the first of them; each region with its overlap as far as the
-     * range reaches into it, as the overlap of the last region of a file is the tail of the file, which the next region
-     * does not map, being in the next rolling file or not existing
+     * which continues after a missing region at the next rolling file, or ends syncing; each region with its overlap as
+     * far as the range reaches into it, as the overlap of the last region of a file is the tail of the file, which the
+     * next region does not map, being in the next rolling file or not existing
      */
-    private void syncRegions(final long position, final long end, final boolean toFirstMissingRegion) {
+    private void syncRegions(final long position, final long end) {
         final RegionMetrics metrics = regionMetrics;
         long regionPosition = metrics.regionPosition(position);
         int offset = metrics.regionOffset(position);
-        while (regionPosition < end) {
+        //NOTE: a negative region position ends syncing, or is an overflow beyond the last region
+        while (regionPosition >= 0 && regionPosition < end) {
             final int regionLength = (int) Math.min(end - regionPosition - offset, metrics.mappingSize() - offset);
             if (regionPosition == mappedRegionPosition) {
                 regionMapper.sync(regionPosition, mappedRegionAddress, offset, regionLength);
-            } else if (!regionMapper.syncRegion(regionPosition, offset, regionLength) && toFirstMissingRegion) {
-                return;
+                regionPosition += metrics.regionSize();
+            } else {
+                regionPosition = regionMapper.syncRegion(regionPosition, offset, regionLength);
             }
-            regionPosition += metrics.regionSize();
             offset = 0;
         }
     }

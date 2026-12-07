@@ -51,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
+import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_IF_EXISTS;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
@@ -221,6 +222,25 @@ class ConcurrentRollingFileMapperTest {
             assertFalse(baseFile("sync-missing_3.map").exists());
             assertEquals(1, mapper.openFiles());
             mapper.unmap(filePosition(0), address, REGION_SIZE);
+        }
+    }
+
+    @Test
+    void nextFilePositionIsStartOfNextFileIfFileExistsAndCreatesNoFile() {
+        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("next.map"), 0, 2)) {
+            final long address0 = mapper.map(filePosition(0), REGION_SIZE, MAP_OR_CREATE);
+            final long address2 = mapper.map(filePosition(2), REGION_SIZE, MAP_OR_CREATE);
+            final long address3 = mapper.map(filePosition(3), REGION_SIZE, MAP_OR_CREATE);//evicts file 0
+            assertEquals(filePosition(1), mapper.nextFilePosition(filePosition(0) + REGION_SIZE),
+                    "file 0 evicted, exists");
+            assertEquals(filePosition(3), mapper.nextFilePosition(filePosition(2) + REGION_SIZE), "file 2 open");
+            assertEquals(NULL_POSITION, mapper.nextFilePosition(filePosition(1)), "file 1 missing");
+            assertFalse(baseFile("next_1.map").exists());
+            mapper.unmap(filePosition(0), address0, REGION_SIZE);
+            mapper.unmap(filePosition(2), address2, REGION_SIZE);
+            mapper.unmap(filePosition(3), address3, REGION_SIZE);
+            mapper.close();
+            assertThrows(IllegalStateException.class, () -> mapper.nextFilePosition(filePosition(0)));
         }
     }
 

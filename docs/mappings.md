@@ -56,9 +56,9 @@ for every write on a latency-critical path.
 A fixed mapping syncs a range within the positions it maps. A dynamic mapping syncs any range of the file and stays at
 its position: a range within its current region and overlap entirely through its own mapping, any other range region
 by region, its current region through its own mapping, other regions through the mappings its caches hold, and else
-through temporary mappings, which leave the caches as they are. Regions that do not exist are skipped, nothing is
-created. Syncing to the end stops at the first region that does not exist, the end of the file or of the last of its
-rolling files, so `sync(0)` syncs the whole file; if earlier rolling files were deleted, it has to start after them.
+through temporary mappings, which leave the caches as they are. Nothing is created: syncing ends at the end of the
+file, or at a missing rolling file, and continues after the end of an existing rolling file at the start of the next
+one. So `sync(0)` syncs the whole file; if earlier rolling files were deleted, it has to start after them.
 
 Syncing uses `msync` on Linux and macOS, and `FlushViewOfFile` followed by `FlushFileBuffers` on Windows. On macOS,
 `msync` does not flush the drive's write cache, so recently synced data may still be lost on a power loss.
