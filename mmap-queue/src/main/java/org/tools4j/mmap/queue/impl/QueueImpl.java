@@ -33,6 +33,7 @@ import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.api.ReadOnlyOpenMode;
 import org.tools4j.mmap.mapping.api.ReadWriteOpenMode;
 import org.tools4j.mmap.queue.api.Appender;
+import org.tools4j.mmap.queue.api.Durability;
 import org.tools4j.mmap.queue.api.EntryIterator;
 import org.tools4j.mmap.queue.api.EntryReader;
 import org.tools4j.mmap.queue.api.IndexReader;
@@ -71,6 +72,7 @@ public final class QueueImpl implements Queue, Describable {
     private final Factory<AppenderConfig, Appender> appenderFactory;
     /** ID pool of appenders, null in read-only mode; closed last, after appenders have released their IDs */
     private final AppenderIdPool idPool;
+    private final DurabilityImpl durability;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final java.util.Queue<Registration> registrations = new ConcurrentLinkedQueue<>();
 
@@ -82,6 +84,9 @@ public final class QueueImpl implements Queue, Describable {
         this.effectiveConfig = new AtomicReference<>(openQueue(openMode));
 
         final Supplier<QueueConfig> effectiveConfigSupplier = this::effectiveConfig;
+        this.durability = new DurabilityImpl(files, openMode.accessMode() != AccessMode.READ_ONLY,
+                config.durabilityConfig().syncIntervalNanos(), effectiveConfigSupplier, lifecycleListener,
+                errorListener);
         this.pollerFactory = factory((pollerConfig, onClose) -> new PollerImpl(
                 queueNameIfNotClosed(),
                 ReaderMappings.create(files, openMode, effectiveConfigSupplier, pollerConfig),
@@ -194,6 +199,11 @@ public final class QueueImpl implements Queue, Describable {
     @Override
     public QueueLayoutConfig layout() {
         return effectiveConfig();
+    }
+
+    @Override
+    public Durability durability() {
+        return durability;
     }
 
     private QueueConfig effectiveConfig() {
@@ -359,6 +369,7 @@ public final class QueueImpl implements Queue, Describable {
                 closeReportingError(registration.closeable);
             }
             registrations.clear();
+            closeReportingError(durability);
             if (idPool != null) {
                 closeReportingError(idPool);
             }
