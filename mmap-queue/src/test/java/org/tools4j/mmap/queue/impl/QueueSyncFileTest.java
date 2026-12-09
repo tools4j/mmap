@@ -25,8 +25,10 @@ package org.tools4j.mmap.queue.impl;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
+import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.QueueAdmin;
 import org.tools4j.mmap.queue.config.QueueConfig;
@@ -34,6 +36,8 @@ import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -41,6 +45,8 @@ import java.util.Arrays;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit test for {@link QueueSyncFile}.
@@ -79,6 +85,50 @@ class QueueSyncFileTest {
         assertZeroFilled(syncFile("copy"));
         assertEquals(1, admin.compact());
         assertZeroFilled(syncFile("queue"));
+    }
+
+    @Test
+    void openedFileRaisesIndicesAndSetsFailedFlag() throws IOException {
+        create(dir("queue"), OpenMode.CREATE, SyncMode.ON);
+        try (final QueueSyncFile syncFile = QueueSyncFile.open(syncFile("queue"), AccessMode.READ_WRITE);
+             final QueueSyncFile reader = QueueSyncFile.open(syncFile("queue"), AccessMode.READ_ONLY)) {
+            assertEquals(Index.NULL, reader.persistedIndex());
+            assertEquals(Index.NULL, reader.visibleIndex());
+            syncFile.persist(5);
+            syncFile.persist(3);
+            assertEquals(5, reader.persistedIndex(), "only raised");
+            assertEquals(Index.NULL, reader.visibleIndex(), "visible once published");
+            syncFile.publish(5);
+            syncFile.publish(3);
+            assertEquals(5, reader.visibleIndex(), "only raised");
+            syncFile.sync();
+            assertFalse(reader.failed());
+            syncFile.markFailed();
+            syncFile.markFailed();
+            assertTrue(reader.failed());
+        }
+        final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
+        expected.putLong(0, 6).putLong(8, 2).putInt(40, 1).putLong(64, 6);
+        assertArrayEquals(expected.array(), Files.readAllBytes(syncFile("queue").toPath()), "file format");
+    }
+
+    @Test
+    void fileOpenedReadOnlyRejectsWrites() {
+        create(dir("queue"), OpenMode.CREATE, SyncMode.ON);
+        try (final QueueSyncFile syncFile = QueueSyncFile.open(syncFile("queue"), AccessMode.READ_ONLY)) {
+            assertThrows(IllegalStateException.class, () -> syncFile.persist(0));
+            assertThrows(IllegalStateException.class, () -> syncFile.publish(0));
+            assertThrows(IllegalStateException.class, syncFile::markFailed);
+            assertThrows(IllegalStateException.class, syncFile::sync);
+        }
+    }
+
+    @Test
+    void openRejectsMissingFileAndInvalidLength() throws IOException {
+        assertThrows(IllegalStateException.class, () -> QueueSyncFile.open(syncFile("missing"), AccessMode.READ_ONLY));
+        create(dir("queue"), OpenMode.CREATE, SyncMode.ON);
+        Files.write(syncFile("queue").toPath(), new byte[QueueSyncFile.LENGTH - 8]);
+        assertThrows(IllegalStateException.class, () -> QueueSyncFile.open(syncFile("queue"), AccessMode.READ_WRITE));
     }
 
     private File dir(final String name) {

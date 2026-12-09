@@ -26,11 +26,8 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
-import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.idle.Idler;
-import org.tools4j.mmap.mapping.api.FixedMapping;
-import org.tools4j.mmap.mapping.api.Mappings;
-import org.tools4j.mmap.mapping.api.OpenMode;
+import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.queue.api.Durability;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.SyncState;
@@ -48,9 +45,8 @@ import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.core.internal.CacheLines.CACHE_LINE_LENGTH;
 
 /**
- * Implementation of {@link Durability}, one per queue instance. The state is read through one read-only fixed mapping
- * of the sync file, created when first needed and shared by all threads: its address is fixed, and reading it changes
- * no state of the mapping.
+ * Implementation of {@link Durability}, one per queue instance. The state is read through the {@link QueueSyncFile}
+ * opened read-only when first needed and shared by all threads: its mapping is fixed, and reading it changes no state.
  */
 final class DurabilityImpl implements Durability, Closeable {
     private static final int PADDING = CACHE_LINE_LENGTH / Long.BYTES;
@@ -62,7 +58,7 @@ final class DurabilityImpl implements Durability, Closeable {
     private final Supplier<? extends QueueLayoutConfig> layout;
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
-    private final AtomicReference<FixedMapping> syncFile = new AtomicReference<>();
+    private final AtomicReference<QueueSyncFile> syncFile = new AtomicReference<>();
     /** The requested index alone on its cache line, as appending threads raise it while the syncer reads it */
     private final AtomicLongArray requested = new AtomicLongArray(REQUESTED_INDEX + 1 + PADDING);
     private volatile boolean closed;
@@ -84,17 +80,17 @@ final class DurabilityImpl implements Durability, Closeable {
 
     @Override
     public long durableIndex() {
-        final MemoryBuffer state = syncFileState();
-        return state == null ? Index.NULL : QueueSyncFile.visibleIndex(state);
+        final QueueSyncFile file = syncFileIfSyncing();
+        return file == null ? Index.NULL : file.visibleIndex();
     }
 
     @Override
     public SyncState syncState() {
-        final MemoryBuffer state = syncFileState();
-        if (state == null) {
+        final QueueSyncFile file = syncFileIfSyncing();
+        if (file == null) {
             return SyncState.OFF;
         }
-        return QueueSyncFile.failed(state) ? SyncState.FAILED : SyncState.OK;
+        return file.failed() ? SyncState.FAILED : SyncState.OK;
     }
 
     @Override
@@ -104,24 +100,24 @@ final class DurabilityImpl implements Durability, Closeable {
 
     @Override
     public long requestSync(final long index) {
-        final MemoryBuffer state = requestableSyncFileState();
+        final QueueSyncFile file = requestableSyncFile();
         raiseRequestedIndex(index);
-        return QueueSyncFile.visibleIndex(state);
+        return file.visibleIndex();
     }
 
     @Override
     public long sync(final long index, final long maxWait, final TimeUnit unit) {
-        final MemoryBuffer state = requestableSyncFileState();
+        final QueueSyncFile file = requestableSyncFile();
         raiseRequestedIndex(index);
         final long start = System.nanoTime();
         final long maxWaitNanos = unit.toNanos(maxWait);
         final Idler idler = Idler.backoff();
         int idleCount = 0;
         long durable;
-        while ((durable = QueueSyncFile.visibleIndex(state)) < index && System.nanoTime() - start < maxWaitNanos) {
+        while ((durable = file.visibleIndex()) < index && System.nanoTime() - start < maxWaitNanos) {
             idleCount = idler.idle(idleCount);
             validateNotClosed();
-            validateNotFailed(state);
+            validateNotFailed(file);
         }
         return durable;
     }
@@ -144,24 +140,24 @@ final class DurabilityImpl implements Durability, Closeable {
         }
     }
 
-    /** Returns the state of a queue whose entries can be requested to be synced, throwing otherwise */
-    private MemoryBuffer requestableSyncFileState() {
+    /** Returns the sync file of a queue whose entries can be requested to be synced, throwing otherwise */
+    private QueueSyncFile requestableSyncFile() {
         if (!writable) {
             throw new IllegalStateException("Queue " + files.queueName() + " is read-only, syncing its entries is " +
                     "requested by queue instances that can append");
         }
         //NOTE: a writable queue exists, so null means that it does not sync
-        final MemoryBuffer state = syncFileState();
-        if (state == null) {
+        final QueueSyncFile file = syncFileIfSyncing();
+        if (file == null) {
             throw new IllegalStateException("Queue " + files.queueName() + " does not sync its entries, " +
                     "its sync mode is " + SyncMode.OFF);
         }
-        validateNotFailed(state);
-        return state;
+        validateNotFailed(file);
+        return file;
     }
 
-    private void validateNotFailed(final MemoryBuffer state) {
-        if (QueueSyncFile.failed(state)) {
+    private void validateNotFailed(final QueueSyncFile file) {
+        if (file.failed()) {
             throw new UncheckedIOException(new IOException("A sync of queue " + files.queueName() + " failed: " +
                     "its entries are synced no more until it is repaired"));
         }
@@ -173,23 +169,23 @@ final class DurabilityImpl implements Durability, Closeable {
         }
     }
 
-    /** Returns the state in the sync file, or null if the queue does not sync, or does not exist yet */
-    private MemoryBuffer syncFileState() {
+    /** Returns the sync file, or null if the queue does not sync, or does not exist yet */
+    private QueueSyncFile syncFileIfSyncing() {
         validateNotClosed();
-        final FixedMapping existing = syncFile.get();
+        final QueueSyncFile existing = syncFile.get();
         if (existing != null) {
-            return existing.buffer();
+            return existing;
         }
         final QueueLayoutConfig current = layout.get();
         if (current == null || current.syncMode() != SyncMode.ON) {
             return null;
         }
-        final FixedMapping created = Mappings.fixedMapping(files.syncFile(), OpenMode.READ_ONLY, 0,
-                QueueSyncFile.LENGTH, lifecycleListener, errorListener);
-        final FixedMapping winner = syncFile.compareAndExchange(null, created);
+        final QueueSyncFile created = QueueSyncFile.open(files.syncFile(), AccessMode.READ_ONLY, lifecycleListener,
+                errorListener);
+        final QueueSyncFile winner = syncFile.compareAndExchange(null, created);
         if (winner != null) {
             created.close();
-            return winner.buffer();
+            return winner;
         }
         //NOTE: close() may have missed the mapping if it ran concurrently, so we close it ourselves unless it did
         if (closed) {
@@ -198,7 +194,7 @@ final class DurabilityImpl implements Durability, Closeable {
             }
             validateNotClosed();
         }
-        return created.buffer();
+        return created;
     }
 
     @Override
@@ -209,9 +205,9 @@ final class DurabilityImpl implements Durability, Closeable {
     @Override
     public void close() {
         closed = true;
-        final FixedMapping mapping = syncFile.getAndSet(null);
-        if (mapping != null) {
-            mapping.close();
+        final QueueSyncFile file = syncFile.getAndSet(null);
+        if (file != null) {
+            file.close();
         }
     }
 

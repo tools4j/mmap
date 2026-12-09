@@ -27,8 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
-import org.tools4j.mmap.mapping.api.FixedMutableMapping;
-import org.tools4j.mmap.mapping.api.Mappings;
+import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Durability;
 import org.tools4j.mmap.queue.api.Index;
@@ -72,17 +71,17 @@ class DurabilityTest {
     }
 
     /** Changes the sync file as a syncer would, through a mapping of its own */
-    private void changeSyncFile(final Consumer<FixedMutableMapping> change) {
-        try (final FixedMutableMapping syncFile = Mappings.fixedMutableMapping(new QueueFiles(dir()).syncFile(),
-                OpenMode.READ_WRITE, 0, QueueSyncFile.LENGTH)) {
+    private void changeSyncFile(final Consumer<QueueSyncFile> change) {
+        try (final QueueSyncFile syncFile = QueueSyncFile.open(new QueueFiles(dir()).syncFile(),
+                AccessMode.READ_WRITE)) {
             change.accept(syncFile);
         }
     }
 
     private void makeDurable(final long index) {
         changeSyncFile(syncFile -> {
-            QueueSyncFile.persist(syncFile.buffer(), index);
-            QueueSyncFile.publish(syncFile.buffer(), index);
+            syncFile.persist(index);
+            syncFile.publish(index);
         });
     }
 
@@ -191,7 +190,7 @@ class DurabilityTest {
     void failedSyncIsReportedAlsoWhileWaiting() throws InterruptedException {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING)) {
             final Durability durability = queue.durability();
-            final Thread failing = new Thread(() -> changeSyncFile(syncFile -> QueueSyncFile.markFailed(syncFile.buffer())));
+            final Thread failing = new Thread(() -> changeSyncFile(QueueSyncFile::markFailed));
             failing.start();
             final long start = System.nanoTime();
             assertThrows(UncheckedIOException.class, () -> durability.sync(0, 10, TimeUnit.SECONDS));
