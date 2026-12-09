@@ -41,6 +41,7 @@ import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
 import java.nio.ByteBuffer;
+import java.util.function.LongConsumer;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.queue.impl.Exceptions.headerMoveException;
@@ -61,6 +62,8 @@ final class AppenderImpl implements Appender, Describable {
     private final int maxEntryLength;
     private final boolean checksums;
     private final Runnable onClose;
+    /** Requests the entries up to the given index to be synced, without throwing */
+    private final LongConsumer syncRequestOnClose;
     private final LifecycleListener lifecycleListener;
     private long endIndex;
     private long lastOwnHeader;
@@ -68,7 +71,8 @@ final class AppenderImpl implements Appender, Describable {
     private boolean closed;
 
     public AppenderImpl(final String queueName, final AppenderMappings mappings, final QueueLayoutConfig layout,
-                        final Runnable onClose, final LifecycleListener lifecycleListener) {
+                        final Runnable onClose, final LongConsumer syncRequestOnClose,
+                        final LifecycleListener lifecycleListener) {
         try {
             this.queueName = requireNonNull(queueName);
             this.mappings = requireNonNull(mappings);
@@ -80,6 +84,7 @@ final class AppenderImpl implements Appender, Describable {
             this.checksums = layout.checksumMode() == ChecksumMode.ON;
             this.context = new AppendingContextImpl(this);
             this.onClose = requireNonNull(onClose);
+            this.syncRequestOnClose = requireNonNull(syncRequestOnClose);
             this.lifecycleListener = requireNonNull(lifecycleListener);
             this.endIndex = Index.NULL;
             this.lastOwnHeader = NULL_HEADER;
@@ -279,6 +284,7 @@ final class AppenderImpl implements Appender, Describable {
     @Override
     public void close() {
         if (!isClosed()) {
+            final long lastIndex = endIndex - 1;
             closed = true;
             context.abort();
             endIndex = Index.NULL;
@@ -287,6 +293,8 @@ final class AppenderImpl implements Appender, Describable {
             mappings.close();
             onClose.run();
             lifecycleListener.onClosed(this);
+            //NOTE: also the entries of other appenders before endIndex, a round syncing up to the last entry anyway
+            syncRequestOnClose.accept(lastIndex);
         }
     }
 

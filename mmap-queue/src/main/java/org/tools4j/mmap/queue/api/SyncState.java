@@ -35,8 +35,16 @@ public enum SyncState {
     /** The queue syncs its entries, and no sync has failed. */
     OK,
     /**
+     * Syncing of this queue instance was aborted after an error other than a failed sync, for instance a file that
+     * could not be mapped: its entries are synced no more by this queue instance until syncing is
+     * {@linkplain Durability#startSyncing() started} again, or the queue is reopened. Other queue instances are not
+     * affected.
+     */
+    ABORTED,
+    /**
      * A sync of the queue failed, in this or another process: its entries are synced no more, and the durable index
-     * stays where it is, until the queue is repaired.
+     * stays where it is, until the queue is repaired, since after a failed sync the operating system may report later
+     * syncs as successful although the data did not reach the disk. The entries themselves are intact.
      */
     FAILED
 }

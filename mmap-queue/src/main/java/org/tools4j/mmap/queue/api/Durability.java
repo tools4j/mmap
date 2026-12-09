@@ -33,7 +33,18 @@ import java.util.concurrent.TimeUnit;
  * instance and on request, in rounds covering all entries appended so far, by all appenders of all processes.
  * <p>
  * The durable index is shared by all instances of the queue, also in other processes, and only ever raised. An index
- * not appended yet can be requested too: it is synced once it is appended.
+ * not appended yet can be requested too: it is synced once it is appended. Closing an appender requests the entries
+ * appended so far to be synced, and closing the queue syncs them before it returns, if syncing was started.
+ * <p>
+ * A queue instance that can append starts syncing when it is opened if it syncs at an interval, and otherwise with the
+ * first request, unless {@link #startSyncing()} started it before. Starting allocates, once: the task, its registration
+ * with the syncer runtime and, depending on the sharing policy, the runtime and its thread. Later requests allocate
+ * nothing.
+ * <p>
+ * A sync that fails stops syncing of the queue, in all processes, until the queue is repaired: the state is then
+ * {@link SyncState#FAILED FAILED}. Other errors abort syncing of this queue instance only, which reports them to the
+ * error listener of the queue: the state is then {@link SyncState#ABORTED ABORTED} until syncing is
+ * {@linkplain #startSyncing() started} again.
  * <p>
  * Obtained through {@link Queue#durability()}; thread-safe, but like the queue elements not to be used concurrently
  * with or after {@link Queue#close()}.
@@ -51,7 +62,8 @@ public interface Durability {
      * Returns the sync state of the queue.
      *
      * @return {@link SyncState#OFF OFF} if the queue does not sync, {@link SyncState#FAILED FAILED} if a sync failed,
-     *         and {@link SyncState#OK OK} otherwise
+     *         {@link SyncState#ABORTED ABORTED} if syncing of this queue instance was aborted after another error, and
+     *         {@link SyncState#OK OK} otherwise
      * @throws IllegalStateException if the queue is closed
      */
     SyncState syncState();
@@ -65,11 +77,13 @@ public interface Durability {
 
     /**
      * Requests the entries up to the given index to be synced, and returns right away. Requests of several threads
-     * are served together by the next sync round.
+     * are served together by the next sync round. The first request starts syncing unless it was started before,
+     * which allocates, see {@link #startSyncing()}.
      *
      * @param index the index up to which the entries are to be synced
      * @return the durable index, which may be lower than the given index
-     * @throws IllegalStateException if the queue is closed, read-only or does not sync
+     * @throws IllegalStateException if the queue is closed, read-only or does not sync, or if syncing was
+     *                               {@linkplain SyncState#ABORTED aborted}
      * @throws UncheckedIOException  if a sync of the queue failed
      */
     long requestSync(long index);
@@ -78,14 +92,31 @@ public interface Durability {
      * Requests the entries up to the given index to be synced, and waits until they are, or until the given time
      * elapsed. The calling thread waits with a back-off of spinning, yielding and parking, unlike the spinning waits
      * elsewhere in the library, since syncing takes milliseconds; callers spinning themselves use
-     * {@link #requestSync(long)} and {@link #durableIndex()}.
+     * {@link #requestSync(long)} and {@link #durableIndex()}. Starts syncing like {@link #requestSync(long)}.
      *
      * @param index   the index up to which the entries are to be synced
      * @param maxWait the maximum time to wait
      * @param unit    the unit of the maximum time
      * @return the durable index, lower than the given index if the time elapsed first
-     * @throws IllegalStateException if the queue is closed, read-only or does not sync
+     * @throws IllegalStateException if the queue is closed, read-only or does not sync, or if syncing was
+     *                               {@linkplain SyncState#ABORTED aborted}, also while waiting
      * @throws UncheckedIOException  if a sync of the queue failed, also while waiting
      */
     long sync(long index, long maxWait, TimeUnit unit);
+
+    /**
+     * Starts syncing unless it is running: if it has not started yet, for instance to allocate what starting needs up
+     * front rather than with the first request, or if it was {@linkplain SyncState#ABORTED aborted}. Starting gets the
+     * syncer runtime from the
+     * {@linkplain org.tools4j.mmap.queue.config.DurabilityConfig#syncerRuntimeSupplier() durability configuration},
+     * again after syncing aborted, and allocates the sync task and its registration with the runtime, as well as the
+     * runtime itself depending on its sharing policy. Aborted syncing is restarted only by this method, not by
+     * requests, so that a persistent error is not repeated and reported over and over.
+     *
+     * @throws IllegalStateException if the queue is closed, read-only or does not sync
+     * @throws UncheckedIOException  if a sync of the queue failed, which only a repair of the queue recovers from
+     * @throws RuntimeException      if getting the syncer runtime or registering with it fails, for instance as it
+     *                               was stopped, leaving syncing aborted
+     */
+    void startSyncing();
 }

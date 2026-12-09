@@ -144,6 +144,10 @@ public interface Queue extends Closeable {
      * it that are still open. Errors closing those are reported to the queue's
      * {@linkplain QueueConfig#errorListener() error listener}, and the others are still closed.
      * <p>
+     * A queue instance that syncs its entries, at its sync interval or on request, including the request of each
+     * appender closing, syncs all entries appended so far before this method returns, waiting for its syncer, see
+     * {@link #durability()}.
+     * <p>
      * Closing releases the queue elements but does not stop the threads using them: they are not thread-safe, and
      * closing one while another thread uses it can crash the JVM, since its memory is unmapped. Call this method only
      * once the threads using the elements have finished with them, with a happens-before edge to this call, for
