@@ -51,6 +51,15 @@ public interface Queue extends Closeable {
     QueueLayoutConfig layout();
 
     /**
+     * Returns the durability of this queue: how far its entries are synced to disk, and the means to request syncing.
+     * The queue syncs its entries if its {@linkplain QueueLayoutConfig#syncMode() sync mode} is on, in the background
+     * as configured by its {@linkplain QueueConfig#durabilityConfig() durability configuration}.
+     *
+     * @return the durability of this queue, the same instance for every call
+     */
+    Durability durability();
+
+    /**
      * Creates an appender using the queue's default {@link QueueConfig#appenderConfig() appender configuration}.
      *
      * @return new instance of an appender
