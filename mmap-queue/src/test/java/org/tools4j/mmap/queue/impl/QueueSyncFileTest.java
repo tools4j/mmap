@@ -25,6 +25,8 @@ package org.tools4j.mmap.queue.impl;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
@@ -59,7 +61,7 @@ class QueueSyncFileTest {
     @Test
     void createdZeroFilledWithQueueSyncingOnly() throws IOException {
         create(dir("on"), OpenMode.CREATE, SyncMode.ON);
-        assertZeroFilled(syncFile("on"));
+        assertFresh(syncFile("on"));
         create(dir("off"), OpenMode.CREATE, SyncMode.OFF);
         assertFalse(syncFile("off").exists());
     }
@@ -70,7 +72,7 @@ class QueueSyncFileTest {
         create(dir, OpenMode.CREATE, SyncMode.ON);
         writeJunk(syncFile("queue"));
         create(dir, OpenMode.RECREATE, SyncMode.ON);
-        assertZeroFilled(syncFile("queue"));
+        assertFresh(syncFile("queue"));
         create(dir, OpenMode.RECREATE, SyncMode.OFF);
         assertFalse(syncFile("queue").exists());
     }
@@ -82,16 +84,16 @@ class QueueSyncFileTest {
         writeJunk(syncFile("queue"));
         final QueueAdmin admin = QueueAdmin.of(dir);
         assertEquals(1, admin.copyTo(dir("copy")));
-        assertZeroFilled(syncFile("copy"));
+        assertFresh(syncFile("copy"));
         assertEquals(1, admin.compact());
-        assertZeroFilled(syncFile("queue"));
+        assertFresh(syncFile("queue"));
     }
 
     @Test
     void openedFileRaisesIndicesAndSetsFailedFlag() throws IOException {
-        create(dir("queue"), OpenMode.CREATE, SyncMode.ON);
-        try (final QueueSyncFile syncFile = QueueSyncFile.open(syncFile("queue"), AccessMode.READ_WRITE);
-             final QueueSyncFile reader = QueueSyncFile.open(syncFile("queue"), AccessMode.READ_ONLY)) {
+        createWithoutEntries(dir("queue"));
+        try (final QueueSyncFile syncFile = open("queue", AccessMode.READ_WRITE);
+             final QueueSyncFile reader = open("queue", AccessMode.READ_ONLY)) {
             assertEquals(Index.NULL, reader.persistedIndex());
             assertEquals(Index.NULL, reader.visibleIndex());
             syncFile.persist(5);
@@ -114,8 +116,8 @@ class QueueSyncFileTest {
 
     @Test
     void fileOpenedReadOnlyRejectsWrites() {
-        create(dir("queue"), OpenMode.CREATE, SyncMode.ON);
-        try (final QueueSyncFile syncFile = QueueSyncFile.open(syncFile("queue"), AccessMode.READ_ONLY)) {
+        createWithoutEntries(dir("queue"));
+        try (final QueueSyncFile syncFile = open("queue", AccessMode.READ_ONLY)) {
             assertThrows(IllegalStateException.class, () -> syncFile.persist(0));
             assertThrows(IllegalStateException.class, () -> syncFile.publish(0));
             assertThrows(IllegalStateException.class, syncFile::markFailed);
@@ -125,10 +127,14 @@ class QueueSyncFileTest {
 
     @Test
     void openRejectsMissingFileAndInvalidLength() throws IOException {
-        assertThrows(IllegalStateException.class, () -> QueueSyncFile.open(syncFile("missing"), AccessMode.READ_ONLY));
-        create(dir("queue"), OpenMode.CREATE, SyncMode.ON);
+        assertThrows(IllegalStateException.class, () -> open("missing", AccessMode.READ_ONLY));
+        createWithoutEntries(dir("queue"));
         Files.write(syncFile("queue").toPath(), new byte[QueueSyncFile.LENGTH - 8]);
-        assertThrows(IllegalStateException.class, () -> QueueSyncFile.open(syncFile("queue"), AccessMode.READ_WRITE));
+        assertThrows(IllegalStateException.class, () -> open("queue", AccessMode.READ_WRITE));
+    }
+
+    private QueueSyncFile open(final String name, final AccessMode accessMode) {
+        return QueueSyncFile.open(syncFile(name), accessMode, LifecycleListener.NO_OP, ErrorListener.NO_OP);
     }
 
     private File dir(final String name) {
@@ -146,13 +152,24 @@ class QueueSyncFileTest {
         }
     }
 
+    /** Creates a queue that syncs, without entries, so that its sync file stays zero-filled */
+    private static void createWithoutEntries(final File dir) {
+        Queue.open(dir, OpenMode.CREATE, QueueConfig.configure().syncMode(SyncMode.ON)).close();
+    }
+
     private static void writeJunk(final File file) throws IOException {
         final byte[] junk = new byte[QueueSyncFile.LENGTH];
         Arrays.fill(junk, (byte) 0x5a);
         Files.write(file.toPath(), junk);
     }
 
-    private static void assertZeroFilled(final File file) throws IOException {
-        assertArrayEquals(new byte[QueueSyncFile.LENGTH], Files.readAllBytes(file.toPath()), file.getName());
+    /**
+     * Asserts that the sync file was created zero-filled, and then raised by one sync of the queue's single entry when
+     * it closed: persisted and visible durable index 0, stored as 1, and sync counter 1
+     */
+    private static void assertFresh(final File file) throws IOException {
+        final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
+        expected.putLong(0, 1).putLong(8, 1).putLong(64, 1);
+        assertArrayEquals(expected.array(), Files.readAllBytes(file.toPath()), file.getName());
     }
 }

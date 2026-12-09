@@ -263,7 +263,7 @@ class QueueSyncerTest {
             assertFalse(syncer.sync());
             assertEquals(0, syncer.durableIndex());
             try (final QueueSyncFile syncFile = QueueSyncFile.open(new QueueFiles(dir()).syncFile(),
-                    AccessMode.READ_WRITE)) {
+                    AccessMode.READ_WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
                 syncFile.markFailed();
                 assertTrue(syncFile.failed());
             }
@@ -327,7 +327,7 @@ class QueueSyncerTest {
 
     private long persistedIndex() {
         try (final QueueSyncFile syncFile = QueueSyncFile.open(new QueueFiles(dir()).syncFile(),
-                AccessMode.READ_ONLY)) {
+                AccessMode.READ_ONLY, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
             return syncFile.persistedIndex();
         }
     }

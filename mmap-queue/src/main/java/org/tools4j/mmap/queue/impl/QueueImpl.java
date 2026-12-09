@@ -49,6 +49,7 @@ import java.io.File;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
@@ -84,9 +85,9 @@ public final class QueueImpl implements Queue, Describable {
         this.effectiveConfig = new AtomicReference<>(openQueue(openMode));
 
         final Supplier<QueueConfig> effectiveConfigSupplier = this::effectiveConfig;
-        this.durability = new DurabilityImpl(files, openMode.accessMode() != AccessMode.READ_ONLY,
-                config.durabilityConfig().syncIntervalNanos(), effectiveConfigSupplier, lifecycleListener,
-                errorListener);
+        this.durability = new DurabilityImpl(files, openMode.accessMode(),
+                config.durabilityConfig().syncIntervalNanos(), effectiveConfigSupplier,
+                config.durabilityConfig().syncerRuntimeSupplier(), lifecycleListener, errorListener);
         this.pollerFactory = factory((pollerConfig, onClose) -> new PollerImpl(
                 queueNameIfNotClosed(),
                 ReaderMappings.create(files, openMode, effectiveConfigSupplier, pollerConfig),
@@ -123,6 +124,7 @@ public final class QueueImpl implements Queue, Describable {
             final AppenderIdPool pool = new AppenderIdPool(files.idPoolFile(), writerConfig.maxAppenders(), lifecycleListener,
                     errorListener);
             this.idPool = pool;
+            final LongConsumer syncRequestOnClose = durability::requestSyncOnAppenderClose;
             this.appenderFactory = factory((appenderConfig, onClose) -> {
                 final String queueName = queueNameIfNotClosed();
                 final AppenderMappings mappings = AppenderMappings.create(files, pool, writerConfig, appenderConfig);
@@ -133,7 +135,7 @@ public final class QueueImpl implements Queue, Describable {
                     Closeables.closeOnFailure(mappings, t);
                     throw t;
                 }
-                return new AppenderImpl(queueName, mappings, layout, onClose, lifecycleListener);
+                return new AppenderImpl(queueName, mappings, layout, onClose, syncRequestOnClose, lifecycleListener);
             });
         }
         lifecycleListener.onOpened(this);
@@ -369,7 +371,7 @@ public final class QueueImpl implements Queue, Describable {
                 closeReportingError(registration.closeable);
             }
             registrations.clear();
-            closeReportingError(durability);
+            closeReportingError(durability.closer());
             if (idPool != null) {
                 closeReportingError(idPool);
             }

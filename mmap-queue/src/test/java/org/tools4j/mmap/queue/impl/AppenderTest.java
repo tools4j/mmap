@@ -703,7 +703,8 @@ class AppenderTest {
              final AppenderIdPool idPool = new AppenderIdPool(files.idPoolFile());
              final FailingProbeMappings mappings = new FailingProbeMappings(
                      AppenderMappings.create(files, idPool, config, config.appenderConfig()));
-             final Appender failing = new AppenderImpl("queue", mappings, config, () -> {}, LifecycleListener.NO_OP);
+             final Appender failing = new AppenderImpl("queue", mappings, config, () -> {}, index -> {},
+                     LifecycleListener.NO_OP);
              final Appender other = queue.createAppender()) {
             assertEquals(0, failing.append(bytes(expected, "failing-0")));
             appendLongQueue(other, expected, 1, 6);

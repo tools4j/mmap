@@ -92,8 +92,8 @@ final class QueueSyncer implements Closeable, Describable {
      * Creates a syncer of the given queue, whose sync file exists.
      *
      * @param files         the files of the queue
-     * @param config        the configuration of the queue, with its layout
-     * @param errorListener the listener warned when syncing falls behind
+     * @param config        the configuration of the queue, with its layout and the lifecycle listener of the sync file
+     * @param errorListener the listener warned when syncing falls behind, also the error listener of the sync file
      */
     QueueSyncer(final QueueFiles files, final QueueConfig config, final ErrorListener errorListener) {
         this(files, config, errorListener, ROUND_LIMIT, System::nanoTime);
@@ -105,7 +105,8 @@ final class QueueSyncer implements Closeable, Describable {
         this.round = new Round(roundLimit);
         this.backlog = new Backlog(this, errorListener, nanoClock);
         this.mappings = new SyncMappings(files, config);
-        this.syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE);
+        this.syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE, config.lifecycleListener(),
+                errorListener);
         this.durableIndex = syncFile.persistedIndex();
     }
 

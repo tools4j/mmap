@@ -60,7 +60,7 @@ import static java.util.Objects.requireNonNull;
  * The visible durable index is on its own cache line, as readers poll it while the syncer writes the other values.
  * <p>
  * The file is {@linkplain #create(File) created} zero-filled with the queue, under the meta file's lock, before the meta
- * file is complete. An instance is the file {@linkplain #open(File, AccessMode) opened} through a fixed mapping it owns,
+ * file is complete. An instance is the file {@linkplain #open(File, AccessMode, LifecycleListener, ErrorListener) opened} through a fixed mapping it owns,
  * read-only or for writing; its methods are thread-safe, as the values are read with acquire semantics and raised with
  * compare-and-set.
  */
@@ -111,23 +111,6 @@ final class QueueSyncFile implements Closeable {
             throw new IllegalStateException("Invalid queue sync file of length " + length + ", expected " + LENGTH +
                     ": " + file);
         }
-    }
-
-    /**
-     * Opens the sync file of an existing queue, with the default listeners of its mapping.
-     *
-     * @param file       the sync file
-     * @param accessMode read-only, or read-write to raise the durable index and set the failed flag
-     * @return the opened sync file, to be closed by the caller
-     * @throws IllegalStateException if the file does not exist or does not have the sync file length
-     */
-    static QueueSyncFile open(final File file, final AccessMode accessMode) {
-        validate(file);
-        if (accessMode == AccessMode.READ_ONLY) {
-            return new QueueSyncFile(file, Mappings.fixedMapping(file, OpenMode.READ_ONLY, 0, LENGTH), null);
-        }
-        final FixedMutableMapping mutable = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0, LENGTH);
-        return new QueueSyncFile(file, mutable, mutable);
     }
 
     /**
