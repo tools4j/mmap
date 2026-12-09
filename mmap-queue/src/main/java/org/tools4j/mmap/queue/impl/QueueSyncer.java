@@ -26,10 +26,9 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
-import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
-import org.tools4j.mmap.mapping.api.FixedMutableMapping;
 import org.tools4j.mmap.mapping.api.Mappings;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
@@ -82,7 +81,7 @@ final class QueueSyncer implements Closeable, Describable {
     static final long WARNING_QUIET_PERIOD_NANOS = TimeUnit.SECONDS.toNanos(60);
 
     private final QueueFiles files;
-    private final FixedMutableMapping syncFile;
+    private final QueueSyncFile syncFile;
     private final SyncMappings mappings;
     private final Round round;
     private final Backlog backlog;
@@ -106,9 +105,8 @@ final class QueueSyncer implements Closeable, Describable {
         this.round = new Round(roundLimit);
         this.backlog = new Backlog(this, errorListener, nanoClock);
         this.mappings = new SyncMappings(files, config);
-        QueueSyncFile.validate(files.syncFile());
-        this.syncFile = Mappings.fixedMutableMapping(files.syncFile(), OpenMode.READ_WRITE, 0, QueueSyncFile.LENGTH);
-        this.durableIndex = QueueSyncFile.persistedIndex(syncFile.buffer());
+        this.syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE);
+        this.durableIndex = syncFile.persistedIndex();
     }
 
     /**
@@ -117,7 +115,7 @@ final class QueueSyncer implements Closeable, Describable {
      * @return the durable index, {@link Index#NULL} if no entry is durable
      */
     long durableIndex() {
-        return QueueSyncFile.visibleIndex(syncFile.buffer());
+        return syncFile.visibleIndex();
     }
 
     /**
@@ -131,12 +129,11 @@ final class QueueSyncer implements Closeable, Describable {
      */
     boolean sync() {
         validateNotClosed(this);
-        final MutableMemoryBuffer state = syncFile.buffer();
-        if (QueueSyncFile.failed(state)) {
+        if (syncFile.failed()) {
             throw new UncheckedIOException(new IOException("A sync of queue " + files.queueName() + " failed: " +
                     "its entries are synced no more until it is repaired"));
         }
-        durableIndex = Math.max(durableIndex, QueueSyncFile.persistedIndex(state));
+        durableIndex = Math.max(durableIndex, syncFile.persistedIndex());
         final DynamicMutableMapping header = mappings.header();
         if (header == null) {
             return false;
@@ -157,13 +154,13 @@ final class QueueSyncer implements Closeable, Describable {
             if (newFile) {
                 FileChannels.forceDirectory(files.headerFile().getAbsoluteFile().getParentFile());
             }
-            QueueSyncFile.persist(state, scanned.lastIndex());
+            syncFile.persist(scanned.lastIndex());
             syncFile.sync();
         } catch (final UncheckedIOException e) {
-            fail(state, e);
+            fail(e);
             throw e;
         }
-        QueueSyncFile.publish(state, scanned.lastIndex());
+        syncFile.publish(scanned.lastIndex());
         durableIndex = scanned.lastIndex();
         return scanned.capped();
     }
@@ -186,8 +183,8 @@ final class QueueSyncer implements Closeable, Describable {
         return result.end(false);
     }
 
-    private void fail(final MutableMemoryBuffer state, final UncheckedIOException failure) {
-        QueueSyncFile.markFailed(state);
+    private void fail(final UncheckedIOException failure) {
+        syncFile.markFailed();
         try {
             syncFile.sync();
         } catch (final RuntimeException e) {

@@ -28,8 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
-import org.tools4j.mmap.mapping.api.FixedMutableMapping;
-import org.tools4j.mmap.mapping.api.Mappings;
+import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Index;
@@ -263,10 +262,10 @@ class QueueSyncerTest {
             appender.append(new byte[8]);
             assertFalse(syncer.sync());
             assertEquals(0, syncer.durableIndex());
-            try (final FixedMutableMapping syncFile = Mappings.fixedMutableMapping(new QueueFiles(dir()).syncFile(),
-                    OpenMode.READ_WRITE, 0, QueueSyncFile.LENGTH)) {
-                QueueSyncFile.markFailed(syncFile.buffer());
-                assertTrue(QueueSyncFile.failed(syncFile.buffer()));
+            try (final QueueSyncFile syncFile = QueueSyncFile.open(new QueueFiles(dir()).syncFile(),
+                    AccessMode.READ_WRITE)) {
+                syncFile.markFailed();
+                assertTrue(syncFile.failed());
             }
             appender.append(new byte[8]);
             assertThrows(UncheckedIOException.class, syncer::sync);
@@ -327,9 +326,9 @@ class QueueSyncerTest {
     }
 
     private long persistedIndex() {
-        try (final FixedMutableMapping syncFile = Mappings.fixedMutableMapping(new QueueFiles(dir()).syncFile(),
-                OpenMode.READ_WRITE, 0, QueueSyncFile.LENGTH)) {
-            return QueueSyncFile.persistedIndex(syncFile.buffer());
+        try (final QueueSyncFile syncFile = QueueSyncFile.open(new QueueFiles(dir()).syncFile(),
+                AccessMode.READ_ONLY)) {
+            return syncFile.persistedIndex();
         }
     }
 }

@@ -23,13 +23,24 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.core.base.Closeable;
+import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.mapping.api.AccessMode;
+import org.tools4j.mmap.mapping.api.FixedMapping;
+import org.tools4j.mmap.mapping.api.FixedMutableMapping;
+import org.tools4j.mmap.mapping.api.Mappings;
+import org.tools4j.mmap.mapping.api.OpenMode;
+import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+
+import static java.util.Objects.requireNonNull;
 
 /**
  * The sync file of a queue whose {@linkplain org.tools4j.mmap.queue.config.QueueLayoutConfig#syncMode() sync mode} is
@@ -48,16 +59,31 @@ import java.io.RandomAccessFile;
  * </pre>
  * The visible durable index is on its own cache line, as readers poll it while the syncer writes the other values.
  * <p>
- * The file is created zero-filled with the queue, under the meta file's lock, before the meta file is complete.
+ * The file is {@linkplain #create(File) created} zero-filled with the queue, under the meta file's lock, before the meta
+ * file is complete. An instance is the file {@linkplain #open(File, AccessMode) opened} through a fixed mapping it owns,
+ * read-only or for writing; its methods are thread-safe, as the values are read with acquire semantics and raised with
+ * compare-and-set.
  */
-enum QueueSyncFile {
-    ;
+final class QueueSyncFile implements Closeable {
     static final int LENGTH = 128;
     private static final int PERSISTED_INDEX_OFFSET = 0;
     private static final int SYNC_COUNTER_OFFSET = 8;
     private static final int FLAGS_OFFSET = 40;
     private static final int VISIBLE_INDEX_OFFSET = 64;
     private static final int FAILED_FLAG = 1;
+
+    private final File file;
+    private final FixedMapping mapping;
+    private final MemoryBuffer buffer;
+    /** The mapping for writing, the same as {@link #mapping}; null if opened read-only */
+    private final FixedMutableMapping mutableMapping;
+
+    private QueueSyncFile(final File file, final FixedMapping mapping, final FixedMutableMapping mutableMapping) {
+        this.file = requireNonNull(file);
+        this.mapping = requireNonNull(mapping);
+        this.buffer = mapping.buffer();
+        this.mutableMapping = mutableMapping;
+    }
 
     /**
      * Creates the sync file zero-filled, replacing the file of an incomplete queue creation, and syncs it.
@@ -88,76 +114,161 @@ enum QueueSyncFile {
     }
 
     /**
+     * Opens the sync file of an existing queue, with the default listeners of its mapping.
+     *
+     * @param file       the sync file
+     * @param accessMode read-only, or read-write to raise the durable index and set the failed flag
+     * @return the opened sync file, to be closed by the caller
+     * @throws IllegalStateException if the file does not exist or does not have the sync file length
+     */
+    static QueueSyncFile open(final File file, final AccessMode accessMode) {
+        validate(file);
+        if (accessMode == AccessMode.READ_ONLY) {
+            return new QueueSyncFile(file, Mappings.fixedMapping(file, OpenMode.READ_ONLY, 0, LENGTH), null);
+        }
+        final FixedMutableMapping mutable = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0, LENGTH);
+        return new QueueSyncFile(file, mutable, mutable);
+    }
+
+    /**
+     * Opens the sync file of an existing queue.
+     *
+     * @param file              the sync file
+     * @param accessMode        read-only, or read-write to raise the durable index and set the failed flag
+     * @param lifecycleListener the lifecycle listener of the mapping
+     * @param errorListener     the error listener of the mapping
+     * @return the opened sync file, to be closed by the caller
+     * @throws IllegalStateException if the file does not exist or does not have the sync file length
+     */
+    static QueueSyncFile open(final File file,
+                              final AccessMode accessMode,
+                              final LifecycleListener lifecycleListener,
+                              final ErrorListener errorListener) {
+        validate(file);
+        if (accessMode == AccessMode.READ_ONLY) {
+            return new QueueSyncFile(file, Mappings.fixedMapping(file, OpenMode.READ_ONLY, 0, LENGTH,
+                    lifecycleListener, errorListener), null);
+        }
+        final FixedMutableMapping mutable = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0, LENGTH,
+                lifecycleListener, errorListener);
+        return new QueueSyncFile(file, mutable, mutable);
+    }
+
+    /**
      * Returns the persisted durable index, up to which entries are on disk.
      *
-     * @param buffer the buffer of the mapped sync file
-     * @return the persisted durable index, {@link org.tools4j.mmap.queue.api.Index#NULL Index.NULL} if no entry is
-     *         durable
+     * @return the persisted durable index, {@link Index#NULL} if no entry is durable
      */
-    static long persistedIndex(final MemoryBuffer buffer) {
+    long persistedIndex() {
         return buffer.getLongAcquire(PERSISTED_INDEX_OFFSET) - 1;
     }
 
     /**
      * Returns the visible durable index, the persisted durable index once the sync file itself is on disk.
      *
-     * @param buffer the buffer of the mapped sync file
-     * @return the visible durable index, {@link org.tools4j.mmap.queue.api.Index#NULL Index.NULL} if no entry is
-     *         durable
+     * @return the visible durable index, {@link Index#NULL} if no entry is durable
      */
-    static long visibleIndex(final MemoryBuffer buffer) {
+    long visibleIndex() {
         return buffer.getLongAcquire(VISIBLE_INDEX_OFFSET) - 1;
     }
 
     /**
-     * Raises the persisted durable index to the given index unless it is higher already, and counts the sync; to be
-     * invoked once the entries up to the index are on disk, and followed by syncing the sync file.
+     * Returns whether a sync failed, in any process, since the queue was created or last repaired.
      *
-     * @param buffer the buffer of the mapped sync file
-     * @param index  the index up to which entries are on disk
+     * @return true if a sync failed
      */
-    static void persist(final MutableMemoryBuffer buffer, final long index) {
-        raise(buffer, PERSISTED_INDEX_OFFSET, index + 1);
-        buffer.getAndAddLong(SYNC_COUNTER_OFFSET, 1);
+    boolean failed() {
+        return (buffer.getIntAcquire(FLAGS_OFFSET) & FAILED_FLAG) != 0;
+    }
+
+    /**
+     * Raises the persisted durable index to the given index unless it is higher already, and counts the sync; to be
+     * invoked once the entries up to the index are on disk, and followed by {@linkplain #sync() syncing} the sync file.
+     *
+     * @param index the index up to which entries are on disk
+     * @throws IllegalStateException if the file was opened read-only
+     */
+    void persist(final long index) {
+        final MutableMemoryBuffer writable = writableBuffer();
+        raise(writable, PERSISTED_INDEX_OFFSET, index + 1);
+        writable.getAndAddLong(SYNC_COUNTER_OFFSET, 1);
     }
 
     /**
      * Raises the visible durable index to the given index unless it is higher already; to be invoked once the sync file
      * with the persisted index is on disk.
      *
-     * @param buffer the buffer of the mapped sync file
-     * @param index  the persisted durable index
+     * @param index the persisted durable index
+     * @throws IllegalStateException if the file was opened read-only
      */
-    static void publish(final MutableMemoryBuffer buffer, final long index) {
-        raise(buffer, VISIBLE_INDEX_OFFSET, index + 1);
+    void publish(final long index) {
+        raise(writableBuffer(), VISIBLE_INDEX_OFFSET, index + 1);
     }
 
-    private static void raise(final MutableMemoryBuffer buffer, final int offset, final long value) {
-        long current;
-        do {
-            current = buffer.getLongVolatile(offset);
-        } while (current < value && !buffer.compareAndSetLong(offset, current, value));
-    }
-
-    /**
-     * Returns whether a sync failed, in any process, since the queue was created or last repaired.
-     *
-     * @param buffer the buffer of the mapped sync file
-     * @return true if a sync failed
-     */
-    static boolean failed(final MemoryBuffer buffer) {
-        return (buffer.getIntAcquire(FLAGS_OFFSET) & FAILED_FLAG) != 0;
+    private static void raise(final MutableMemoryBuffer writable, final int offset, final long value) {
+        //NOTE: opaque suffices, the CAS checks the value read
+        long current = writable.getLongOpaque(offset);
+        while (current < value) {
+            final long witness = writable.compareAndExchangeLong(offset, current, value);
+            if (witness == current) {
+                return;
+            }
+            current = witness;
+        }
     }
 
     /**
      * Sets the failed flag, which stops every syncer of the queue from raising the durable index.
      *
-     * @param buffer the buffer of the mapped sync file
+     * @throws IllegalStateException if the file was opened read-only
      */
-    static void markFailed(final MutableMemoryBuffer buffer) {
-        int flags;
-        do {
-            flags = buffer.getIntVolatile(FLAGS_OFFSET);
-        } while ((flags & FAILED_FLAG) == 0 && !buffer.compareAndSetInt(FLAGS_OFFSET, flags, flags | FAILED_FLAG));
+    void markFailed() {
+        //TODO use an atomic or (getAndBitwiseOr) once MutableMemoryBuffer supports it
+        final MutableMemoryBuffer writable = writableBuffer();
+        //NOTE: opaque suffices, the CAS checks the value read
+        int flags = writable.getIntOpaque(FLAGS_OFFSET);
+        while ((flags & FAILED_FLAG) == 0) {
+            final int witness = writable.compareAndExchangeInt(FLAGS_OFFSET, flags, flags | FAILED_FLAG);
+            if (witness == flags) {
+                return;
+            }
+            flags = witness;
+        }
+    }
+
+    /**
+     * Syncs the sync file to disk.
+     *
+     * @throws java.io.UncheckedIOException if syncing fails
+     * @throws IllegalStateException        if the file was opened read-only
+     */
+    void sync() {
+        writableMapping().sync();
+    }
+
+    private MutableMemoryBuffer writableBuffer() {
+        return writableMapping().buffer();
+    }
+
+    private FixedMutableMapping writableMapping() {
+        if (mutableMapping == null) {
+            throw new IllegalStateException("Queue sync file is opened read-only: " + file);
+        }
+        return mutableMapping;
+    }
+
+    @Override
+    public boolean isClosed() {
+        return mapping.isClosed();
+    }
+
+    @Override
+    public void close() {
+        mapping.close();
+    }
+
+    @Override
+    public String toString() {
+        return "QueueSyncFile:file=" + file + "|closed=" + isClosed();
     }
 }
