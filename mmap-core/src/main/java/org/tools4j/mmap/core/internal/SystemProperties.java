@@ -160,7 +160,15 @@ public enum SystemProperties {
         return nanos + "ns";
     }
 
-    private static long parseDurationNanos(final String value) {
+    /**
+     * Parses a duration as {@link #durationNanosProperty(String, LongConsumer, long)} does: a whole number with one of
+     * the units {@code ns}, {@code us}, {@code ms} or {@code s}, for instance {@code 10ms}, or zero without unit.
+     *
+     * @param value the duration with unit, or {@code 0}
+     * @return the duration in nanoseconds
+     * @throws IllegalArgumentException if the value is not a duration with unit
+     */
+    public static long parseDurationNanos(final String value) {
         if ("0".equals(value)) {
             return 0;
         }
