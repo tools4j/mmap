@@ -43,6 +43,8 @@ the latency percentiles of each receiver are printed after the first million (wa
 | `--reader poller\|iterator`     | mmap only: receivers use a poller or continuous iterator     | `poller`           |
 | `--prefill <mode>`              | mmap only: prefill `none`, `header`, `payload` or `both`     | `none`             |
 | `--checksums <mode>`            | mmap only: store a checksum per message, `on`, `off`, `auto` | `auto`, on on disk |
+| `--sync <mode>`                 | mmap only: sync messages to disk, `on`, `off`, `auto`        | `auto`, on on disk |
+| `--sync-interval <time>`        | mmap only: background sync interval, e.g. `10ms`; `0` syncs only when senders close | `0` |
 
 Run `--help` for all options. Other mmap settings can be passed as system properties (see `QueueConfigurations`), e.g.
 `java -Dmmap.queue.pollerHeaderRegionCacheSize=4 -jar mmap-perf/build/install/mmap-perf/lib/mmap-perf.jar --queue mmap`.

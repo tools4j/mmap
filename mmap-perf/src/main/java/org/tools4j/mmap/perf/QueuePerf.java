@@ -224,6 +224,13 @@ public enum QueuePerf {
         if (options.checksums() != null) {
             config.checksumMode(options.checksums());
         }
+        if (options.sync() != null) {
+            config.syncMode(options.sync());
+        }
+        if (options.syncInterval() != PerfOptions.DEFAULT_SYNC_INTERVAL) {
+            config.durabilityConfig(durability -> durability.syncInterval(options.syncInterval(),
+                    TimeUnit.NANOSECONDS));
+        }
         return new MmapPerfQueue(dir, config.toImmutableQueueConfig(), options.reader());
     }
 

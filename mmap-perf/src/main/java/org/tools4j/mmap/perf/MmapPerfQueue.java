@@ -43,6 +43,7 @@ import java.io.File;
 import java.util.Iterator;
 
 import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
 
 /**
  * {@link PerfQueue} for an mmap {@link Queue}, writing through an {@link Appender} and reading through a
@@ -87,6 +88,8 @@ public final class MmapPerfQueue implements PerfQueue {
                 "continuous iterator").append('\n');
         ConfigPrinter.describeConfig(config, sb);
         sb.append("sync                  : ").append(queue.layout().syncMode()).append('\n');
+        sb.append("syncInterval          : ").append(formatDurationNanos(queue.durability().syncIntervalNanos()))
+                .append('\n');
         sb.append("checksums             : ").append(queue.layout().checksumMode()).append('\n');
     }
 
