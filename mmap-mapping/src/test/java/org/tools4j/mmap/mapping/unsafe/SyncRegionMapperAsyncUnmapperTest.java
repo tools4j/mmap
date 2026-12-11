@@ -61,6 +61,7 @@ class SyncRegionMapperAsyncUnmapperTest {
         final AsyncRuntime asyncRuntime = mock(AsyncRuntime.class);
         final List<Recurring> recurring = new ArrayList<>();
         doAnswer(invocation -> recurring.add(invocation.getArgument(0))).when(asyncRuntime).register(any());
+        when(asyncRuntime.isRunning()).thenReturn(true);
         final RegionMapper regionMapper = new SyncRegionMapperAsyncUnmapper(asyncRuntime, fileMapper, REGION_METRICS,
                 32);
         assertEquals(data.address(), regionMapper.map(0, MAP_OR_CREATE));

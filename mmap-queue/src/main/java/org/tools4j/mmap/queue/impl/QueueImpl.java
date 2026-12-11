@@ -85,9 +85,8 @@ public final class QueueImpl implements Queue, Describable {
         this.effectiveConfig = new AtomicReference<>(openQueue(openMode));
 
         final Supplier<QueueConfig> effectiveConfigSupplier = this::effectiveConfig;
-        this.durability = new DurabilityImpl(files, openMode.accessMode(),
-                config.durabilityConfig().syncIntervalNanos(), effectiveConfigSupplier,
-                config.durabilityConfig().syncerRuntimeSupplier(), lifecycleListener, errorListener);
+        this.durability = new DurabilityImpl(files, openMode.accessMode(), config.durabilityConfig(),
+                effectiveConfigSupplier, lifecycleListener, errorListener);
         this.pollerFactory = factory((pollerConfig, onClose) -> new PollerImpl(
                 queueNameIfNotClosed(),
                 ReaderMappings.create(files, openMode, effectiveConfigSupplier, pollerConfig),

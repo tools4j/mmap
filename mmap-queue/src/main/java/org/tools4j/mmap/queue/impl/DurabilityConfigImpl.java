@@ -30,22 +30,27 @@ import java.util.function.Supplier;
 
 import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
 import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
 
 public record DurabilityConfigImpl(long syncIntervalNanos,
-                                   Supplier<? extends AsyncRuntime> syncerRuntimeSupplier) implements DurabilityConfig {
+                                   Supplier<? extends AsyncRuntime> syncerRuntimeSupplier,
+                                   long closeTimeoutNanos) implements DurabilityConfig {
     public DurabilityConfigImpl() {
         this(DURABILITY_CONFIG_DEFAULTS);
     }
 
     public DurabilityConfigImpl(final DurabilityConfig config) {
-        this(config.syncIntervalNanos(), config.syncerRuntimeSupplier());
+        this(config.syncIntervalNanos(), config.syncerRuntimeSupplier(), config.closeTimeoutNanos());
     }
 
     public DurabilityConfigImpl(final long syncIntervalNanos,
-                                final Supplier<? extends AsyncRuntime> syncerRuntimeSupplier) {
+                                final Supplier<? extends AsyncRuntime> syncerRuntimeSupplier,
+                                final long closeTimeoutNanos) {
+        validateCloseTimeout(closeTimeoutNanos);
         this.syncIntervalNanos = syncIntervalNanos;
         this.syncerRuntimeSupplier = requireNonNull(syncerRuntimeSupplier);
+        this.closeTimeoutNanos = closeTimeoutNanos;
     }
 
     @Override
@@ -57,6 +62,7 @@ public record DurabilityConfigImpl(long syncIntervalNanos,
     public String toString() {
         return "DurabilityConfigImpl" +
                 ":syncInterval=" + formatDurationNanos(syncIntervalNanos) +
-                "|syncerRuntimeSupplier=" + syncerRuntimeSupplier;
+                "|syncerRuntimeSupplier=" + syncerRuntimeSupplier +
+                "|closeTimeout=" + formatDurationNanos(closeTimeoutNanos);
     }
 }

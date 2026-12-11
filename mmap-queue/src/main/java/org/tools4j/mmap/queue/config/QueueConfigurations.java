@@ -230,6 +230,17 @@ public enum QueueConfigurations {
      */
     public static final long SYNC_INTERVAL_DEFAULT = 0;
     /**
+     * Name of the system property to override the default {@linkplain DurabilityConfig#closeTimeoutNanos() close
+     * timeout} of syncing, a whole number with one of the units {@code ns}, {@code us}, {@code ms} or {@code s}, for
+     * instance {@code 10s}.
+     */
+    public static final String SYNC_CLOSE_TIMEOUT_PROPERTY = "mmap.queue.syncCloseTimeout";
+    /**
+     * The default {@linkplain DurabilityConfig#closeTimeoutNanos() close timeout} of syncing in nanoseconds, 10
+     * seconds, used if system property {@value #SYNC_CLOSE_TIMEOUT_PROPERTY} is not set.
+     */
+    public static final long SYNC_CLOSE_TIMEOUT_DEFAULT = 10_000_000_000L;
+    /**
      * Name of the system property to override the idler of syncer runtimes created by default, with the name of an
      * {@link IdleMode} such as {@code BUSY_SPIN} or {@code BACKOFF}, or the class name of an {@link Idler} (with a
      * public no-arg constructor).
@@ -755,6 +766,18 @@ public enum QueueConfigurations {
     public static long defaultSyncIntervalNanos() {
         return durationNanosProperty(SYNC_INTERVAL_PROPERTY, QueueValidations::validateSyncInterval,
                 SYNC_INTERVAL_DEFAULT);
+    }
+
+    /**
+     * Returns the default {@linkplain DurabilityConfig#closeTimeoutNanos() close timeout} of syncing.
+     *
+     * @return the close timeout in nanoseconds given by system property {@value #SYNC_CLOSE_TIMEOUT_PROPERTY} if set,
+     *         and {@link #SYNC_CLOSE_TIMEOUT_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a duration with unit, or not positive
+     */
+    public static long defaultSyncCloseTimeoutNanos() {
+        return durationNanosProperty(SYNC_CLOSE_TIMEOUT_PROPERTY, MappingValidations::validateCloseTimeout,
+                SYNC_CLOSE_TIMEOUT_DEFAULT);
     }
 
     /**

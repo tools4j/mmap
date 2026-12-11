@@ -31,15 +31,19 @@ import org.tools4j.mmap.mapping.config.AsyncMappingConfigurator;
 import org.tools4j.mmap.mapping.config.SharingPolicy;
 
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
+import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappingCloseTimeoutNanos;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultAheadMappingCacheSize;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappingRuntimeIdler;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappingRuntimeSupplier;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappingRuntimeThreadFactory;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultRegionsToMapAhead;
 import static org.tools4j.mmap.mapping.impl.AsyncMappingConfigDefaults.ASYNC_MAPPING_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateAheadMappingCacheSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateRegionsToMapAhead;
 
@@ -47,6 +51,7 @@ public class AsyncMappingConfiguratorImpl implements AsyncMappingConfigurator {
 
     private final AsyncMappingConfig defaults;
     private int regionsToMapAhead;
+    private long closeTimeoutNanos;
     private int aheadMappingCacheSize;
     private Supplier<? extends AsyncRuntime> mappingRuntimeSupplier;
     //set only by mappingRuntimeUsing(..), combined into the runtime supplier, null for the system default
@@ -67,6 +72,7 @@ public class AsyncMappingConfiguratorImpl implements AsyncMappingConfigurator {
         regionsToMapAhead = 0;
         aheadMappingCacheSize = -1;
         mappingRuntimeSupplier = null;
+        closeTimeoutNanos = 0;
         newRuntimeIdler = null;
         newRuntimeThreadFactory = null;
         return this;
@@ -163,10 +169,30 @@ public class AsyncMappingConfiguratorImpl implements AsyncMappingConfigurator {
     }
 
     @Override
+    public long closeTimeoutNanos() {
+        if (closeTimeoutNanos <= 0) {
+            closeTimeoutNanos = defaults.closeTimeoutNanos();
+        }
+        if (closeTimeoutNanos <= 0) {
+            closeTimeoutNanos = defaultMappingCloseTimeoutNanos();
+        }
+        return closeTimeoutNanos;
+    }
+
+    @Override
+    public AsyncMappingConfigurator closeTimeout(final long timeout, final TimeUnit unit) {
+        final long nanos = unit.toNanos(timeout);
+        validateCloseTimeout(nanos);
+        this.closeTimeoutNanos = nanos;
+        return this;
+    }
+
+    @Override
     public String toString() {
         return "AsyncMappingConfiguratorImpl" +
                 ":regionsToMapAhead=" + regionsToMapAhead +
                 "|aheadMappingCacheSize=" + aheadMappingCacheSize +
+                "|closeTimeout=" + (closeTimeoutNanos <= 0 ? "unset" : formatDurationNanos(closeTimeoutNanos)) +
                 "|defaults=" + defaults;
     }
 }

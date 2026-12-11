@@ -29,6 +29,7 @@ import org.tools4j.mmap.queue.config.DurabilityConfig;
 import java.util.function.Supplier;
 
 import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncCloseTimeoutNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncIntervalNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncerRuntimeSupplier;
 
@@ -46,6 +47,11 @@ public enum DurabilityConfigDefaults implements DurabilityConfig {
     }
 
     @Override
+    public long closeTimeoutNanos() {
+        return defaultSyncCloseTimeoutNanos();
+    }
+
+    @Override
     public DurabilityConfig toImmutableDurabilityConfig() {
         return new DurabilityConfigImpl(this);
     }
@@ -54,6 +60,7 @@ public enum DurabilityConfigDefaults implements DurabilityConfig {
     public String toString() {
         return "DurabilityConfigDefaults" +
                 ":syncInterval=" + formatDurationNanos(syncIntervalNanos()) +
-                "|syncerRuntimeSupplier=" + syncerRuntimeSupplier();
+                "|syncerRuntimeSupplier=" + syncerRuntimeSupplier() +
+                "|closeTimeout=" + formatDurationNanos(closeTimeoutNanos());
     }
 }

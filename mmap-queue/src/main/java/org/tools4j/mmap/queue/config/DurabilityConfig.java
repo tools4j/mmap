@@ -54,6 +54,15 @@ public interface DurabilityConfig {
     Supplier<? extends AsyncRuntime> syncerRuntimeSupplier();
 
     /**
+     * Returns the close timeout: the time closing the queue waits for the final sync of the entries appended through
+     * it. The final sync runs during the first four fifths of the timeout, then it is abandoned after the current
+     * round; timeouts are reported to the error listener of the queue, as entries may not be durable then.
+     *
+     * @return the close timeout in nanoseconds, positive
+     */
+    long closeTimeoutNanos();
+
+    /**
      * Returns an immutable snapshot of this configuration, or this configuration itself if it is immutable already.
      *
      * @return an immutable durability configuration with the values of this configuration

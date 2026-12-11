@@ -34,6 +34,8 @@ import java.util.function.Supplier;
 
 import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
 import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncCloseTimeoutNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncIntervalNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncerRuntimeSupplier;
 import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
@@ -43,6 +45,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     private final DurabilityConfig defaults;
     private long syncIntervalNanos;
     private Supplier<? extends AsyncRuntime> syncerRuntimeSupplier;
+    private long closeTimeoutNanos;
 
     public DurabilityConfiguratorImpl() {
         this(DURABILITY_CONFIG_DEFAULTS);
@@ -57,6 +60,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     public DurabilityConfigurator reset() {
         syncIntervalNanos = -1;
         syncerRuntimeSupplier = null;
+        closeTimeoutNanos = 0;
         return this;
     }
 
@@ -114,6 +118,25 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     }
 
     @Override
+    public long closeTimeoutNanos() {
+        if (closeTimeoutNanos <= 0) {
+            closeTimeoutNanos = defaults.closeTimeoutNanos();
+        }
+        if (closeTimeoutNanos <= 0) {
+            closeTimeoutNanos = defaultSyncCloseTimeoutNanos();
+        }
+        return closeTimeoutNanos;
+    }
+
+    @Override
+    public DurabilityConfigurator closeTimeout(final long timeout, final TimeUnit unit) {
+        final long nanos = unit.toNanos(timeout);
+        validateCloseTimeout(nanos);
+        this.closeTimeoutNanos = nanos;
+        return this;
+    }
+
+    @Override
     public DurabilityConfig toImmutableDurabilityConfig() {
         return new DurabilityConfigImpl(this);
     }
@@ -123,6 +146,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
         return "DurabilityConfiguratorImpl" +
                 ":syncInterval=" + (syncIntervalNanos < 0 ? "unset" : formatDurationNanos(syncIntervalNanos)) +
                 "|syncerRuntimeSupplier=" + syncerRuntimeSupplier +
+                "|closeTimeout=" + (closeTimeoutNanos <= 0 ? "unset" : formatDurationNanos(closeTimeoutNanos)) +
                 "|defaults=" + defaults;
     }
 }

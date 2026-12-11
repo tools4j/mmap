@@ -32,10 +32,12 @@ import org.tools4j.mmap.core.internal.SystemProperties;
 import org.tools4j.mmap.core.idle.Idler;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
-import org.tools4j.mmap.mapping.api.AsyncRuntime.Recurring;
+import org.tools4j.mmap.mapping.impl.RecurringRunner;
+import org.tools4j.mmap.mapping.impl.RecurringRunner.StoppableRecurring;
 import org.tools4j.mmap.queue.api.Durability;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.SyncState;
+import org.tools4j.mmap.queue.config.DurabilityConfig;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
@@ -57,8 +59,8 @@ import static org.tools4j.mmap.core.internal.CacheLines.CACHE_LINE_LENGTH;
  * started on creation of the durability if the queue instance syncs at an interval, else by the first request or by
  * {@link #startSyncing()}, and aborts after an error, until a new task is started by {@link #startSyncing()}.
  * <p>
- * Closing is not part of the API: the queue closes its durability through the {@linkplain #closer() closer}, which hands
- * the task a final sync of all entries appended so far, waits until it is done, then closes the sync file.
+ * Closing is not part of the API: the queue closes its durability through the {@linkplain #closer() closer}, which stops
+ * the task within the close timeout, after a final sync up to the requested index, then closes the sync file.
  */
 final class DurabilityImpl implements Durability, Describable {
     private static final int PADDING = CACHE_LINE_LENGTH / Long.BYTES;
@@ -69,6 +71,7 @@ final class DurabilityImpl implements Durability, Describable {
     private final long syncIntervalNanos;
     private final Supplier<? extends QueueConfig> config;
     private final Supplier<? extends AsyncRuntime> syncerRuntimeSupplier;
+    private final long closeTimeoutNanos;
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
     private final AtomicReference<QueueSyncFile> syncFile = new AtomicReference<>();
@@ -84,10 +87,10 @@ final class DurabilityImpl implements Durability, Describable {
      *
      * @param files                 the files of the queue
      * @param accessMode            the access mode of the queue instance, read-write if it can append
-     * @param syncIntervalNanos     the sync interval, zero to sync on request only
+     * @param durabilityConfig      the durability configuration with sync interval, syncer runtime supplier, invoked
+     *                              when syncing starts or restarts, and close timeout
      * @param config                the config in effect, with the queue layout; returning null until the queue
      *                              exists, which a queue instance that can append never does
-     * @param syncerRuntimeSupplier supplies the runtime of the sync task, invoked when syncing starts or restarts
      * @param lifecycleListener     the listener of the sync file mappings
      * @param errorListener         the listener notified about errors aborting the sync task, and warned when syncing
      *                              falls behind
@@ -95,16 +98,16 @@ final class DurabilityImpl implements Durability, Describable {
      */
     DurabilityImpl(final QueueFiles files,
                    final AccessMode accessMode,
-                   final long syncIntervalNanos,
+                   final DurabilityConfig durabilityConfig,
                    final Supplier<? extends QueueConfig> config,
-                   final Supplier<? extends AsyncRuntime> syncerRuntimeSupplier,
                    final LifecycleListener lifecycleListener,
                    final ErrorListener errorListener) {
         this.files = requireNonNull(files);
         this.accessMode = requireNonNull(accessMode);
-        this.syncIntervalNanos = syncIntervalNanos;
+        this.syncIntervalNanos = durabilityConfig.syncIntervalNanos();
+        this.syncerRuntimeSupplier = requireNonNull(durabilityConfig.syncerRuntimeSupplier());
+        this.closeTimeoutNanos = durabilityConfig.closeTimeoutNanos();
         this.config = requireNonNull(config);
-        this.syncerRuntimeSupplier = requireNonNull(syncerRuntimeSupplier);
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.errorListener = requireNonNull(errorListener);
         this.requested.set(REQUESTED_INDEX, Index.NULL);
@@ -121,8 +124,9 @@ final class DurabilityImpl implements Durability, Describable {
     }
 
     /**
-     * Returns the closer of this durability, for the queue only: closing hands the sync task a final sync of all
-     * entries appended so far, waits until it is done, backing off, and closes the sync file.
+     * Returns the closer of this durability, for the queue only, after closing its appenders: closing stops the sync
+     * task within the close timeout, after a final sync up to the requested index, which covers the entries of the
+     * appenders closed, and closes the sync file.
      *
      * @return the closer
      */
@@ -327,7 +331,7 @@ final class DurabilityImpl implements Durability, Describable {
 
     private Object syncTaskState() {
         final SyncTask current = task.get();
-        return current == null ? "NOT_STARTED" : current.state.get();
+        return current == null ? "NOT_STARTED" : current.state();
     }
 
     @Override
@@ -363,30 +367,28 @@ final class DurabilityImpl implements Durability, Describable {
      * The task syncing the entries on the syncer runtime, in rounds when entries are requested and at the sync
      * interval, back to back while rounds are capped.
      * <p>
-     * A task is created RUNNING by {@link #start(DurabilityImpl, SyncTask)}, which publishes it in place of the
-     * expected task and only then gets the runtime and registers, so that threads racing to start syncing ask the
-     * runtime supplier only once. Its state is the synchronization point: {@link #close()} moves it from RUNNING to
-     * CLOSE_REQUESTED and waits for the task to finish, a final sync on the runtime thread, which moves it to CLOSED.
-     * A task aborting after an error, or failing to register, records the error, deregisters and moves to CLOSED
-     * too. The syncer and the round fields are used by the runtime thread only,
-     * or by the closing thread once the runtime has stopped.
+     * A task is created by {@link #start(DurabilityImpl, SyncTask)}, which publishes it in place of the expected task
+     * and only then gets the runtime and starts running it, so that threads racing to start syncing ask the runtime
+     * supplier only once. Its {@link RecurringRunner} stops it within the close timeout, the task running the final
+     * rounds up to the requested index while stopping gracefully, then closing the syncer; the runner also aborts it
+     * after an error. The syncer and the round fields are used by the runtime thread only, or by the closing thread
+     * once the runtime has stopped.
      */
-    private final class SyncTask implements Recurring {
-        private enum State {RUNNING, CLOSE_REQUESTED, CLOSED}
-        private final AtomicReference<State> state = new AtomicReference<>(State.RUNNING);
-        /** Assigned before registering, which publishes it to the runtime thread */
-        private volatile AsyncRuntime runtime;
-        /** The error that aborted the task, written before it moves to CLOSED; null unless aborted */
-        private volatile Throwable failure;
+    private final class SyncTask implements StoppableRecurring {
+        /** Assigned once the task runs; null until then, or if starting to run it failed */
+        private volatile RecurringRunner runner;
+        /** The error of starting to run the task, null unless that failed */
+        private volatile Throwable startFailure;
         private QueueSyncer syncer;
         private boolean capped;
+        private boolean finalRoundRun;
         private long lastRoundNanos;
 
         private SyncTask() {}
 
         /**
          * Starts a new task in place of the expected one, null if syncing has not started, or the aborted task; does
-         * nothing if another thread started a task first. Allocates the task, and the registration with the runtime.
+         * nothing if another thread started a task first. Allocates the task, its runner and registration.
          *
          * @param owner    the durability whose task is started
          * @param expected the current task, null or aborted
@@ -395,18 +397,16 @@ final class DurabilityImpl implements Durability, Describable {
         static void start(final DurabilityImpl owner, final SyncTask expected) {
             final SyncTask created = owner.new SyncTask();
             if (owner.task.compareAndSet(expected, created)) {
-                created.register();
+                created.run();
             }
         }
 
-        private void register() {
+        private void run() {
             try {
-                final AsyncRuntime syncerRuntime = syncerRuntimeSupplier.get();
-                runtime = syncerRuntime;
-                syncerRuntime.register(this);
+                runner = RecurringRunner.start(syncerRuntimeSupplier.get(), this, closeTimeoutNanos, true,
+                        DurabilityImpl.this, errorListener);
             } catch (final Throwable t) {
-                failure = t;
-                state.set(State.CLOSED);
+                startFailure = t;
                 throw t;
             }
         }
@@ -416,7 +416,8 @@ final class DurabilityImpl implements Durability, Describable {
          * task registers only after the aborted one deregistered
          */
         Throwable abortedBy() {
-            return state.get() == State.CLOSED ? failure : null;
+            final RecurringRunner current = runner;
+            return current == null ? startFailure : current.failure();
         }
 
         boolean aborted() {
@@ -425,19 +426,7 @@ final class DurabilityImpl implements Durability, Describable {
 
         @Override
         public int execute() {
-            final State current = state.get();
-            if (current == State.RUNNING) {
-                try {
-                    return due() ? round() : 0;
-                } catch (final Throwable t) {
-                    //NOTE: also errors, which would otherwise end the runtime thread, shared by default
-                    abort(t);
-                }
-            }
-            if (current == State.CLOSE_REQUESTED) {
-                finish();
-            }
-            return 0;
+            return due() ? round() : 0;
         }
 
         /**
@@ -458,25 +447,29 @@ final class DurabilityImpl implements Durability, Describable {
             return capped ? 1 : 0;
         }
 
-        private void abort(final Throwable cause) {
-            failure = cause;
-            errorListener.onError(DurabilityImpl.this, "Syncing was aborted after an error", cause);
-            stop();
+        /**
+         * Runs a final round if the requested index is not durable yet: the first one, then one more as long as the
+         * last was capped. The requested index bounds the final rounds, as other queue instances may keep appending;
+         * it covers the entries of the appenders of this queue instance, which request their entries to be synced
+         * when the queue closes them.
+         */
+        @Override
+        public boolean finish() {
+            if ((!finalRoundRun || capped) && requestedIndex() > syncer().durableIndex()) {
+                finalRoundRun = true;
+                round();
+                return false;
+            }
+            return true;
         }
 
-        /** Syncs all entries appended so far, unless the task was aborted, then stops */
-        private void finish() {
-            try {
-                if (failure == null) {
-                    final QueueSyncer finalSyncer = syncer();
-                    while (finalSyncer.sync()) {
-                        //next round right away, until the last committed entry
-                    }
-                }
-            } catch (final Throwable t) {
-                errorListener.onError(DurabilityImpl.this, "Final sync on close failed", t);
-            } finally {
-                stop();
+        /** Closes the syncer */
+        @Override
+        public void terminate() {
+            if (syncer != null) {
+                final QueueSyncer closing = syncer;
+                syncer = null;
+                closing.close();
             }
         }
 
@@ -487,44 +480,31 @@ final class DurabilityImpl implements Durability, Describable {
             return syncer;
         }
 
-        /** Closes the syncer and deregisters, before moving to CLOSED, also if closing the syncer throws */
-        private void stop() {
-            try {
-                if (syncer != null) {
-                    final QueueSyncer closing = syncer;
-                    syncer = null;
-                    closing.close();
-                }
-            } finally {
-                try {
-                    runtime.deregister(this);
-                } finally {
-                    state.set(State.CLOSED);
-                }
+        /**
+         * Stops the task within the close timeout, after a final sync up to the requested index unless it aborted,
+         * waiting with a back-off; if the runtime has stopped, the final sync runs on the calling thread.
+         */
+        void close() {
+            //NOTE: runner is null only if starting to run the task failed, or if a start races the close, which the
+            //      queue's close contract rules out
+            final RecurringRunner current = runner;
+            if (current != null) {
+                current.stop();
             }
         }
 
-        /**
-         * Hands the task a final sync unless it aborted, and waits until it is done, backing off; if the runtime has
-         * stopped meanwhile, the final sync runs on the calling thread.
-         */
-        void close() {
-            if (!state.compareAndSet(State.RUNNING, State.CLOSE_REQUESTED)) {
-                return;
+        /** Returns the runner describing the state of the task, or why it is not running */
+        Object state() {
+            final RecurringRunner current = runner;
+            if (current != null) {
+                return current;
             }
-            //NOTE: backing off rather than spinning, as the final sync takes milliseconds, up to seconds with a backlog,
-            //      and a spinning thread would compete with the syncer for a core; closing is not latency-critical
-            final Idler idler = Idler.backoff();
-            int idleCount = 0;
-            while (state.get() != State.CLOSED) {
-                final AsyncRuntime syncerRuntime = runtime;
-                //NOTE: the runtime sets its stopped state after its last execute, so CLOSED is visible if it finished
-                if (syncerRuntime != null && !syncerRuntime.isRunning() && state.get() != State.CLOSED) {
-                    finish();
-                    return;
-                }
-                idleCount = idler.idle(idleCount);
-            }
+            return startFailure != null ? "START_FAILED" : "STARTING";
+        }
+
+        @Override
+        public String toString() {
+            return "SyncTask";
         }
     }
 }

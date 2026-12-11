@@ -23,7 +23,9 @@
  */
 package org.tools4j.mmap.mapping.unsafe;
 
+import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.config.CoreConfigurations;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
@@ -58,16 +60,16 @@ public enum RegionMappers {
 
     /**
      * Creates a region mapper for the given file mapper with region size, overlap size, mapping strategy and
-     * lifecycle listener from the given mapping configuration.
+     * listeners from the given mapping configuration.
      *
      * @param fileMapper the file mapper to map and unmap regions of
-     * @param config     the mapping configuration with region size, overlap size, mapping strategy and lifecycle
-     *                   listener
+     * @param config     the mapping configuration with region size, overlap size, mapping strategy and listeners
      * @return a new region mapper
      */
     public static RegionMapper create(final FileMapper fileMapper, final MappingConfig config) {
         final RegionMetrics regionMetrics = new RegionMetricsImpl(config.regionSize(), config.overlapSize());
-        return create(fileMapper, regionMetrics, config.mappingStrategy(), config.lifecycleListener());
+        return create(fileMapper, regionMetrics, config.mappingStrategy(), config.lifecycleListener(),
+                config.errorListener());
     }
 
     /**
@@ -83,6 +85,24 @@ public enum RegionMappers {
                                       final RegionMetrics regionMetrics,
                                       final MappingStrategyConfig config,
                                       final LifecycleListener lifecycleListener) {
+        return create(fileMapper, regionMetrics, config, lifecycleListener, CoreConfigurations.defaultErrorListener());
+    }
+
+    /**
+     * Creates a region mapper for the given file mapper, region metrics and mapping strategy.
+     *
+     * @param fileMapper        the file mapper to map and unmap regions of
+     * @param regionMetrics     the region metrics with region size and overlap size
+     * @param config            the mapping strategy defining caching and async mapping and unmapping
+     * @param lifecycleListener the listener notified when an async run-ahead region mapper is opened and closed
+     * @param errorListener     the listener notified when closing does not stop async mapping or unmapping in time
+     * @return a new region mapper
+     */
+    public static RegionMapper create(final FileMapper fileMapper,
+                                      final RegionMetrics regionMetrics,
+                                      final MappingStrategyConfig config,
+                                      final LifecycleListener lifecycleListener,
+                                      final ErrorListener errorListener) {
         final AsyncMappingConfig asyncMappingConfig = config.asyncMapping().orElse(null);
         final AsyncUnmappingConfig asyncUnmappingConfig = config.asyncUnmapping().orElse(null);
         if (asyncMappingConfig == null) {
@@ -90,14 +110,15 @@ public enum RegionMappers {
                     ? createSyncRegionMapper(fileMapper, regionMetrics, config.cacheSize(),
                     config.lruCacheSize(), config.deferUnmapping())
                     : createSyncRegionMapper(fileMapper, regionMetrics, config.cacheSize(),
-                    config.lruCacheSize(), config.deferUnmapping(), asyncUnmappingConfig);
+                    config.lruCacheSize(), config.deferUnmapping(), asyncUnmappingConfig, errorListener);
         } else {
             return asyncUnmappingConfig == null
                     ? createAsyncRunAheadRegionMapper(fileMapper, regionMetrics, config.cacheSize(),
-                    config.lruCacheSize(), config.deferUnmapping(), asyncMappingConfig, lifecycleListener)
+                    config.lruCacheSize(), config.deferUnmapping(), asyncMappingConfig, lifecycleListener,
+                    errorListener)
                     : createAsyncRunAheadRegionMapper(fileMapper, regionMetrics, config.cacheSize(),
                     config.lruCacheSize(), config.deferUnmapping(), asyncMappingConfig, asyncUnmappingConfig,
-                    lifecycleListener);
+                    lifecycleListener, errorListener);
         }
     }
 
@@ -138,9 +159,10 @@ public enum RegionMappers {
                                                       final int cacheSize,
                                                       final int lruCacheSize,
                                                       final boolean deferUnmapping,
-                                                      final AsyncUnmappingConfig asyncUnmappingConfig) {
-        return createSyncRegionMapper(fileMapper, regionMetrics, cacheSize, lruCacheSize, deferUnmapping,
-                asyncUnmappingConfig.unmappingRuntimeSupplier().get(), asyncUnmappingConfig.unmappingCacheSize());
+                                                      final AsyncUnmappingConfig asyncUnmappingConfig,
+                                                      final ErrorListener errorListener) {
+        return createSyncRegionMapper(asyncUnmapper(fileMapper, regionMetrics, asyncUnmappingConfig, errorListener),
+                cacheSize, lruCacheSize, deferUnmapping);
     }
 
     public static RegionMapper createSyncRegionMapper(final FileMapper fileMapper,
@@ -181,10 +203,10 @@ public enum RegionMappers {
                                                                final int lruCacheSize,
                                                                final boolean deferUnmapping,
                                                                final AsyncMappingConfig asyncMappingConfig,
-                                                               final LifecycleListener lifecycleListener) {
-        return createAsyncRunAheadRegionMapper(fileMapper, regionMetrics, cacheSize, lruCacheSize, deferUnmapping,
-                asyncMappingConfig.mappingRuntimeSupplier().get(), asyncMappingConfig.regionsToMapAhead(),
-                asyncMappingConfig.aheadMappingCacheSize(), lifecycleListener);
+                                                               final LifecycleListener lifecycleListener,
+                                                               final ErrorListener errorListener) {
+        return createAsyncRunAheadRegionMapper(new SyncRegionMapper(fileMapper, regionMetrics), cacheSize,
+                lruCacheSize, deferUnmapping, asyncMappingConfig, lifecycleListener, errorListener);
     }
 
     public static RegionMapper createAsyncRunAheadRegionMapper(final FileMapper fileMapper,
@@ -194,11 +216,31 @@ public enum RegionMappers {
                                                                final boolean deferUnmapping,
                                                                final AsyncMappingConfig asyncMappingConfig,
                                                                final AsyncUnmappingConfig asyncUnmappingConfig,
-                                                               final LifecycleListener lifecycleListener) {
-        return createAsyncRunAheadRegionMapper(fileMapper, regionMetrics, cacheSize, lruCacheSize, deferUnmapping,
-                asyncMappingConfig.mappingRuntimeSupplier().get(), asyncMappingConfig.regionsToMapAhead(),
-                asyncMappingConfig.aheadMappingCacheSize(), asyncUnmappingConfig.unmappingRuntimeSupplier().get(),
-                asyncUnmappingConfig.unmappingCacheSize(), lifecycleListener);
+                                                               final LifecycleListener lifecycleListener,
+                                                               final ErrorListener errorListener) {
+        return createAsyncRunAheadRegionMapper(
+                asyncUnmapper(fileMapper, regionMetrics, asyncUnmappingConfig, errorListener), cacheSize,
+                lruCacheSize, deferUnmapping, asyncMappingConfig, lifecycleListener, errorListener);
+    }
+
+    private static DirectRegionMapper asyncUnmapper(final FileMapper fileMapper,
+                                                    final RegionMetrics regionMetrics,
+                                                    final AsyncUnmappingConfig config,
+                                                    final ErrorListener errorListener) {
+        return new SyncRegionMapperAsyncUnmapper(config.unmappingRuntimeSupplier().get(), fileMapper, regionMetrics,
+                config.unmappingCacheSize(), config.closeTimeoutNanos(), errorListener);
+    }
+
+    private static RegionMapper createAsyncRunAheadRegionMapper(final DirectRegionMapper baseMapper,
+                                                                final int cacheSize,
+                                                                final int lruCacheSize,
+                                                                final boolean deferUnmapping,
+                                                                final AsyncMappingConfig config,
+                                                                final LifecycleListener lifecycleListener,
+                                                                final ErrorListener errorListener) {
+        return createAsyncRunAheadRegionMapper(baseMapper, config.mappingRuntimeSupplier().get(), cacheSize,
+                lruCacheSize, deferUnmapping, config.regionsToMapAhead(), config.aheadMappingCacheSize(),
+                config.closeTimeoutNanos(), lifecycleListener, errorListener);
     }
 
     public static RegionMapper createAsyncRunAheadRegionMapper(final FileMapper fileMapper,
@@ -212,7 +254,8 @@ public enum RegionMappers {
                                                                final LifecycleListener lifecycleListener) {
         final DirectRegionMapper baseMapper = new SyncRegionMapper(fileMapper, regionMetrics);
         return createAsyncRunAheadRegionMapper(baseMapper, mappingRuntime, cacheSize, lruCacheSize, deferUnmapping,
-                regionsToMapAhead, mapAheadCacheSize, lifecycleListener);
+                regionsToMapAhead, mapAheadCacheSize, MappingConfigurations.defaultMappingCloseTimeoutNanos(),
+                lifecycleListener, CoreConfigurations.defaultErrorListener());
     }
 
     public static RegionMapper createAsyncRunAheadRegionMapper(final FileMapper fileMapper,
@@ -229,7 +272,8 @@ public enum RegionMappers {
         final DirectRegionMapper baseMapper = new SyncRegionMapperAsyncUnmapper(unmappingRuntime, fileMapper,
                 regionMetrics, unmapCacheSize);
         return createAsyncRunAheadRegionMapper(baseMapper, mappingRuntime, cacheSize, lruCacheSize, deferUnmapping,
-                regionsToMapAhead, mapAheadCacheSize, lifecycleListener);
+                regionsToMapAhead, mapAheadCacheSize, MappingConfigurations.defaultMappingCloseTimeoutNanos(),
+                lifecycleListener, CoreConfigurations.defaultErrorListener());
     }
 
     private static RegionMapper createAsyncRunAheadRegionMapper(final DirectRegionMapper baseMapper,
@@ -239,7 +283,9 @@ public enum RegionMappers {
                                                                 final boolean deferUnmapping,
                                                                 final int regionsToMapAhead,
                                                                 final int mapAheadCacheSize,
-                                                                final LifecycleListener lifecycleListener) {
+                                                                final long closeTimeoutNanos,
+                                                                final LifecycleListener lifecycleListener,
+                                                                final ErrorListener errorListener) {
         final UnaryOperator<RegionMapper> cacheFactory;
         if (cacheSize <= 0 && lruCacheSize <= 0 && !deferUnmapping) {
             //direct, no caches
@@ -258,6 +304,6 @@ public enum RegionMappers {
             );
         }
         return new AsyncRunAheadRegionMapper(mappingRuntime, baseMapper, cacheFactory, regionsToMapAhead, mapAheadCacheSize,
-                lifecycleListener);
+                closeTimeoutNanos, lifecycleListener, errorListener);
     }
 }
