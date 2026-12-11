@@ -28,6 +28,7 @@ import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.impl.AsyncMappingConfiguratorImpl;
 
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
@@ -58,6 +59,17 @@ public interface AsyncMappingConfigurator extends AsyncMappingConfig {
      * @throws IllegalArgumentException if cache size is negative, or positive but not a power of two
      */
     AsyncMappingConfigurator aheadMappingCacheSize(int cacheSize);
+
+    /**
+     * Sets the close timeout: the time closing a region mapper waits for its ahead-mapping task to stop.
+     *
+     * @param timeout the close timeout, positive
+     * @param unit    the unit of the timeout
+     * @return this configurator for method chaining
+     * @throws IllegalArgumentException if the timeout is not positive
+     * @see #closeTimeoutNanos()
+     */
+    AsyncMappingConfigurator closeTimeout(long timeout, TimeUnit unit);
 
     /**
      * Sets the runtime to perform ahead-mapping operations for all region mappers created with this configuration.

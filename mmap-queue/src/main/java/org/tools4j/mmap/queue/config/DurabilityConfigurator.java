@@ -50,6 +50,17 @@ public interface DurabilityConfigurator extends DurabilityConfig {
     DurabilityConfigurator syncInterval(long interval, TimeUnit unit);
 
     /**
+     * Sets the close timeout: the time closing the queue waits for the final sync of the entries appended through it.
+     *
+     * @param timeout the close timeout, positive
+     * @param unit    the unit of the timeout
+     * @return this configurator for method chaining
+     * @throws IllegalArgumentException if the timeout is not positive
+     * @see #closeTimeoutNanos()
+     */
+    DurabilityConfigurator closeTimeout(long timeout, TimeUnit unit);
+
+    /**
      * Sets the runtime syncing the entries of all queue instances opened with this configuration.
      *
      * @param syncerRuntime the syncer runtime

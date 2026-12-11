@@ -203,6 +203,13 @@ public enum MappingValidations {
         validatePowerOfTwo("Unmapping cache size", cacheSize);
     }
 
+    public static void validateCloseTimeout(final long closeTimeoutNanos) {
+        if (closeTimeoutNanos <= 0) {
+            throw new IllegalArgumentException("Close timeout must be positive but was " + closeTimeoutNanos +
+                    " nanoseconds");
+        }
+    }
+
     public static void validateFilesToCreateAhead(final int filesToCreateAhead) {
         validateNonNegative("Files to create ahead", filesToCreateAhead);
     }

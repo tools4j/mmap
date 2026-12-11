@@ -24,15 +24,18 @@
 package org.tools4j.mmap.mapping.unsafe;
 
 import org.tools4j.mmap.core.base.Describable;
+import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.core.config.CoreConfigurations;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
-import org.tools4j.mmap.mapping.api.AsyncRuntime.Recurring;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
+import org.tools4j.mmap.mapping.impl.RecurringRunner;
+import org.tools4j.mmap.mapping.impl.RecurringRunner.StoppableRecurring;
 
 import java.util.function.Function;
 
@@ -44,6 +47,7 @@ import static org.tools4j.mmap.core.internal.Validations.validatePowerOfTwo;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateAheadMappingCacheSize;
+import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 
 /**
  * A region mapper that attempts to run ahead and pre-map regions that are likely going to be requested next.  Regions
@@ -57,12 +61,12 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
 
     private static final long ADDRESS_UNAVAILABLE = NULL_ADDRESS - 1;
 
-    private final AsyncRuntime asyncRuntime;
     private final RegionMapper baseMapper;
     private final RegionMapper cachingMapper;
     private final LifecycleListener lifecycleListener;
     private final SharedState sharedState;
     private final AsyncMapper asyncMapper;
+    private final RecurringRunner asyncMapperRunner;
     private final int mapAhead;
     /** Last region position that may be mapped ahead without exceeding the file mapper's mapping limit */
     private final long maxAheadPosition;
@@ -98,20 +102,36 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                                      final int mapAhead,
                                      final int mapAheadCacheSize,
                                      final LifecycleListener lifecycleListener) {
+        this(asyncRuntime, baseMapper, cacheFactory, mapAhead, mapAheadCacheSize,
+                MappingConfigurations.defaultMappingCloseTimeoutNanos(), lifecycleListener,
+                CoreConfigurations.defaultErrorListener());
+    }
+
+    public AsyncRunAheadRegionMapper(final AsyncRuntime asyncRuntime,
+                                     final DirectRegionMapper baseMapper,
+                                     final Function<? super RegionMapper, ? extends RegionMapper> cacheFactory,
+                                     final int mapAhead,
+                                     final int mapAheadCacheSize,
+                                     final long closeTimeoutNanos,
+                                     final LifecycleListener lifecycleListener,
+                                     final ErrorListener errorListener) {
         requireNonNull(asyncRuntime);
         requireNonNull(baseMapper);
         requireNonNull(cacheFactory);
         validateGreaterThanZero("Map ahead", mapAhead);
+        validateCloseTimeout(closeTimeoutNanos);
         final int cacheSize = mapAheadCacheSize(mapAhead, mapAheadCacheSize);
-        this.asyncRuntime = requireNonNull(asyncRuntime);
         this.baseMapper = requireNonNull(baseMapper);
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.maxAheadPosition = baseMapper.fileMapper().mappingLimit() - baseMapper.regionMetrics().mappingSize();
         this.cachingMapper = cacheFactory.apply(new AheadMapper());
         this.sharedState = new SharedState(cacheSize, baseMapper.regionMetrics());
-        this.asyncMapper = startAsyncMapper(baseMapper);
+        this.asyncMapper = new AsyncMapper(FileMappers.forThread(baseMapper.fileMapper()), sharedState);
         this.mapAhead = mapAhead;
         this.lastPositionMapped = NULL_POSITION;
+        //NOTE: the source of the errors while stopping, which only describes this mapper once it is constructed
+        this.asyncMapperRunner = RecurringRunner.start(asyncRuntime, asyncMapper, closeTimeoutNanos, false, this,
+                errorListener);
         lifecycleListener.onOpened(this);
     }
 
@@ -125,12 +145,6 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                     mapAhead + ": " + mapAheadCacheSize);
         }
         return mapAheadCacheSize;
-    }
-
-    private AsyncMapper startAsyncMapper(final DirectRegionMapper baseMapper) {
-        final AsyncMapper mapper = new AsyncMapper(baseMapper, sharedState);
-        asyncRuntime.register(mapper);
-        return mapper;
     }
 
     @Override
@@ -308,9 +322,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         @Override
         public void close() {
             if (!isClosed()) {
-                asyncMapper.stopAndWait();
-                asyncRuntime.deregister(asyncMapper);
-                sharedState.unmapAll(asyncMapper.fileMapper);
+                asyncMapperRunner.stop();
+                sharedState.unmapAll(asyncMapper.fileMapper());
                 baseMapper.close();
             }
         }
@@ -326,27 +339,22 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         }
     }
 
-    private static final class AsyncMapper implements Recurring {
-        final FileMapper fileMapper;
-        final SharedState sharedState;
-        final Timeout closeTimeout = new Timeout();
-
-        AsyncMapper(final DirectRegionMapper regionMapper, final SharedState sharedState) {
-            this.fileMapper = FileMappers.forThread(regionMapper.fileMapper());
-            this.sharedState = requireNonNull(sharedState);
+    /** Maps ahead on the runtime thread, through its own file mapper for the thread */
+    private record AsyncMapper(FileMapper fileMapper, SharedState sharedState) implements StoppableRecurring {
+        AsyncMapper {
+            requireNonNull(fileMapper);
+            requireNonNull(sharedState);
         }
 
         @Override
         public int execute() {
-            if (closeTimeout.isStoppedOrStopping()) {
-                closeTimeout.stopped();
-                return 0;
-            }
             return sharedState.mapNext(fileMapper);
         }
 
-        void stopAndWait() {
-            closeTimeout.stopAndWait();
+        /** Maps nothing ahead any more, its mappings are unmapped by the closing thread */
+        @Override
+        public boolean finish() {
+            return true;
         }
     }
 

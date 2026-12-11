@@ -60,6 +60,15 @@ public interface AsyncMappingConfig {
     Supplier<? extends AsyncRuntime> mappingRuntimeSupplier();
 
     /**
+     * Returns the close timeout: the time closing a region mapper waits for its ahead-mapping task to stop. The task stops
+     * gracefully during the first four fifths of the timeout, then immediately; timeouts are reported to the error
+     * listener.
+     *
+     * @return the close timeout in nanoseconds, positive
+     */
+    long closeTimeoutNanos();
+
+    /**
      * Returns an immutable version of this async mapping config.
      *
      * @return an immutable version of this async mapping config, for instance useful if this is an

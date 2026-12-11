@@ -27,6 +27,7 @@ import org.tools4j.mmap.core.idle.Idler;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.impl.AsyncUnmappingConfiguratorImpl;
 
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
@@ -45,6 +46,17 @@ public interface AsyncUnmappingConfigurator extends AsyncUnmappingConfig {
      * @throws IllegalArgumentException if cache size is neither zero nor a power of two
      */
     AsyncUnmappingConfigurator unmappingCacheSize(int cacheSize);
+
+    /**
+     * Sets the close timeout: the time closing a region mapper waits for its unmapping task to stop.
+     *
+     * @param timeout the close timeout, positive
+     * @param unit    the unit of the timeout
+     * @return this configurator for method chaining
+     * @throws IllegalArgumentException if the timeout is not positive
+     * @see #closeTimeoutNanos()
+     */
+    AsyncUnmappingConfigurator closeTimeout(long timeout, TimeUnit unit);
 
     /**
      * Sets the runtime to perform unmapping operations for all region mappers created with this configuration.

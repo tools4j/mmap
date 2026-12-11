@@ -30,18 +30,23 @@ import org.tools4j.mmap.mapping.config.AsyncUnmappingConfig;
 import org.tools4j.mmap.mapping.config.AsyncUnmappingConfigurator;
 import org.tools4j.mmap.mapping.config.SharingPolicy;
 
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
+import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultUnmappingCloseTimeoutNanos;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultUnmappingCacheSize;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultUnmappingRuntimeSupplier;
 import static org.tools4j.mmap.mapping.impl.AsyncUnmappingConfigDefaults.ASYNC_UNMAPPING_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateUnmappingCacheSize;
 
 public class AsyncUnmappingConfiguratorImpl implements AsyncUnmappingConfigurator {
 
     private final AsyncUnmappingConfig defaults;
     private int unmappingCacheSize;
+    private long closeTimeoutNanos;
     private Supplier<? extends AsyncRuntime> unmappingRuntimeSupplier;
 
     public AsyncUnmappingConfiguratorImpl() {
@@ -57,6 +62,7 @@ public class AsyncUnmappingConfiguratorImpl implements AsyncUnmappingConfigurato
     public AsyncUnmappingConfigurator reset() {
         unmappingCacheSize = 0;
         unmappingRuntimeSupplier = null;
+        closeTimeoutNanos = 0;
         return this;
     }
 
@@ -120,9 +126,29 @@ public class AsyncUnmappingConfiguratorImpl implements AsyncUnmappingConfigurato
     }
 
     @Override
+    public long closeTimeoutNanos() {
+        if (closeTimeoutNanos <= 0) {
+            closeTimeoutNanos = defaults.closeTimeoutNanos();
+        }
+        if (closeTimeoutNanos <= 0) {
+            closeTimeoutNanos = defaultUnmappingCloseTimeoutNanos();
+        }
+        return closeTimeoutNanos;
+    }
+
+    @Override
+    public AsyncUnmappingConfigurator closeTimeout(final long timeout, final TimeUnit unit) {
+        final long nanos = unit.toNanos(timeout);
+        validateCloseTimeout(nanos);
+        this.closeTimeoutNanos = nanos;
+        return this;
+    }
+
+    @Override
     public String toString() {
         return "AsyncUnmappingConfiguratorImpl" +
                 ":unmappingCacheSize=" + unmappingCacheSize +
+                "|closeTimeout=" + (closeTimeoutNanos <= 0 ? "unset" : formatDurationNanos(closeTimeoutNanos)) +
                 "|defaults=" + defaults;
     }
 }

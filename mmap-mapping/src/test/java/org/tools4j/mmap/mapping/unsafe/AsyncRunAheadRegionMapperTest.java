@@ -80,6 +80,7 @@ class AsyncRunAheadRegionMapperTest {
         final AsyncRuntime asyncRuntime = mock(AsyncRuntime.class);
         doAnswer(invocation -> recurring.add(invocation.getArgument(0))).when(asyncRuntime).register(any());
         doAnswer(invocation -> recurring.remove(invocation.getArgument(0))).when(asyncRuntime).deregister(any());
+        when(asyncRuntime.isRunning()).thenReturn(true);
         when(fileMapper.mappingLimit()).thenReturn(mappingLimit);
         when(fileMapper.map(anyLong(), eq(REGION_SIZE + overlapSize), any(MappingMode.class)))
                 .thenAnswer(invocation -> address(invocation.getArgument(0)));

@@ -34,7 +34,9 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * The durable index is shared by all instances of the queue, also in other processes, and only ever raised. An index
  * not appended yet can be requested too: it is synced once it is appended. Closing an appender requests the entries
- * appended so far to be synced, and closing the queue syncs them before it returns, if syncing was started.
+ * appended so far to be synced, and closing the queue syncs the requested entries before it returns, if syncing was
+ * started, waiting up to the
+ * {@linkplain org.tools4j.mmap.queue.config.DurabilityConfig#closeTimeoutNanos() close timeout}.
  * <p>
  * A queue instance that can append starts syncing when it is opened if it syncs at an interval, and otherwise with the
  * first request, unless {@link #startSyncing()} started it before. Starting allocates, once: the task, its registration
@@ -105,13 +107,19 @@ public interface Durability {
     long sync(long index, long maxWait, TimeUnit unit);
 
     /**
-     * Starts syncing unless it is running: if it has not started yet, for instance to allocate what starting needs up
-     * front rather than with the first request, or if it was {@linkplain SyncState#ABORTED aborted}. Starting gets the
-     * syncer runtime from the
-     * {@linkplain org.tools4j.mmap.queue.config.DurabilityConfig#syncerRuntimeSupplier() durability configuration},
-     * again after syncing aborted, and allocates the sync task and its registration with the runtime, as well as the
-     * runtime itself depending on its sharing policy. Aborted syncing is restarted only by this method, not by
-     * requests, so that a persistent error is not repeated and reported over and over.
+     * Starts syncing unless it is running. Calling this method is normally not required: a queue instance syncing at
+     * an interval starts syncing when it is opened, and one syncing only on request starts with the first
+     * {@linkplain #requestSync(long) request}, or when an appender closes. Calling it is useful
+     * <ul>
+     *   <li>to start syncing up front, so that the first request need not start it: starting gets the syncer runtime
+     *       from the
+     *       {@linkplain org.tools4j.mmap.queue.config.DurabilityConfig#syncerRuntimeSupplier() durability configuration}
+     *       and allocates the sync task and its registration with the runtime, as well as the runtime itself depending
+     *       on its sharing policy;</li>
+     *   <li>to restart syncing after it was {@linkplain SyncState#ABORTED aborted}, with a runtime from the supplier
+     *       again. Only this method restarts aborted syncing, not requests, so that a persistent error is not repeated
+     *       and reported over and over.</li>
+     * </ul>
      *
      * @throws IllegalStateException if the queue is closed, read-only or does not sync
      * @throws UncheckedIOException  if a sync of the queue failed, which only a repair of the queue recovers from

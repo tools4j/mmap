@@ -58,6 +58,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Unit test for {@link Durability} and {@link DurabilityImpl}.
@@ -330,6 +332,30 @@ class DurabilityTest {
     }
 
     @Test
+    void closingTheQueueGivesUpTheFinalSyncAfterTheCloseTimeout() {
+        final List<String> errors = new CopyOnWriteArrayList<>();
+        final ErrorListener errorListener = new ErrorListener() {
+            @Override
+            public void onError(final Describable source, final String message, final Throwable error) {
+                errors.add(message);
+            }
+        };
+        //a running runtime never executing the sync task
+        final AsyncRuntime runtime = mock(AsyncRuntime.class);
+        when(runtime.isRunning()).thenReturn(true);
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, config(cfg -> cfg
+                .syncInterval(0, TimeUnit.SECONDS)
+                .syncerRuntime(runtime)
+                .closeTimeout(100, TimeUnit.MILLISECONDS), errorListener));
+             final Appender appender = queue.createAppender()) {
+            append(appender, 1);
+        }
+        assertEquals(List.of("Recurring task did not stop gracefully, stopping it immediately",
+                "Recurring task did not stop within the timeout"), errors);
+        assertEquals(Index.NULL, durableIndexAfterClose());
+    }
+
+    @Test
     void failedSyncStopsSyncingAndIsReportedOnce() throws InterruptedException {
         final AtomicInteger errors = new AtomicInteger();
         final ErrorListener errorListener = new ErrorListener() {
@@ -377,8 +403,9 @@ class DurabilityTest {
                 }
                 return SYNCING_ON_REQUEST;
             };
-            final DurabilityImpl durability = new DurabilityImpl(new QueueFiles(dir()), AccessMode.READ_WRITE, 0,
-                    config, runtimeSupplier, LifecycleListener.NO_OP, errorListener);
+            final DurabilityImpl durability = new DurabilityImpl(new QueueFiles(dir()), AccessMode.READ_WRITE,
+                    DurabilityConfigurator.configure().syncerRuntimeSupplier(runtimeSupplier), config,
+                    LifecycleListener.NO_OP, errorListener);
             try {
                 assertEquals(SyncState.OK, durability.syncState());
                 failing.set(true);

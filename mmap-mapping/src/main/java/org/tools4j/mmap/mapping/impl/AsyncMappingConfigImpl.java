@@ -30,24 +30,29 @@ import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.AsyncMappingConfigDefaults.ASYNC_MAPPING_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateAheadMappingCacheSize;
+import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateRegionsToMapAhead;
 
 public record AsyncMappingConfigImpl(int regionsToMapAhead,
                                      int aheadMappingCacheSize,
-                                     Supplier<? extends AsyncRuntime> mappingRuntimeSupplier) implements AsyncMappingConfig {
+                                     Supplier<? extends AsyncRuntime> mappingRuntimeSupplier,
+                                     long closeTimeoutNanos) implements AsyncMappingConfig {
     public AsyncMappingConfigImpl() {
         this(ASYNC_MAPPING_CONFIG_DEFAULTS);
     }
 
     public AsyncMappingConfigImpl(final AsyncMappingConfig toCopy) {
-        this(toCopy.regionsToMapAhead(), toCopy.aheadMappingCacheSize(), toCopy.mappingRuntimeSupplier());
+        this(toCopy.regionsToMapAhead(), toCopy.aheadMappingCacheSize(), toCopy.mappingRuntimeSupplier(),
+                toCopy.closeTimeoutNanos());
     }
 
     public AsyncMappingConfigImpl {
         validateRegionsToMapAhead(regionsToMapAhead);
         validateAheadMappingCacheSize(aheadMappingCacheSize);
         requireNonNull(mappingRuntimeSupplier);
+        validateCloseTimeout(closeTimeoutNanos);
     }
 
     @Override
@@ -63,6 +68,7 @@ public record AsyncMappingConfigImpl(int regionsToMapAhead,
     public static String toString(final String name, final AsyncMappingConfig config) {
         return name +
                 ":regionsToMapAhead=" + config.regionsToMapAhead() +
-                "|aheadMappingCacheSize=" + config.aheadMappingCacheSize();
+                "|aheadMappingCacheSize=" + config.aheadMappingCacheSize() +
+                "|closeTimeout=" + formatDurationNanos(config.closeTimeoutNanos());
     }
 }

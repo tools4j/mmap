@@ -145,7 +145,9 @@ public interface Queue extends Closeable {
      * {@linkplain QueueConfig#errorListener() error listener}, and the others are still closed.
      * <p>
      * A queue instance that syncs its entries, at its sync interval or on request, including the request of each
-     * appender closing, syncs all entries appended so far before this method returns, waiting for its syncer, see
+     * appender closing, syncs the entries requested so far, which include all entries appended through it, before
+     * this method returns, waiting for its syncer up to the
+     * {@linkplain org.tools4j.mmap.queue.config.DurabilityConfig#closeTimeoutNanos() close timeout}, see
      * {@link #durability()}.
      * <p>
      * Closing releases the queue elements but does not stop the threads using them: they are not thread-safe, and

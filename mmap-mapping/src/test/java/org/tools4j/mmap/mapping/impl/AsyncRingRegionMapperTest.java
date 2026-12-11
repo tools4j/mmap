@@ -100,6 +100,8 @@ public class AsyncRingRegionMapperTest {
             asyncRecurringList.remove(invocation.getArgument(0));
             return null;
         }).when(asyncRuntime).deregister(any());
+        //the runtime runs while the test or invoker thread executes its tasks
+        when(asyncRuntime.isRunning()).thenReturn(true);
         final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(MAX_DATA_LENGTH);
         when(fileMapper.map(anyLong(), eq(regionSize), any(MappingMode.class))).thenAnswer(invocation -> {
             final long position = invocation.getArgument(0);

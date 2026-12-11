@@ -30,21 +30,25 @@ import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.AsyncUnmappingConfigDefaults.ASYNC_UNMAPPING_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
+import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateUnmappingCacheSize;
 
 public record AsyncUnmappingConfigImpl(int unmappingCacheSize,
-                                       Supplier<? extends AsyncRuntime> unmappingRuntimeSupplier) implements AsyncUnmappingConfig {
+                                       Supplier<? extends AsyncRuntime> unmappingRuntimeSupplier,
+                                       long closeTimeoutNanos) implements AsyncUnmappingConfig {
     public AsyncUnmappingConfigImpl() {
         this(ASYNC_UNMAPPING_CONFIG_DEFAULTS);
     }
 
     public AsyncUnmappingConfigImpl(final AsyncUnmappingConfig toCopy) {
-        this(toCopy.unmappingCacheSize(), toCopy.unmappingRuntimeSupplier());
+        this(toCopy.unmappingCacheSize(), toCopy.unmappingRuntimeSupplier(), toCopy.closeTimeoutNanos());
     }
 
     public AsyncUnmappingConfigImpl {
         validateUnmappingCacheSize(unmappingCacheSize);
         requireNonNull(unmappingRuntimeSupplier);
+        validateCloseTimeout(closeTimeoutNanos);
     }
 
     @Override
@@ -59,6 +63,7 @@ public record AsyncUnmappingConfigImpl(int unmappingCacheSize,
 
     public static String toString(final String name, final AsyncUnmappingConfig config) {
         return name +
-                ":unmappingCacheSize=" + config.unmappingCacheSize();
+                ":unmappingCacheSize=" + config.unmappingCacheSize() +
+                "|closeTimeout=" + formatDurationNanos(config.closeTimeoutNanos());
     }
 }
