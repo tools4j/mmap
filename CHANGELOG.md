@@ -149,7 +149,7 @@ Notable changes per release. Entries are curated from the commits since the prev
 - `QueueAdmin` and its command line tool `mmap-admin` (published as `mmap-queue-<version>-admin.zip`), maintaining an
   existing queue: layout and size, validating, enabling and disabling checksums, copying (`copyTo(..)`, also with
   another layout and a filter removing entries), compacting, deleting entries, truncating, deleting unused files and
-  releasing the appender IDs of crashed processes; see [Queues](docs/queues.md#checksums).
+  releasing the appender IDs of crashed processes; see [Queue admin](docs/queues.md#queue-admin).
 - `MutableMapping.sync()`, `sync(position)` and `sync(position, length)` write the modified pages of a mapping to disk
   and wait until they are written: `msync` on Linux and macOS, `FlushViewOfFile` and `FlushFileBuffers` on Windows.
 - Close timeouts for async mapping and unmapping: closing finishes the pending work of the background task during the
