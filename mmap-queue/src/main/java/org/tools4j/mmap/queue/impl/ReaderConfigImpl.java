@@ -28,19 +28,22 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 
 import static java.util.Objects.requireNonNull;
 
-public record ReaderConfigImpl(MappingStrategyConfig headerMappingStrategy,
+public record ReaderConfigImpl(boolean durableOnly,
+                               MappingStrategyConfig headerMappingStrategy,
                                MappingStrategyConfig payloadMappingStrategy,
                                int maxOpenHeaderFiles,
                                int maxOpenPayloadFiles) implements ReaderConfig {
     public ReaderConfigImpl(final ReaderConfig config) {
-        this(config.headerMappingStrategy(), config.payloadMappingStrategy(),
+        this(config.durableOnly(), config.headerMappingStrategy(), config.payloadMappingStrategy(),
                 config.maxOpenHeaderFiles(), config.maxOpenPayloadFiles());
     }
 
-    public ReaderConfigImpl(final MappingStrategyConfig headerMappingStrategy,
+    public ReaderConfigImpl(final boolean durableOnly,
+                            final MappingStrategyConfig headerMappingStrategy,
                             final MappingStrategyConfig payloadMappingStrategy,
                             final int maxOpenHeaderFiles,
                             final int maxOpenPayloadFiles) {
+        this.durableOnly = durableOnly;
         this.headerMappingStrategy = requireNonNull(headerMappingStrategy);
         this.payloadMappingStrategy = requireNonNull(payloadMappingStrategy);
         this.maxOpenHeaderFiles = maxOpenHeaderFiles;
@@ -55,7 +58,8 @@ public record ReaderConfigImpl(MappingStrategyConfig headerMappingStrategy,
     @Override
     public String toString() {
         return "ReaderConfigImpl" +
-                ":headerMappingStrategy=" + headerMappingStrategy +
+                ":durableOnly=" + durableOnly +
+                "|headerMappingStrategy=" + headerMappingStrategy +
                 "|payloadMappingStrategy=" + payloadMappingStrategy +
                 "|maxOpenHeaderFiles=" + maxOpenHeaderFiles +
                 "|maxOpenPayloadFiles=" + maxOpenPayloadFiles;

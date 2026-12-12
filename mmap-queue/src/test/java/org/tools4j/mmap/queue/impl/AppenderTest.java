@@ -43,6 +43,7 @@ import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.AppendingContext;
 import org.tools4j.mmap.queue.api.Entry;
 import org.tools4j.mmap.queue.api.EntryHeader;
+import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.EntryReader;
 import org.tools4j.mmap.queue.api.IterableContext;
 import org.tools4j.mmap.queue.api.Move;
@@ -100,6 +101,28 @@ class AppenderTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void lastAppendedIndexIsTheLastEntryAppendedThroughTheAppender() {
+        final byte[] entry = new byte[8];
+        try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile());
+             final Appender other = queue.createAppender()) {
+            final Appender appender = queue.createAppender();
+            assertEquals(Index.NULL, appender.lastAppendedIndex(), "nothing appended");
+            assertEquals(0, appender.append(entry));
+            assertEquals(1, other.append(entry));
+            assertEquals(0, appender.lastAppendedIndex(), "not the entries of other appenders");
+            assertEquals(2, appender.append(entry));
+            assertEquals(2, appender.lastAppendedIndex());
+            appender.close();
+            assertThrows(IllegalStateException.class, appender::lastAppendedIndex);
+            try (final Appender reusing = queue.createAppender()) {
+                assertEquals(Index.NULL, reusing.lastAppendedIndex(), "not the entries of the ID's previous owner");
+                assertEquals(3, reusing.append(entry));
+                assertEquals(3, reusing.lastAppendedIndex());
+            }
+        }
+    }
 
     @Test
     void appenderReusingIdAppendsAfterEntriesOfPreviousOwner() {

@@ -38,6 +38,7 @@ import org.tools4j.mmap.queue.api.AppendingContext;
 import org.tools4j.mmap.queue.api.DurabilityStatus;
 import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.Index;
+import org.tools4j.mmap.queue.api.SyncState;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
@@ -70,7 +71,7 @@ final class AppenderImpl implements Appender, Describable {
      * The index of the last entry appended through this appender, which the end index may not be after: it stays at
      * the entry if the header cannot be moved after it was committed
      */
-    private long lastOwnIndex;
+    private long lastAppendedIndex;
     private long lastOwnHeader;
     private int lastOwnPayloadLength;
     private boolean closed;
@@ -92,7 +93,7 @@ final class AppenderImpl implements Appender, Describable {
             this.durability = requireNonNull(durability);
             this.lifecycleListener = requireNonNull(lifecycleListener);
             this.endIndex = Index.NULL;
-            this.lastOwnIndex = Index.NULL;
+            this.lastAppendedIndex = Index.NULL;
             this.lastOwnHeader = NULL_HEADER;
             this.lastOwnPayloadLength = -1;
             initialMoveToEnd();
@@ -239,7 +240,7 @@ final class AppenderImpl implements Appender, Describable {
         //retry loop will find the slot taken and correctly advance from there, without losing this append's result
         //or skipping an index if the pre-position move fails
 
-        lastOwnIndex = index;
+        lastAppendedIndex = index;
         lastOwnHeader = headerValue;
         lastOwnPayloadLength = length + EntryHeader.HEADER_LENGTH;
         return index;
@@ -278,6 +279,12 @@ final class AppenderImpl implements Appender, Describable {
     }
 
     @Override
+    public long lastAppendedIndex() {
+        checkNotClosed();
+        return lastAppendedIndex;
+    }
+
+    @Override
     public long requestSync() {
         checkNotClosed();
         return durability.requestSync(lastKnownIndex());
@@ -290,16 +297,34 @@ final class AppenderImpl implements Appender, Describable {
     }
 
     @Override
+    public boolean isSynced() {
+        checkNotClosed();
+        return durability.durableIndex() >= lastAppendedIndex;
+    }
+
+    @Override
+    public long durableIndex() {
+        checkNotClosed();
+        return durability.durableIndex();
+    }
+
+    @Override
+    public SyncState syncState() {
+        checkNotClosed();
+        return durability.syncState();
+    }
+
+    @Override
     public DurabilityStatus durability() {
         return durability;
     }
 
     /**
-     * Returns the index of the last entry known to this appender: its own last entry, or the entry before its end
-     * index if later, as it caught up with other appenders
+     * Returns the index of the last entry known to this appender: the last entry appended through it, or the entry
+     * before its end index if later, as it caught up with other appenders
      */
     private long lastKnownIndex() {
-        return Math.max(lastOwnIndex, endIndex - 1);
+        return Math.max(lastAppendedIndex, endIndex - 1);
     }
 
     private void checkNotClosed() {
@@ -320,7 +345,7 @@ final class AppenderImpl implements Appender, Describable {
             closed = true;
             context.abort();
             endIndex = Index.NULL;
-            lastOwnIndex = Index.NULL;
+            lastAppendedIndex = Index.NULL;
             lastOwnHeader = NULL_HEADER;
             lastOwnPayloadLength = -1;
             mappings.close();

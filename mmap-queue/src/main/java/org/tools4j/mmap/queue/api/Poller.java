@@ -31,7 +31,7 @@ import org.tools4j.mmap.core.base.Closeable;
  * Not thread-safe: a poller is used and closed by one thread at a time, a thread taking it over only after a
  * happens-before edge with the previous one; see {@link Queue#close()} for closing it with its queue.
  */
-public interface Poller extends Closeable {
+public interface Poller extends DurabilityStatus, Closeable {
     /** No entry was polled but the cursor was moved towards {@link #nextIndex()}, or the next index was resolved */
     int CURSOR_MOVED = 2;
     /** An entry was polled */
@@ -136,8 +136,16 @@ public interface Poller extends Closeable {
     void seek(long index);
 
     /**
+     * Returns true if this poller reads durable entries only, those up to the {@linkplain #durableIndex() durable index},
+     * as {@linkplain org.tools4j.mmap.queue.config.ReaderConfig#durableOnly() configured}.
+     *
+     * @return true if this poller reads durable entries only
+     */
+    boolean durableOnly();
+
+    /**
      * Returns the durability status of the queue: its durable index and sync state. Allocation-free; the status is
-     * usable as long as the queue is open, also after this poller is closed.
+     * thread-safe, unlike this poller, and usable as long as the queue is open, also after this poller is closed.
      *
      * @return the durability status of the queue
      */

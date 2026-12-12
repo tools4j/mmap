@@ -30,6 +30,7 @@ import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.queue.api.DurabilityStatus;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.IndexReader;
+import org.tools4j.mmap.queue.api.SyncState;
 
 import static java.util.Objects.requireNonNull;
 
@@ -58,10 +59,15 @@ final class IndexReaderImpl implements IndexReader, Describable {
     }
 
     @Override
-    public long lastIndex() {
+    public long lastCommittedIndex() {
         checkNotClosed();
         final DynamicMapping header = mappings.header();
         return header != null ? Headers.binarySearchLastIndex(header, Index.FIRST) : Index.NULL;
+    }
+
+    @Override
+    public long lastIndex() {
+        return lastCommittedIndex();
     }
 
     @Override
@@ -69,6 +75,23 @@ final class IndexReaderImpl implements IndexReader, Describable {
         checkNotClosed();
         final DynamicMapping header = mappings.header();
         return header != null && Headers.hasNonEmptyHeaderAt(header, index);
+    }
+
+    @Override
+    public boolean durableOnly() {
+        return false;
+    }
+
+    @Override
+    public long durableIndex() {
+        checkNotClosed();
+        return durability.durableIndex();
+    }
+
+    @Override
+    public SyncState syncState() {
+        checkNotClosed();
+        return durability.syncState();
     }
 
     @Override

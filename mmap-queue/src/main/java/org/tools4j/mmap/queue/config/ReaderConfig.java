@@ -28,14 +28,37 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 /**
  * Configuration of a queue reader, that is, of a {@link org.tools4j.mmap.queue.api.Poller Poller},
  * {@link org.tools4j.mmap.queue.api.EntryReader EntryReader} or
- * {@link org.tools4j.mmap.queue.api.EntryIterator EntryIterator}, with mapping strategies and file settings for the
- * header file and for the payload files of all appenders.
+ * {@link org.tools4j.mmap.queue.api.EntryIterator EntryIterator}: whether it reads durable entries only, and mapping
+ * strategies and file settings for the header file and for the payload files of all appenders.
  * <p>
  * Default configurations, different for each reader type, are defined through system properties, see
  * {@link QueueConfigurations}. Custom configurations are built with a {@link ReaderConfigurator} obtained through
  * {@link #configurePoller()}, {@link #configureEntryReader()} or {@link #configureEntryIterator()}.
  */
 public interface ReaderConfig {
+    /**
+     * Returns true if the reader reads durable entries only: entries up to the
+     * {@linkplain org.tools4j.mmap.queue.api.DurabilityStatus#durableIndex() durable index}, which survive a crash of
+     * the machine, for instance to forward or replicate only entries that cannot be lost. Entries after it are treated
+     * as not appended yet: a poller returns {@link org.tools4j.mmap.queue.api.Poller#PENDING_NEXT PENDING_NEXT} for
+     * them, an entry iterator ends before them, or waits for them if continuous, and an entry reader reads them as
+     * absent, its last index being the durable index. The reader reads the durable index again only when it reaches
+     * it, so that reading below it costs nothing more.
+     * <p>
+     * Readers never request syncs: entries become durable when a queue instance that can append syncs them, at its
+     * {@linkplain org.tools4j.mmap.queue.config.DurabilityConfig#syncIntervalNanos() sync interval} or on request, for
+     * instance through {@link org.tools4j.mmap.queue.api.Appender#requestSync() Appender.requestSync()} or when an
+     * appender closes. A durable-only reader of a queue whose appending instances sync on request only and are not
+     * requested to waits until one is.
+     * <p>
+     * Creating a durable-only reader of a queue that does not sync throws an {@link IllegalStateException}; for a
+     * queue that does not exist yet, opened {@linkplain org.tools4j.mmap.mapping.api.OpenMode#READ_ONLY_LAZY lazily},
+     * reading does once it exists.
+     *
+     * @return true if the reader reads durable entries only, false if it reads all committed entries
+     */
+    boolean durableOnly();
+
     /**
      * Returns the mapping strategy for the header file.
      *

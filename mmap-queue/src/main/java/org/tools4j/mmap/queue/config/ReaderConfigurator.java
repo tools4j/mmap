@@ -35,6 +35,15 @@ import java.util.function.Consumer;
  */
 public interface ReaderConfigurator extends ReaderConfig {
     /**
+     * Sets whether the reader reads durable entries only.
+     *
+     * @param durableOnly true if the reader reads durable entries only, false if it reads all committed entries
+     * @return this configurator for method chaining
+     * @see #durableOnly()
+     */
+    ReaderConfigurator durableOnly(boolean durableOnly);
+
+    /**
      * Sets the mapping strategy for the header and payload files to the given predefined strategy.
      *
      * @param strategy the mapping strategy
