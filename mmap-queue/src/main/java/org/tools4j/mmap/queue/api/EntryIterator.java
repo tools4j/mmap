@@ -135,4 +135,12 @@ public interface EntryIterator extends Closeable {
      * @return an entry iterable that can be used in a for-loop
      */
     IterableContext readingFromEnd();
+
+    /**
+     * Returns the durability status of the queue: its durable index and sync state. Allocation-free; the status is
+     * usable as long as the queue is open, also after this entry iterator is closed.
+     *
+     * @return the durability status of the queue
+     */
+    DurabilityStatus durability();
 }

@@ -28,6 +28,7 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
+import org.tools4j.mmap.queue.api.DurabilityStatus;
 import org.tools4j.mmap.queue.api.EntryReader;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.ReadingContext;
@@ -42,15 +43,18 @@ final class EntryReaderImpl implements EntryReader, Describable {
     private final String queueName;
     private final ReaderMappings mappings;
     private final Runnable onClose;
+    private final DurabilityStatus durability;
     private final LifecycleListener lifecycleListener;
     private final ReadingContextImpl context;
 
     EntryReaderImpl(final String queueName, final ReaderMappings mappings, final Runnable onClose,
+                    final DurabilityStatus durability,
                     final LifecycleListener lifecycleListener) {
         try {
             this.queueName = requireNonNull(queueName);
             this.mappings = requireNonNull(mappings);
             this.onClose = requireNonNull(onClose);
+            this.durability = requireNonNull(durability);
             this.lifecycleListener = requireNonNull(lifecycleListener);
             this.context = new ReadingContextImpl(this);
         } catch (final Throwable t) {
@@ -88,6 +92,11 @@ final class EntryReaderImpl implements EntryReader, Describable {
     @Override
     public ReadingContext readingLast() {
         return reading(Index.LAST);
+    }
+
+    @Override
+    public DurabilityStatus durability() {
+        return durability;
     }
 
     @Override

@@ -34,7 +34,12 @@ import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Durability;
+import org.tools4j.mmap.queue.api.DurabilityStatus;
+import org.tools4j.mmap.queue.api.EntryIterator;
+import org.tools4j.mmap.queue.api.EntryReader;
 import org.tools4j.mmap.queue.api.Index;
+import org.tools4j.mmap.queue.api.IndexReader;
+import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.SyncState;
 import org.tools4j.mmap.queue.config.DurabilityConfigurator;
@@ -62,7 +67,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Unit test for {@link Durability} and {@link DurabilityImpl}.
+ * Unit test for {@link Durability}, {@link DurabilityStatus} and {@link DurabilityImpl}.
  */
 class DurabilityTest {
     private static final QueueConfig SYNCING = config(SyncMode.ON);
@@ -101,7 +106,7 @@ class DurabilityTest {
     }
 
     /** Polls the durable index until it reaches the given index, about every 50 ms up to 10 seconds */
-    private static void awaitDurable(final Durability durability, final long index) throws InterruptedException {
+    private static void awaitDurable(final DurabilityStatus durability, final long index) throws InterruptedException {
         final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (durability.durableIndex() < index && System.nanoTime() < deadline) {
             //noinspection BusyWait
@@ -275,6 +280,71 @@ class DurabilityTest {
         assertThrows(IllegalStateException.class, durability::syncState);
         assertThrows(IllegalStateException.class, () -> durability.requestSync(0));
         assertThrows(IllegalStateException.class, () -> durability.sync(0, 1, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void queueElementsShareTheDurabilityStatusOfTheQueue() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST)) {
+            final Durability durability = queue.durability();
+            try (final Appender appender = queue.createAppender();
+                 final Poller poller = queue.createPoller();
+                 final EntryReader entryReader = queue.createEntryReader();
+                 final EntryIterator entryIterator = queue.createEntryIterator();
+                 final IndexReader indexReader = queue.createIndexReader()) {
+                assertSame(durability, appender.durability());
+                assertSame(durability, poller.durability());
+                assertSame(durability, entryReader.durability());
+                assertSame(durability, entryIterator.durability());
+                assertSame(durability, indexReader.durability());
+            }
+        }
+        try (final Queue queue = Queue.open(dir(), OpenMode.READ_ONLY, SYNCING)) {
+            final DurabilityStatus status;
+            try (final Poller poller = queue.createPoller()) {
+                status = poller.durability();
+            }
+            makeDurable(6);
+            assertEquals(6, status.durableIndex(), "also after the poller is closed");
+            assertEquals(SyncState.OK, status.syncState());
+        }
+    }
+
+    @Test
+    void appenderSyncsTheEntriesAppendedThroughIt() throws InterruptedException {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST);
+             final Appender appender = queue.createAppender()) {
+            assertEquals(Index.NULL, appender.sync(0, TimeUnit.SECONDS), "nothing appended");
+            final long last = append(appender, 10);
+            assertEquals(last, appender.sync(10, TimeUnit.SECONDS));
+            final long next = append(appender, 5);
+            assertTrue(appender.requestSync() <= next);
+            awaitDurable(appender.durability(), next);
+        }
+    }
+
+    @Test
+    void appenderSyncsAlsoTheEntriesOfOtherAppendersBeforeItsLast() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST);
+             final Appender first = queue.createAppender();
+             final Appender second = queue.createAppender()) {
+            append(first, 3);
+            final long last = append(second, 4);
+            assertEquals(last, second.sync(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void appenderRejectsSyncingIfClosedOrTheQueueDoesNotSync() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, config(SyncMode.OFF))) {
+            final Appender appender = queue.createAppender();
+            append(appender, 1);
+            assertThrows(IllegalStateException.class, appender::requestSync);
+            assertThrows(IllegalStateException.class, () -> appender.sync(1, TimeUnit.SECONDS));
+            assertEquals(SyncState.OFF, appender.durability().syncState());
+            appender.close();
+            assertThrows(IllegalStateException.class, appender::requestSync);
+            assertThrows(IllegalStateException.class, () -> appender.sync(1, TimeUnit.SECONDS));
+        }
     }
 
     @Test

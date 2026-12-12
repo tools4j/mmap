@@ -214,7 +214,7 @@ final class DurabilityImpl implements Durability, Describable {
      * {@link #requestSync(long)} but without throwing: does nothing if the queue does not sync, syncing failed or was
      * aborted, or the entries are durable already, and reports a failure to start syncing to the error listener.
      *
-     * @param index the index up to which the entries are to be synced, the last of the queue when the appender closes
+     * @param index the index up to which the entries are to be synced, the last entry known to the appender
      */
     void requestSyncOnAppenderClose(final long index) {
         if (closed || accessMode == AccessMode.READ_ONLY) {

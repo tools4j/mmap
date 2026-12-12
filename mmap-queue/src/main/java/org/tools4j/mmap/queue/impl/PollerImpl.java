@@ -29,6 +29,7 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
+import org.tools4j.mmap.queue.api.DurabilityStatus;
 import org.tools4j.mmap.queue.api.EntryHandler;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.Poller;
@@ -43,6 +44,7 @@ final class PollerImpl implements Poller, Describable {
     private final String queueName;
     private final ReaderMappings mappings;
     private final Runnable onClose;
+    private final DurabilityStatus durability;
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
     private long nextIndex;
@@ -55,12 +57,14 @@ final class PollerImpl implements Poller, Describable {
     private final EntryHeaderFlyweight entryHeader = new EntryHeaderFlyweight();
 
     PollerImpl(final String queueName, final ReaderMappings mappings, final Runnable onClose,
+               final DurabilityStatus durability,
                final LifecycleListener lifecycleListener,
                final ErrorListener errorListener) {
         try {
             this.queueName = requireNonNull(queueName);
             this.mappings = requireNonNull(mappings);
             this.onClose = requireNonNull(onClose);
+            this.durability = requireNonNull(durability);
             this.lifecycleListener = requireNonNull(lifecycleListener);
             this.errorListener = requireNonNull(errorListener);
             this.nextIndex = Index.FIRST;
@@ -193,6 +197,11 @@ final class PollerImpl implements Poller, Describable {
         currentIndex = index;
         currentHeader = header;
         return CURSOR_MOVED;
+    }
+
+    @Override
+    public DurabilityStatus durability() {
+        return durability;
     }
 
     @Override
