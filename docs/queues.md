@@ -11,6 +11,10 @@ Contents:
   * [Syncer runtime and latency](#syncer-runtime-and-latency)
   * [Failures and warnings](#failures-and-warnings)
 * [Checksums](#checksums)
+* [Queue admin](#queue-admin)
+  * [Validating and switching checksums](#validating-and-switching-checksums)
+  * [Copying and compacting](#copying-and-compacting)
+  * [Truncating and deleting unused files](#truncating-and-deleting-unused-files)
   * [Command line tool](#command-line-tool)
 
 ## Introduction
@@ -210,7 +214,8 @@ The syncer warns through the error listener of the queue, each at most once per 
   file system that stalls, or that is slow
 
 Entries after the durable index may be lost on a crash of the machine, also partly: the operating system writes pages
-back in any order. `QueueAdmin.truncate(size)` removes them, see [Checksums](#checksums). On macOS, `msync` does not
+back in any order. `QueueAdmin.truncate(size)` removes them, see
+[Queue admin](#truncating-and-deleting-unused-files). On macOS, `msync` does not
 flush the drive's write cache, so recently synced entries may still be lost on a power loss.
 
 ## Checksums
@@ -222,39 +227,52 @@ checksums, both return 0. An entry whose stored length is corrupt is read as an 
 throwing, and fails the comparison. Computing the checksum reads the entry data once more when appending, using the
 JVM's CRC intrinsics.
 
-Whether entries have checksums is part of the queue layout, stored when the queue is created: `ChecksumMode` `ON`,
-`OFF` or `AUTO` (system property `mmap.queue.checksums`, or `QueueConfigurator.checksumMode(..)`). The default `AUTO`
-follows the [sync mode](#sync-mode): checksums are on if the queue syncs its entries to disk, and off otherwise, as
-they detect almost nothing in memory (`ChecksumMode.resolve(syncMode)`). `Queue.layout().checksumMode()` returns the stored mode, `ON` or `OFF`.
+Whether entries have checksums is part of the queue layout, stored when the queue is created: `ChecksumMode` `ON`, `OFF`
+or `AUTO` (system property `mmap.queue.checksums`, or `QueueConfigurator.checksumMode(..)`). The default `AUTO` follows
+the [sync mode](#sync-mode): checksums are on if the queue syncs its entries to disk, and off otherwise, as they detect
+almost nothing in memory (`ChecksumMode.resolve(syncMode)`). `Queue.layout().checksumMode()` returns the stored mode,
+`ON` or `OFF`.
 
-`QueueAdmin` validates the checksums of an existing queue, or switches them on or off. It holds nothing between
-operations; each operation takes the access it needs while it runs:
+`QueueAdmin` validates the checksums of an existing queue, or switches them on or off, see
+[Queue admin](#queue-admin).
+
+## Queue admin
+`QueueAdmin` maintains an existing queue: it validates and switches checksums, copies, compacts and truncates the
+queue, and deletes unused files. It holds nothing between operations; each operation takes the access it needs while
+it runs:
 ```java
 QueueAdmin admin = QueueAdmin.of(new File("/tmp/myQueue"));
-admin.enableChecksums();//or disableChecksums()
+QueueLayoutConfig layout = admin.layout();
+long size = admin.size();
 admin.validateChecksums(index -> System.out.println("invalid entry: " + index));
+admin.enableChecksums();//or disableChecksums()
 ```
+`layout()`, `size()` and `validateChecksums(..)` only read the queue, also while appenders are running. The operations
+changing the queue do so with exclusive access: they lock the queue's meta file, so that opening the queue waits until
+they are done, and claim all appender IDs, so that they fail if an appender is open. An appender that crashed keeps its
+ID: `releaseAllAppenderIds()` or `releaseAppenderIds(ids)` release such IDs, but only once the appenders holding them
+are known to be no longer running, as two appenders with the same ID corrupt the queue.
+
+### Validating and switching checksums
 `validateChecksums(..)` reports each entry whose stored and computed checksums differ. It only reads the queue, also
 while appenders are running: readers see complete entries only, as the appender writes length and checksum before
 publishing the entry, so it validates the entries appended so far.
 
-`enableChecksums()` and `disableChecksums()` change the queue with exclusive access: they lock the queue's meta file,
-so that opening the queue waits until they are done, and claim all appender IDs, so that they fail if an appender is
-open. An appender that crashed keeps its ID: `releaseAllAppenderIds()` or `releaseAppenderIds(ids)` release such IDs,
-but only once the appenders holding them are known to be no longer running, as two appenders with the same ID
-corrupt the queue. Appenders created afterwards use the new mode, also in queue instances opened before, but the layout and the readers
-of those instances keep the previous one: close the instances of the queue first, or reopen them afterwards.
-`enableChecksums()` computes and stores the checksum of every entry, syncs the payload files to disk and only then
-sets the mode, so that an interrupted call leaves the queue without checksums and can be repeated.
-`disableChecksums()` only changes the mode; the stored checksums are ignored from then on.
+`enableChecksums()` and `disableChecksums()` change the queue with exclusive access. Appenders created afterwards use
+the new mode, also in queue instances opened before, but the layout and the readers of those instances keep the previous
+one: close the instances of the queue first, or reopen them afterwards. `enableChecksums()` computes and stores the
+checksum of every entry, syncs the payload files to disk and only then sets the mode, so that an interrupted call leaves
+the queue without checksums and can be repeated. `disableChecksums()` only changes the mode; the stored checksums are
+ignored from then on.
 
+### Copying and compacting
 `copyTo(dir)` copies the queue to a new queue in another directory, with exclusive access, so that the copy is a
 consistent snapshot; `copyTo(dir, false)` copies the entries appended so far, also while appenders are running. A copy
 validates the checksums of the entries it copies and keeps their indices, and is synced to disk before `copyTo(..)`
-returns. `copyTo(..)` with a layout and a filter
-creates the copy with another layout, for instance other region sizes or checksums switched on, and removes the
-entries the filter rejects, for instance corrupt ones, which fail the copy otherwise; the entries after a removed
-entry move down by one index per entry removed before them, so indices stored by applications must be adjusted:
+returns. `copyTo(..)` with a layout and a filter creates the copy with another layout, for instance other region sizes
+or checksums switched on, and removes the entries the filter rejects, for instance corrupt ones, which fail the copy
+otherwise; the entries after a removed entry move down by one index per entry removed before them, so indices stored by
+applications must be adjusted:
 ```java
 admin.copyTo(new File("/tmp/myQueueCopy"), true, admin.layout(),
         entry -> entry.storedChecksum() == entry.computeChecksum(),
@@ -268,6 +286,7 @@ file from which it completes even if interrupted: it replaces the queue files wi
 the layout of the copy, clearing the flag. While the flag is set, the queue cannot be opened; the next operation with
 exclusive access, for instance `compact()` again, completes it.
 
+### Truncating and deleting unused files
 `truncate(size)` removes the entries from the given size on, with exclusive access, for instance those of a crash
 that were appended but not synced to disk; the other entries keep their indices. Their files are kept and used again
 by the entries appended next; `deleteUnusedFiles()` deletes the files no entry refers to, with exclusive access: the
@@ -275,10 +294,10 @@ payload files of appender IDs without entries, and the rolled payload and header
 refers to.
 
 ### Command line tool
-The command line tool `mmap-admin` does the same from a shell, one command per `QueueAdmin` operation. Its
-distribution, `mmap-queue-<version>-admin.zip`,
-contains the start scripts `bin/mmap-admin` and `bin/mmap-admin.bat` and the jars of mmap-queue, mmap-mapping and
-mmap-core; from source, `./gradlew :mmap-queue:installDist` installs it to `mmap-queue/build/install/mmap-admin`.
+The command line tool `mmap-admin` does the same from a shell, one command per `QueueAdmin` operation. Its distribution,
+`mmap-queue-<version>-admin.zip`, contains the start scripts `bin/mmap-admin` and `bin/mmap-admin.bat` and the jars of
+mmap-queue, mmap-mapping and mmap-core; from source, `./gradlew :mmap-queue:installDist` installs it to
+`mmap-queue/build/install/mmap-admin`.
 ```
 mmap-admin <queue-dir> info                 # the queue layout and the number of entries
 mmap-admin <queue-dir> validate-checksums   # lists invalid entries, exit code 1 if there are any
