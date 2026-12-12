@@ -166,6 +166,7 @@ public enum QueuePerf {
     }
 
     //chronicle-queue is an optional dependency: only the distribution includes it
+    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
     private static boolean chronicleOnClassPath() {
         try {
             Class.forName(CHRONICLE_QUEUE_CLASS, false, QueuePerf.class.getClassLoader());
