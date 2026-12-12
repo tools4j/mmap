@@ -49,6 +49,7 @@ import org.tools4j.mmap.queue.api.QueueAdmin;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
@@ -61,6 +62,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
@@ -197,7 +199,8 @@ public final class QueueAdminImpl implements QueueAdmin {
 
     /**
      * Appends the entries up to the first empty header that the filter keeps to a new queue created with the given
-     * layout, validating their checksums, and syncs the new queue; deletes the new queue if this fails.
+     * layout, validating their checksums, and syncs the new queue: through its appender if it syncs, waiting as long
+     * as syncing takes, else by forcing its files to disk after closing it; deletes the new queue if this fails.
      */
     private long copyEntries(final QueueLayoutConfig source, final File directory, final QueueLayoutConfig layout,
                              final Predicate<? super Entry> filter, final LongConsumer removedEntries) {
@@ -205,6 +208,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         final QueueFiles target = new QueueFiles(directory);
         final Queue queue = Queue.open(directory, OpenMode.CREATE, QueueLayoutConfigs.applyLayout(defaults, layout));
         try {
+            final boolean syncing = queue.layout().syncMode() == SyncMode.ON;
             final boolean checksums = source.checksumMode() == ChecksumMode.ON;
             final int maxEntryLength = queue.layout().maxEntryLength();
             final EntryFlyweight entry = new EntryFlyweight();
@@ -229,9 +233,14 @@ public final class QueueAdminImpl implements QueueAdmin {
                             appender.append(entry.buffer(), 0, entry.length());
                             copied[0]++;
                         });
+                if (syncing) {
+                    appender.sync(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+                }
             }
             queue.close();
-            syncFiles(target);
+            if (!syncing) {
+                syncFiles(target);
+            }
             FileChannels.forceDirectory(directory);
             if (createdDirectory) {
                 FileChannels.forceDirectory(directory.getAbsoluteFile().getParentFile());
@@ -800,12 +809,11 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     /**
-     * Forces the queue files to disk after their mappings were closed: the page cache holds the pages written through
-     * the mappings, which fsync writes on Linux and macOS.
+     * Forces the files of a queue that does not sync to disk after their mappings were closed: the page cache holds
+     * the pages written through the mappings, which fsync writes on Linux and macOS; on Windows, it is not verified
+     * that FlushFileBuffers writes the pages of unmapped views.
      */
     private static void syncFiles(final QueueFiles queue) {
-        //TODO sync through the appender of the copy once queues sync (msync step 4), as it is not verified that
-        //     FlushFileBuffers writes the pages of unmapped views on Windows
         for (final File file : queue.listFiles()) {
             try (final FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.WRITE)) {
                 channel.force(true);
