@@ -45,6 +45,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -75,9 +76,13 @@ class QueueSyncerTest {
     @TempDir
     Path tempDir;
 
-    private static final String FALLS_BEHIND = "Syncing falls behind: more entries were committed since the last " +
-            "sync than several sync rounds sync; sync more often, with a shorter sync interval or more frequent sync " +
-            "requests";
+    /** 16 payload bytes per entry of 8 data bytes, so 3 entries per round */
+    private static final long ROUND_LIMIT = 32;
+    private static final int ENTRIES_PER_ROUND = 3;
+    private static final long STEP_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
+    /** The steps of falling behind just before warning, the first step starting to fall behind */
+    private static final int STEPS_BEHIND = (int) (QueueSyncer.BEHIND_NANOS / STEP_NANOS);
+    private static final String FALLS_BEHIND = "Syncing falls behind";
     private static final String CAUGHT_UP = "Syncing caught up: all committed entries are synced";
     private final List<String> warnings = new ArrayList<>();
     private long nanos;
@@ -140,84 +145,137 @@ class QueueSyncerTest {
     }
 
     @Test
-    void roundStopsAtRoundLimitAndWarnsWhenFallingBehind() {
+    void roundStopsAtRoundLimit() {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
-             final QueueSyncer syncer = syncer(32)) {
+             final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
             for (int i = 0; i < 20; i++) {
-                appender.append(new byte[8]);//16 payload bytes each, so 3 entries per round
+                appender.append(new byte[8]);
             }
             for (int round = 0; round < 6; round++) {
                 assertTrue(syncer.sync());
-                assertEquals(round * 3 + 2, syncer.durableIndex());
-                assertEquals(round < 3 ? List.of() : List.of(FALLS_BEHIND), warnings, "round " + round);
+                assertEquals(round * ENTRIES_PER_ROUND + 2, syncer.durableIndex());
             }
             assertFalse(syncer.sync());
             assertEquals(19, syncer.durableIndex());
-            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP), warnings);
+            assertEquals(List.of(), warnings, "busy, but not appending faster than syncing");
+        }
+    }
+
+    @Test
+    void warnsWhenAppendingFasterThanSyncingForAWhileAndWhenCaughtUp() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
             assertFalse(syncer.sync());
-            assertEquals(19, syncer.durableIndex());
+            busy(appender, syncer, STEPS_BEHIND, ENTRIES_PER_ROUND + 1);
+            assertEquals(List.of(), warnings, "just under " + QueueSyncer.BEHIND_NANOS + " ns");
+            busy(appender, syncer, 1, ENTRIES_PER_ROUND + 1);
+            //40 entries appended and 30 synced per second, 16 bytes each, 54 entries not synced
+            assertEquals(List.of("Syncing falls behind: for 5 s, entries were appended at about 640 bytes/s and " +
+                    "synced at about 480 bytes/s, about 864 bytes are not synced; the disk syncs slower than entries " +
+                    "are appended"), warnings);
+            busy(appender, syncer, 2 * STEPS_BEHIND, ENTRIES_PER_ROUND + 1);
+            assertEquals(1, warnings.size(), "warned once while behind");
+            catchUp(syncer);
+            assertEquals(CAUGHT_UP, warnings.get(1));
             assertEquals(2, warnings.size());
         }
     }
 
     @Test
-    void warnsOfFallingBehindAtMostOncePerQuietPeriodWithEpisodesNotWarned() {
+    void doesNotWarnWhileBusySyncingAsFastAsAppending() {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
-             final QueueSyncer syncer = syncer(0)) {
-            syncPeak(appender, syncer, QueueSyncer.ROUNDS_BEHIND + 1);
-            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP), warnings);
-            nanos += QueueSyncer.WARNING_QUIET_PERIOD_NANOS - 1;
-            syncPeak(appender, syncer, QueueSyncer.ROUNDS_BEHIND + 1);
-            syncPeak(appender, syncer, QueueSyncer.ROUNDS_BEHIND + 1);
-            assertEquals(2, warnings.size(), "within the quiet period");
-            nanos++;
-            syncPeak(appender, syncer, QueueSyncer.ROUNDS_BEHIND + 1);
-            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP,
-                    FALLS_BEHIND + " (fell behind 2 more times since the last warning)", CAUGHT_UP), warnings);
-            nanos += QueueSyncer.WARNING_QUIET_PERIOD_NANOS;
-            syncPeak(appender, syncer, QueueSyncer.ROUNDS_BEHIND + 1);
-            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP), warnings.subList(4, 6), "count reset");
-            nanos += QueueSyncer.WARNING_QUIET_PERIOD_NANOS;
-            syncPeak(appender, syncer, QueueSyncer.ROUNDS_BEHIND);
-            assertEquals(6, warnings.size(), "3 capped rounds are no episode");
+             final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
+            assertFalse(syncer.sync());
+            for (int i = 0; i < 10; i++) {
+                appender.append(new byte[8]);
+            }
+            busy(appender, syncer, 4 * STEPS_BEHIND, ENTRIES_PER_ROUND);
+            assertEquals(List.of(), warnings);
         }
     }
 
     @Test
-    void warnsOfEpisodeStartedWithinQuietPeriodAfterItIfStillBehind() {
+    void doesNotWarnOfShortBursts() {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
-             final QueueSyncer syncer = syncer(0)) {
-            syncPeak(appender, syncer, QueueSyncer.ROUNDS_BEHIND + 1);
-            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP), warnings);
-            nanos += QueueSyncer.WARNING_QUIET_PERIOD_NANOS - 1;
-            for (int i = 0; i < 3 * QueueSyncer.ROUNDS_BEHIND; i++) {
-                appender.append(new byte[8]);
+             final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
+            assertFalse(syncer.sync());
+            for (int burst = 0; burst < 3; burst++) {
+                busy(appender, syncer, STEPS_BEHIND / 2, 2 * ENTRIES_PER_ROUND);
+                busy(appender, syncer, STEPS_BEHIND / 2, ENTRIES_PER_ROUND - 1);
             }
-            for (int round = 0; round < 2 * QueueSyncer.ROUNDS_BEHIND; round++) {
-                assertTrue(syncer.sync());
-            }
-            assertEquals(2, warnings.size(), "within the quiet period");
-            nanos++;
-            assertTrue(syncer.sync());
-            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP, FALLS_BEHIND), warnings, "still behind");
-            while (syncer.sync()) {
-                //catching up
-            }
-            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP, FALLS_BEHIND, CAUGHT_UP), warnings);
+            assertEquals(List.of(), warnings);
         }
     }
 
-    /** Appends entries and syncs them in rounds of one entry each, as the runtime does with round limit 0 */
-    private static void syncPeak(final Appender appender, final QueueSyncer syncer, final int entries) {
-        for (int i = 0; i < entries; i++) {
-            appender.append(new byte[8]);
+    @Test
+    void warnsOfFallingBehindAtMostOncePerQuietPeriodCountingTheTimesNotWarned() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
+            assertFalse(syncer.sync());
+            fallBehindAndCatchUp(appender, syncer);
+            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP), kinds());
+            fallBehindAndCatchUp(appender, syncer);
+            fallBehindAndCatchUp(appender, syncer);
+            assertEquals(2, warnings.size(), "within the quiet period");
+            nanos += QueueSyncer.WARNING_QUIET_PERIOD_NANOS;
+            fallBehindAndCatchUp(appender, syncer);
+            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP, FALLS_BEHIND, CAUGHT_UP), kinds());
+            assertTrue(warnings.get(2).endsWith(" (fell behind 2 more times since the last warning)"), warnings.get(2));
+            nanos += QueueSyncer.WARNING_QUIET_PERIOD_NANOS;
+            fallBehindAndCatchUp(appender, syncer);
+            assertTrue(warnings.get(4).endsWith("are appended"), "count reset: " + warnings.get(4));
         }
-        while (syncer.sync()) {
-            //catching up
+    }
+
+    @Test
+    void warnsAfterTheQuietPeriodIfStillBehind() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
+            assertFalse(syncer.sync());
+            fallBehindAndCatchUp(appender, syncer);
+            busy(appender, syncer, STEPS_BEHIND + 1, ENTRIES_PER_ROUND + 1);
+            assertEquals(2, warnings.size(), "within the quiet period");
+            nanos += QueueSyncer.WARNING_QUIET_PERIOD_NANOS;
+            busy(appender, syncer, 1, ENTRIES_PER_ROUND + 1);
+            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP, FALLS_BEHIND), kinds(), "still behind");
+            catchUp(syncer);
+            assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP, FALLS_BEHIND, CAUGHT_UP), kinds());
         }
+    }
+
+    /** Falls behind for just long enough to be warned of, then catches up */
+    private void fallBehindAndCatchUp(final Appender appender, final QueueSyncer syncer) {
+        busy(appender, syncer, STEPS_BEHIND + 1, ENTRIES_PER_ROUND + 1);
+        catchUp(syncer);
+    }
+
+    /** Runs the given number of steps, each appending the given number of entries and running one capped round */
+    private void busy(final Appender appender, final QueueSyncer syncer, final int steps, final int entriesPerStep) {
+        for (int step = 0; step < steps; step++) {
+            nanos += STEP_NANOS;
+            for (int i = 0; i < entriesPerStep; i++) {
+                appender.append(new byte[8]);
+            }
+            assertTrue(syncer.sync(), "capped");
+        }
+    }
+
+    /** Runs rounds without appending until a round is no longer capped */
+    private void catchUp(final QueueSyncer syncer) {
+        do {
+            nanos += STEP_NANOS;
+        } while (syncer.sync());
+    }
+
+    /** Returns the warnings without the details of falling behind */
+    private List<String> kinds() {
+        return warnings.stream().map(warning -> warning.startsWith(FALLS_BEHIND) ? FALLS_BEHIND : warning).toList();
     }
 
     @Test

@@ -65,8 +65,11 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConf
  * process, until the queue is repaired: after a failed sync, the operating system may report later syncs as successful
  * although the data did not reach the disk.
  * <p>
- * Warns when syncing falls behind, after several capped rounds in a row, and when it caught up again; at most one such
- * pair per quiet period, the next warning counting the episodes not warned of in between.
+ * Warns when syncing falls behind, and when it caught up again. Syncing that is busy, its rounds capped one after the
+ * other, is not behind as long as it syncs entries as fast as they are appended: it falls behind once entries are
+ * appended faster than they are synced for {@linkplain #BEHIND_NANOS a while}, both rates being exponential moving
+ * averages over the rounds of the busy period, and the backlog grew meanwhile. At most one such warning per quiet
+ * period, the next one counting the times it fell behind without a warning in between.
  * <p>
  * Allocates mappings when it first syncs the header and the payload of an appender, and when a round reaches a rolled
  * file, which is opened then, and nothing in other rounds; the warning message is built in a string builder allocated
@@ -75,8 +78,10 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConf
 final class QueueSyncer implements Closeable, Describable {
     /** The payload bytes after which a round stops: 64 MB */
     static final long ROUND_LIMIT = 64L << 20;
-    /** The number of consecutive rounds capped by the round limit that count as falling behind */
-    static final int ROUNDS_BEHIND = 4;
+    /** The time constant of the moving averages of the append and sync rates: 1 second */
+    static final long RATE_TIME_CONSTANT_NANOS = TimeUnit.SECONDS.toNanos(1);
+    /** The time during which entries are appended faster than they are synced that counts as falling behind: 5 seconds */
+    static final long BEHIND_NANOS = TimeUnit.SECONDS.toNanos(5);
     /** The minimum time between two warnings that syncing falls behind: 60 seconds */
     static final long WARNING_QUIET_PERIOD_NANOS = TimeUnit.SECONDS.toNanos(60);
 
@@ -140,7 +145,7 @@ final class QueueSyncer implements Closeable, Describable {
             return false;
         }
         final Round scanned = scan(header, durableIndex + 1);
-        backlog.roundEnded(scanned.capped());
+        backlog.roundScanned(scanned);
         if (scanned.isEmpty()) {
             return false;
         }
@@ -168,7 +173,7 @@ final class QueueSyncer implements Closeable, Describable {
 
     /**
      * Scans the headers from the given index, collecting the appenders of the round and their payload ranges until the
-     * round limit; returns the round
+     * round limit, and searches the last committed entry if the round is capped; returns the round
      */
     private Round scan(final DynamicMutableMapping header, final long firstIndex) {
         final Round result = round.start(firstIndex);
@@ -176,12 +181,12 @@ final class QueueSyncer implements Closeable, Describable {
         long hdr;
         while ((hdr = Headers.probeHeader(header, index)) != NULL_HEADER) {
             if (result.full()) {
-                return result.end(true);
+                return result.end(Headers.binarySearchLastIndexFromNonEmpty(header, index));
             }
             result.add(Headers.appenderId(hdr), Headers.payloadPosition(hdr));
             index++;
         }
-        return result.end(false);
+        return result.end(result.lastIndex());
     }
 
     private void fail(final UncheckedIOException failure) {
@@ -234,7 +239,7 @@ final class QueueSyncer implements Closeable, Describable {
         private long bytes;
         private long firstIndex;
         private long lastIndex;
-        private boolean capped;
+        private long lastCommittedIndex;
 
         Round(final long limit) {
             this.limit = limit;
@@ -249,13 +254,13 @@ final class QueueSyncer implements Closeable, Describable {
             bytes = 0;
             firstIndex = index;
             lastIndex = index - 1;
-            capped = false;
+            lastCommittedIndex = lastIndex;
             return this;
         }
 
-        /** Ends the round, capped by the round limit or at the last committed entry */
-        Round end(final boolean limitReached) {
-            capped = limitReached;
+        /** Ends the round, capped by the round limit if the given last committed entry is after its last entry */
+        Round end(final long lastCommitted) {
+            lastCommittedIndex = lastCommitted;
             return this;
         }
 
@@ -312,8 +317,22 @@ final class QueueSyncer implements Closeable, Describable {
             return lastIndex < firstIndex;
         }
 
+        /** Returns the last entry committed when the round was scanned, after its last entry if it is capped */
+        long lastCommittedIndex() {
+            return lastCommittedIndex;
+        }
+
         boolean capped() {
-            return capped;
+            return lastCommittedIndex > lastIndex;
+        }
+
+        /**
+         * Returns the payload bytes per entry of the round, or zero if unknown, as only the entries of an appender
+         * followed by another one of it in the round are counted
+         */
+        long bytesPerEntry() {
+            final long counted = lastIndex - firstIndex + 1 - appenders;
+            return counted > 0 ? bytes / counted : 0;
         }
     }
 
@@ -410,20 +429,31 @@ final class QueueSyncer implements Closeable, Describable {
     }
 
     /**
-     * Tracks capped rounds in a row: the {@link #ROUNDS_BEHIND}th starts an episode of falling behind, warned of once
-     * no other was warned of within the quiet period, also later in the episode, so that frequent peaks do not flood the
-     * log; the next warning counts the episodes ended without one, and a warned episode ends with a warning that
-     * syncing caught up
+     * Tracks the busy periods of syncing, in which rounds are capped one after the other, and the rates at which
+     * entries are appended and synced in them, as exponential moving averages with time constant
+     * {@link #RATE_TIME_CONSTANT_NANOS}, weighted by the time between rounds. Entries appended faster than synced for
+     * {@link #BEHIND_NANOS}, the backlog having grown meanwhile, means falling behind; warned of once no other was
+     * warned of within the quiet period, also later while still behind, so that frequent peaks do not flood the log;
+     * the next warning counts the times fallen behind without one, and a busy period with a warning ends with a
+     * warning that syncing caught up. The rates are counted in entries, and converted to bytes for the warning with
+     * the bytes per entry of the last round that measured them.
      */
     private static final class Backlog {
+        private static final long NONE = -1;
         private final Describable source;
         private final ErrorListener errorListener;
         private final LongSupplier nanoClock;
         private final StringBuilder warning = new StringBuilder(256);
-        private int roundsCapped;
+        private final Sample previous = new Sample();
+        private final Rates rates = new Rates();
+        private long bytesPerEntry;
+        private long fasterSinceNanos = NONE;
+        private long backlogWhenFaster;
+        private boolean behind;
+        private boolean behindWarned;
+        private boolean busyWarned;
+        private int timesNotWarned;
         private long nextWarningNanos;
-        private boolean episodeWarned;
-        private int episodesNotWarned;
 
         Backlog(final Describable source, final ErrorListener errorListener, final LongSupplier nanoClock) {
             this.source = source;
@@ -432,56 +462,167 @@ final class QueueSyncer implements Closeable, Describable {
             this.nextWarningNanos = nanoClock.getAsLong();
         }
 
-        /** Counts the end of a round, capped or at the last committed entry */
-        void roundEnded(final boolean capped) {
-            if (capped) {
-                roundCapped();
+        /** Counts a scanned round: capped, it updates the rates of the busy period, else it ends the busy period */
+        void roundScanned(final Round scanned) {
+            final long now = nanoClock.getAsLong();
+            final long durable = scanned.firstIndex() - 1;
+            final long committed = scanned.lastCommittedIndex();
+            if (!scanned.capped()) {
+                caughtUp();
+                previous.set(now, durable, committed);
+                return;
+            }
+            final long elapsedNanos = now - previous.nanos;
+            if (!previous.isSet() || elapsedNanos <= 0) {
+                previous.set(now, durable, committed);
+                return;
+            }
+            rates.update(committed - previous.committed, durable - previous.durable, elapsedNanos);
+            previous.set(now, durable, committed);
+            final long bytes = scanned.bytesPerEntry();
+            if (bytes > 0) {
+                bytesPerEntry = bytes;
+            }
+            if (rates.appendingFaster()) {
+                appendingFaster(now, committed - durable);
             } else {
-                reachedLast();
+                endBehind();
             }
         }
 
-        private void roundCapped() {
-            if (roundsCapped < ROUNDS_BEHIND) {
-                roundsCapped++;
-            }
-            if (roundsCapped < ROUNDS_BEHIND || episodeWarned) {
+        private void appendingFaster(final long now, final long backlog) {
+            if (fasterSinceNanos == NONE) {
+                fasterSinceNanos = now;
+                backlogWhenFaster = backlog;
                 return;
             }
-            final long now = nanoClock.getAsLong();
+            if (behindWarned || now - fasterSinceNanos < BEHIND_NANOS || backlog <= backlogWhenFaster) {
+                return;
+            }
+            behind = true;
             if (now - nextWarningNanos < 0) {
                 return;
             }
-            errorListener.onWarning(source, fallenBehindMessage());
+            errorListener.onWarning(source, fallenBehindMessage(now - fasterSinceNanos, backlog));
             nextWarningNanos = now + WARNING_QUIET_PERIOD_NANOS;
-            episodesNotWarned = 0;
-            episodeWarned = true;
+            timesNotWarned = 0;
+            behindWarned = true;
+            busyWarned = true;
         }
 
-        private void reachedLast() {
-            if (episodeWarned) {
-                errorListener.onWarning(source, caughtUpMessage());
-                episodeWarned = false;
-            } else if (roundsCapped >= ROUNDS_BEHIND) {
-                episodesNotWarned++;
+        private void endBehind() {
+            if (behind && !behindWarned) {
+                timesNotWarned++;
             }
-            roundsCapped = 0;
+            fasterSinceNanos = NONE;
+            behind = false;
+            behindWarned = false;
         }
 
-        private CharSequence fallenBehindMessage() {
+        private void caughtUp() {
+            endBehind();
+            rates.reset();
+            if (busyWarned) {
+                errorListener.onWarning(source, caughtUpMessage());
+                busyWarned = false;
+            }
+        }
+
+        private CharSequence fallenBehindMessage(final long behindNanos, final long backlog) {
             warning.setLength(0);
-            warning.append("Syncing falls behind: more entries were committed since the last sync than several sync ")
-                    .append("rounds sync; sync more often, with a shorter sync interval or more frequent sync requests");
-            if (episodesNotWarned > 0) {
-                warning.append(" (fell behind ").append(episodesNotWarned)
-                        .append(episodesNotWarned == 1 ? " more time" : " more times")
+            warning.append("Syncing falls behind: for ").append(TimeUnit.NANOSECONDS.toSeconds(behindNanos))
+                    .append(" s, entries were appended at about ");
+            appendAmount(rates.appendRate());
+            warning.append("/s and synced at about ");
+            appendAmount(rates.syncRate());
+            warning.append("/s, about ");
+            appendAmount(backlog);
+            warning.append(" are not synced; the disk syncs slower than entries are appended");
+            if (timesNotWarned > 0) {
+                warning.append(" (fell behind ").append(timesNotWarned)
+                        .append(timesNotWarned == 1 ? " more time" : " more times")
                         .append(" since the last warning)");
             }
             return warning;
         }
 
+        /** Appends the given number of entries in bytes, or as entries if the bytes per entry are unknown */
+        private void appendAmount(final long entries) {
+            if (bytesPerEntry == 0) {
+                warning.append(entries).append(entries == 1 ? " entry" : " entries");
+                return;
+            }
+            final long bytes = entries * bytesPerEntry;
+            if (bytes >= 10L << 30) {
+                warning.append(bytes >> 30).append(" GB");
+            } else if (bytes >= 10L << 20) {
+                warning.append(bytes >> 20).append(" MB");
+            } else if (bytes >= 10L << 10) {
+                warning.append(bytes >> 10).append(" KB");
+            } else {
+                warning.append(bytes).append(" bytes");
+            }
+        }
+
         private CharSequence caughtUpMessage() {
             return "Syncing caught up: all committed entries are synced";
+        }
+    }
+
+    /** The durable and last committed index when a round was scanned */
+    private static final class Sample {
+        private long nanos;
+        private long durable = Index.NULL;
+        private long committed = Index.NULL - 1;
+
+        boolean isSet() {
+            return committed >= durable;
+        }
+
+        void set(final long time, final long durableIndex, final long committedIndex) {
+            nanos = time;
+            durable = durableIndex;
+            committed = committedIndex;
+        }
+    }
+
+    /**
+     * The rates at which entries are appended and synced in a busy period, in entries per second, as exponential
+     * moving averages weighted by the time between rounds
+     */
+    private static final class Rates {
+        private double appendRate = Double.NaN;
+        private double syncRate = Double.NaN;
+
+        void reset() {
+            appendRate = Double.NaN;
+            syncRate = Double.NaN;
+        }
+
+        void update(final long appended, final long synced, final long elapsedNanos) {
+            final double nanosPerSecond = TimeUnit.SECONDS.toNanos(1);
+            final double appending = appended * nanosPerSecond / elapsedNanos;
+            final double syncing = synced * nanosPerSecond / elapsedNanos;
+            if (Double.isNaN(appendRate)) {
+                appendRate = appending;
+                syncRate = syncing;
+                return;
+            }
+            final double weight = 1 - Math.exp(-(double) elapsedNanos / RATE_TIME_CONSTANT_NANOS);
+            appendRate += weight * (appending - appendRate);
+            syncRate += weight * (syncing - syncRate);
+        }
+
+        boolean appendingFaster() {
+            return appendRate > syncRate;
+        }
+
+        long appendRate() {
+            return Math.round(appendRate);
+        }
+
+        long syncRate() {
+            return Math.round(syncRate);
         }
     }
 }
