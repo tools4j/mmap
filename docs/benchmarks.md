@@ -45,6 +45,9 @@ the latency percentiles of each receiver are printed after the first million (wa
 | `--checksums <mode>`            | mmap only: store a checksum per message, `on`, `off`, `auto` | `auto`, on on disk |
 | `--sync <mode>`                 | mmap only: sync messages to disk, `on`, `off`, `auto`        | `auto`, on on disk |
 | `--sync-interval <time>`        | mmap only: background sync interval, e.g. `10ms`; `0` syncs only when senders close | `0` |
+| `--sync-request <n>`           | mmap only: senders request a sync after every n messages, `0` for none | `0` |
+| `--durable-only`                | mmap only: receivers read durable messages only, so the latency includes syncing | off |
+| `--syncer-idler <mode>`         | mmap only: how the syncer runtime idles, e.g. `BUSY_SPIN`    | `BACKOFF`          |
 
 Run `--help` for all options. Other mmap settings can be passed as system properties (see `QueueConfigurations`), e.g.
 `java -Dmmap.queue.pollerHeaderRegionCacheSize=4 -jar mmap-perf/build/install/mmap-perf/lib/mmap-perf.jar --queue mmap`.
@@ -52,6 +55,11 @@ Run `--help` for all options. Other mmap settings can be passed as system proper
 Notes:
 * Results depend heavily on the machine: for stable numbers use a quiet machine (or isolated cores), a fast local disk
   or `--dir /dev/shm` on Linux, and enough messages for the JIT to warm up.
+* Durability: with `--sync on --durable-only` and `--sync-request <n>` or a `--sync-interval`, the latency runs from
+  claiming a message to reading it once it is synced to disk, as an application acting on durable messages only sees
+  it. The default syncer idler `BACKOFF` parks up to 1 ms between rounds, which adds up to that much to each sync
+  requested while it parks; for syncing on the hot path try `--syncer-idler BUSY_SPIN`, which costs a CPU. Syncing is
+  meaningless on a memory file system such as tmpfs, where `--sync auto` turns it off: use a `--dir` on disk.
 * `--pin` assigns one CPU per thread from the given CPU list (e.g. `2-7` or `2,4,6,8`; without a list from CPU 2 up to
   the highest online CPU, leaving CPUs 0 and 1 to the OS and other processes), first to the senders, then to the
   receivers, and the remaining CPUs to the mmap mapping runtime threads. Pinning is supported on Linux only, through FFM on

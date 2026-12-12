@@ -28,7 +28,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.tools4j.mmap.core.idle.IdleMode;
 import org.tools4j.mmap.queue.config.ChecksumMode;
+import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
@@ -59,6 +61,8 @@ public class QueuePerfTest {
             "--queue mmap --prefill payload --strategy SyncMappingStrategy",
             "--queue mmap --checksums on --senders 2",
             "--queue mmap --sync on --sync-interval 1ms --senders 2",
+            "--queue mmap --sync on --sync-request 1 --durable-only --syncer-idler busy_spin --senders 2",
+            "--queue mmap --sync on --sync-request 100 --durable-only --reader iterator",
             "--queue mmap --senders 2 --pin 0-3",
             "--queue mmap --pin --receivers 1",
             "--queue chronicle --senders 2 --receivers 2"
@@ -72,6 +76,28 @@ public class QueuePerfTest {
         QueuePerf.run(Objects.requireNonNull(options));
 
         //then
+        assertThat(tempDir.list()).isEmpty();
+    }
+
+    @Test
+    public void durableOnlyRunWithoutSyncsIsRejected() {
+        //given: no sync requests, and the default sync interval being zero
+        final PerfOptions options = Objects.requireNonNull(PerfOptions.parse("--queue", "mmap", "--sync", "on",
+                "--durable-only", "--dir", tempDir.toString()));
+        final String syncInterval = System.getProperty(QueueConfigurations.SYNC_INTERVAL_PROPERTY);
+        System.setProperty(QueueConfigurations.SYNC_INTERVAL_PROPERTY, "0");
+        try {
+            //when + then
+            assertThatThrownBy(() -> QueuePerf.run(options))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("need sync requests or a sync interval");
+        } finally {
+            if (syncInterval == null) {
+                System.clearProperty(QueueConfigurations.SYNC_INTERVAL_PROPERTY);
+            } else {
+                System.setProperty(QueueConfigurations.SYNC_INTERVAL_PROPERTY, syncInterval);
+            }
+        }
         assertThat(tempDir.list()).isEmpty();
     }
 
@@ -118,6 +144,14 @@ public class QueuePerfTest {
         assertThat(sync.sync()).isEqualTo(SyncMode.ON);
         assertThat(sync.syncInterval()).isEqualTo(10_000_000);
         assertThat(Objects.requireNonNull(PerfOptions.parse("--sync-interval", "0")).syncInterval()).isZero();
+        assertThat(defaults.syncRequest()).isZero();
+        assertThat(defaults.durableOnly()).isFalse();
+        assertThat(defaults.syncerIdler()).isNull();
+        final PerfOptions durable = Objects.requireNonNull(PerfOptions.parse("--sync-request", "1k",
+                "--durable-only", "--syncer-idler", "Busy_Spin"));
+        assertThat(durable.syncRequest()).isEqualTo(1000);
+        assertThat(durable.durableOnly()).isTrue();
+        assertThat(durable.syncerIdler()).isEqualTo(IdleMode.BUSY_SPIN);
 
         final PerfOptions options = Objects.requireNonNull(PerfOptions.parse("--queue", "Chronicle",
                 "--messages", "2_500k", "--warmup", "1_000", "--rate", "0", "--senders", "3", "--keep"));
@@ -161,6 +195,22 @@ public class QueuePerfTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
         assertThatThrownBy(() -> PerfOptions.parse("--sync", "off", "--sync-interval", "1ms"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("other than off");
+        assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--sync-request", "1"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
+        assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--durable-only"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
+        assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--syncer-idler", "busy_spin"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
+        assertThatThrownBy(() -> PerfOptions.parse("--sync", "off", "--sync-request", "1"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("other than off");
+        assertThatThrownBy(() -> PerfOptions.parse("--sync", "off", "--durable-only"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("other than off");
+        assertThatThrownBy(() -> PerfOptions.parse("--durable-only", "--sync-interval", "0"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("--durable-only requires");
+        assertThatThrownBy(() -> PerfOptions.parse("--sync-request", "-1"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("must not be negative");
+        assertThatThrownBy(() -> PerfOptions.parse("--syncer-idler", "sleepy"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("must be one of");
         assertThatThrownBy(() -> PerfOptions.parse("--sync-interval", "10"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Invalid duration");
         assertThatThrownBy(() -> PerfOptions.parse("--sync-interval", "-1ms"))

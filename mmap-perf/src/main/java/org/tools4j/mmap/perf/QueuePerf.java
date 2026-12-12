@@ -232,7 +232,15 @@ public enum QueuePerf {
             config.durabilityConfig(durability -> durability.syncInterval(options.syncInterval(),
                     TimeUnit.NANOSECONDS));
         }
-        return new MmapPerfQueue(dir, config.toImmutableQueueConfig(), options.reader());
+        if (options.durableOnly()) {
+            config.pollerConfig(poller -> poller.durableOnly(true))
+                    .entryIteratorConfig(iterator -> iterator.durableOnly(true));
+        }
+        if (options.syncerIdler() != null) {
+            config.durabilityConfig(durability -> durability.syncerRuntimeUsing(options.syncerIdler().idler()));
+        }
+        return new MmapPerfQueue(dir, config.toImmutableQueueConfig(), options.reader(), options.syncRequest(),
+                options.syncerIdler());
     }
 
     private static void mapAhead(final MappingStrategyConfigurator strategy, final int regionsToMapAhead) {
