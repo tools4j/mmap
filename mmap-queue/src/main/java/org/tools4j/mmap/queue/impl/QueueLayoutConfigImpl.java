@@ -29,9 +29,7 @@ import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
-import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFileSizes;
@@ -103,7 +101,7 @@ record QueueLayoutConfigImpl(int headerRegionSize,
      * @throws UncheckedIOException if the file system of the directory cannot be determined
      */
     static QueueLayoutConfigImpl of(final QueueLayoutConfig config, final File directory) {
-        final SyncMode syncMode = resolve(config.syncMode(), directory);
+        final SyncMode syncMode = config.syncMode().resolve(directory);
         return new QueueLayoutConfigImpl(
                 config.headerRegionSize(),
                 config.payloadRegionSize(),
@@ -117,7 +115,7 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                 config.rollHeaderFile(),
                 config.rollPayloadFiles(),
                 syncMode,
-                resolve(config.checksumMode(), syncMode));
+                config.checksumMode().resolve(syncMode));
     }
 
     /**
@@ -130,39 +128,6 @@ record QueueLayoutConfigImpl(int headerRegionSize,
         return new QueueLayoutConfigImpl(headerRegionSize, payloadRegionSize, payloadOverlapSize, minHeaderFileSize,
                 maxHeaderFileSize, minPayloadFileSize, maxPayloadFileSize, expandHeaderFile, expandPayloadFiles,
                 rollHeaderFile, rollPayloadFiles, syncMode, checksumMode);
-    }
-
-    private static ChecksumMode resolve(final ChecksumMode checksumMode, final SyncMode syncMode) {
-        if (checksumMode != ChecksumMode.AUTO) {
-            return checksumMode;
-        }
-        return syncMode == SyncMode.ON ? ChecksumMode.ON : ChecksumMode.OFF;
-    }
-
-    /**
-     * Resolves {@link SyncMode#AUTO AUTO} to {@link SyncMode#OFF OFF} if the directory is on a file system in memory,
-     * and to {@link SyncMode#ON ON} otherwise.
-     *
-     * @param syncMode  the sync mode to resolve
-     * @param directory an existing directory
-     * @return the sync mode, resolved
-     * @throws UncheckedIOException if the file system of the directory cannot be determined
-     */
-    static SyncMode resolve(final SyncMode syncMode, final File directory) {
-        if (syncMode != SyncMode.AUTO) {
-            return syncMode;
-        }
-        final String type;
-        try {
-            type = Files.getFileStore(directory.toPath()).type();
-        } catch (final IOException e) {
-            throw new UncheckedIOException("Determining the file system of queue directory " + directory +
-                    " failed: " + e, e);
-        }
-        return switch (type) {
-            case "tmpfs", "ramfs", "hugetlbfs" -> SyncMode.OFF;
-            default -> SyncMode.ON;
-        };
     }
 
     @Override

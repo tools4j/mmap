@@ -29,8 +29,8 @@ package org.tools4j.mmap.queue.config;
  * {@value QueueConfigurations#CHECKSUMS_PROPERTY}, see {@link QueueConfigurations#defaultChecksumMode()}, or by
  * {@link QueueConfigurator#checksumMode(ChecksumMode)}.
  * <p>
- * {@link #AUTO} is resolved when the queue is created and stored resolved, so the layout of an existing queue is
- * always {@link #ON} or {@link #OFF}.
+ * {@link #AUTO} is {@linkplain #resolve(SyncMode) resolved} when the queue is created and stored resolved, so the
+ * layout of an existing queue is always {@link #ON} or {@link #OFF}.
  */
 public enum ChecksumMode {
     /** Checksums are stored with every entry: computing one reads the entry data once more when it is appended. */
@@ -42,5 +42,26 @@ public enum ChecksumMode {
      * resolves to {@link SyncMode#ON ON}, off if it resolves to {@link SyncMode#OFF OFF}, e.g. in memory on tmpfs,
      * where they would detect almost nothing; the default.
      */
-    AUTO
+    AUTO;
+
+    /**
+     * Returns this checksum mode resolved for a queue with the given sync mode, as when the queue is created:
+     * {@link #ON} and {@link #OFF} as they are, and {@link #AUTO} as the sync mode.
+     *
+     * @param syncMode the sync mode of the queue, {@linkplain SyncMode#resolve(java.io.File) resolved}:
+     *                 {@link SyncMode#ON ON} or {@link SyncMode#OFF OFF}
+     * @return {@link #ON} or {@link #OFF}
+     * @throws IllegalArgumentException if this is {@link #AUTO} and the sync mode is not resolved
+     */
+    public ChecksumMode resolve(final SyncMode syncMode) {
+        if (this != AUTO) {
+            return this;
+        }
+        return switch (syncMode) {
+            case ON -> ON;
+            case OFF -> OFF;
+            case AUTO -> throw new IllegalArgumentException("Sync mode must be resolved to resolve checksum mode " +
+                    "AUTO: " + syncMode);
+        };
+    }
 }

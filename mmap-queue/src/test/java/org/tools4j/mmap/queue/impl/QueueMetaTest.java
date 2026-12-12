@@ -28,7 +28,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.tools4j.mmap.core.internal.OS;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Move;
@@ -42,7 +41,6 @@ import org.tools4j.mmap.queue.config.SyncMode;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -286,20 +284,6 @@ class QueueMetaTest {
         }
         Queue.open(dir, OpenMode.RECREATE, QueueConfig.configure().syncMode(other)).close();
         assertEquals(other, storedLayout().syncMode());
-    }
-
-    @Test
-    void syncModeAutoIsOffOnlyInMemory() throws IOException {
-        final File dir = tempDir.toFile();
-        assertEquals(inMemory(dir) ? SyncMode.OFF : SyncMode.ON, QueueLayoutConfigImpl.resolve(SyncMode.AUTO, dir));
-        assertEquals(SyncMode.ON, QueueLayoutConfigImpl.resolve(SyncMode.ON, dir));
-        assertEquals(SyncMode.OFF, QueueLayoutConfigImpl.resolve(SyncMode.OFF, dir));
-        final File shm = new File("/dev/shm");
-        if (OS.LINUX && shm.isDirectory()) {
-            assertEquals(SyncMode.OFF, QueueLayoutConfigImpl.resolve(SyncMode.AUTO, shm), "tmpfs");
-        }
-        assertThrows(UncheckedIOException.class,
-                () -> QueueLayoutConfigImpl.resolve(SyncMode.AUTO, new File(dir, "missing")));
     }
 
     @Test
