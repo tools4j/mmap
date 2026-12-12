@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+#
+# Runs a fixed matrix of mmap-perf scenarios measuring the latency of durable messages: from claiming a message in
+# the sender to reading it in a receiver once it is synced to disk, for the syncer idling with back-off or busy
+# spinning, senders requesting syncs per message or per batch, or a syncer syncing at an interval, plus a baseline
+# without syncing; prints the results as a Markdown table.
+#
+# Each run's log starts with a '# scenario' line recording the scenario, so that the table can be rebuilt from a log
+# directory with 'table'.
+
+set -euo pipefail
+
+BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
+MMAP_PERF="${BIN_DIR}/mmap-perf"
+
+# A scenario is idler|sync|senders|message bytes|rate per sender|speed:
+#   idler: none (no syncing), backoff or busy_spin, the idle mode of the syncer runtime
+#   sync:  none, request:<n> (senders request a sync after every n messages) or interval:<time> (the syncer syncs at
+#          this interval)
+#   speed: slow, medium or fast, the position of the rate in its list
+# A run lasts 11 seconds, of which 1 is warmup. Every sync runs with one sender at RATES_1 and two at RATES_2, the
+# same total rates; 1000-byte messages with the LARGE_ syncs and rates only.
+SPEEDS=(slow medium fast)
+BYTES=(100 1000)
+RATES_1=(10k 100k 1m)
+RATES_2=(5k 50k 500k)
+SYNCS=(
+    "backoff|request:1"
+    "backoff|interval:1ms"
+    "busy_spin|request:1"
+    "busy_spin|request:100"
+    "busy_spin|request:1000"
+    "busy_spin|interval:10us"
+    "busy_spin|interval:50us"
+    "busy_spin|interval:1ms"
+)
+LARGE_RATES_1=(10k 100k)
+LARGE_RATES_2=(5k 50k)
+LARGE_SYNCS=(
+    "busy_spin|request:1"
+    "busy_spin|request:100"
+    "busy_spin|interval:1ms"
+)
+
+# returns true if the comma separated list is empty or contains the value
+selected() {
+    local value=$1 list=$2
+    [[ -z "${list}" || ",${list}," == *",${value},"* ]]
+}
+
+# checks that every value of the comma separated list of an option is one of the allowed values
+check_values() {
+    local option=$1 list=$2
+    shift 2
+    local value
+    for value in ${list//,/ }; do
+        selected "${value}" "$(IFS=,; echo "$*")" || {
+            echo "Invalid ${option} ${value}, must be one of: $*" >&2
+            exit 1
+        }
+    done
+}
+
+# adds the scenarios of a sync with the given message bytes, senders and rates, if selected by bytes and speed
+add_scenarios() {
+    local sync=$1 bytes=$2 senders=$3
+    shift 3
+    selected "${bytes}" "${BYTES_SELECTED}" || return 0
+    local i=0
+    for rate in "$@"; do
+        if selected "${SPEEDS[i]}" "${SPEEDS_SELECTED}"; then
+            SCENARIOS+=("${sync}|${senders}|${bytes}|${rate}|${SPEEDS[i]}")
+        fi
+        i=$((i + 1))
+    done
+}
+
+# sets SCENARIOS to those selected by BYTES_SELECTED and SPEEDS_SELECTED, all if empty
+select_scenarios() {
+    SCENARIOS=()
+    add_scenarios "none|none" 100 1 "${RATES_1[@]}"
+    add_scenarios "none|none" 100 2 "${RATES_2[@]}"
+    for sync in "${SYNCS[@]}"; do
+        add_scenarios "${sync}" 100 1 "${RATES_1[@]}"
+        add_scenarios "${sync}" 100 2 "${RATES_2[@]}"
+    done
+    for sync in "${LARGE_SYNCS[@]}"; do
+        add_scenarios "${sync}" 1000 1 "${LARGE_RATES_1[@]}"
+        add_scenarios "${sync}" 1000 2 "${LARGE_RATES_2[@]}"
+    done
+}
+
+BYTES_SELECTED=""
+SPEEDS_SELECTED=""
+
+usage() {
+    cat <<EOF
+Usage:
+  $(basename "$0") run [--bytes <list>] [--speed <list>] [--dir <path>] [--out <dir>]
+      runs every selected scenario once, all without --bytes and --speed, writes the logs to the output directory
+      and prints the results as a Markdown table
+  $(basename "$0") table <dir>
+      prints the table of an earlier run from its log directory
+  $(basename "$0") -h | --help
+      prints this help
+
+Measures the latency of durable messages with mmap-perf: one receiver reads durable messages only, so that its
+latency runs from claiming a message in the sender to reading it once it is synced to disk. The syncer idles with
+back-off (the default) or busy spins; senders request a sync after every n messages, or the syncer syncs at an
+interval. A baseline without syncing runs at the same rates. Rates are messages per second of each sender; one
+sender runs at 10k, 100k and 1m, two senders at half of that each.
+
+Options:
+  --bytes <list> only the scenarios with these message sizes, comma separated: 100, 1000 (default: all)
+  --speed <list> only the scenarios at these rates, comma separated: slow (1 x 10k, 2 x 5k msg/s), medium
+                 (1 x 100k, 2 x 50k msg/s), fast (1 x 1m, 2 x 500k msg/s) (default: all)
+  --dir <path>   parent directory of the temporary queue files (default: the current directory); it must be on a
+                 disk, as syncing is meaningless on a memory file system such as tmpfs or /dev/shm
+  --out <dir>    directory of the logs (default: mmap-perf-sync-<timestamp> in the current directory)
+
+Environment:
+  PERF_OPTS      further mmap-perf options for all scenarios, e.g. --pin 2-
+  JAVA_OPTS      JVM options, e.g. -Dmmap.queue.maxSyncLag=1s
+  JAVA_HOME      the JDK running mmap-perf
+
+Examples:
+  $(basename "$0") run --dir /data                          the whole matrix
+  $(basename "$0") run --dir /data --bytes 1000             1000-byte messages only
+  $(basename "$0") run --dir /data --speed fast             the fast rates only
+  $(basename "$0") run --dir /data --bytes 100 --speed slow,medium
+
+Scenarios:
+  $(printf '%-10s %-14s %7s %6s %6s  %s' idler sync senders bytes rate speed)  (rate per sender)
+$(select_scenarios; for scenario in "${SCENARIOS[@]}"; do
+    IFS='|' read -r idler sync senders length rate speed <<< "${scenario}"
+    printf '  %-10s %-14s %7s %6s %6s  %s\n' "${idler}" "${sync}" "${senders}" "${length}" "${rate}" "${speed}"
+done)
+
+The whole matrix takes about 15 minutes and needs about 1.5 GB of free disk space for the queue files of one scenario at a
+time; keep the machine otherwise idle. Latencies are recorded up to 1 second: '>=1 s' means at least that.
+EOF
+}
+
+# prints the mmap-perf options of a scenario
+options() {
+    local idler=$1 sync=$2 senders=$3 length=$4
+    local result="--senders ${senders} --length ${length}"
+    if [[ "${idler}" == none ]]; then
+        echo "${result} --sync off"
+        return
+    fi
+    result="${result} --sync on --durable-only --syncer-idler ${idler}"
+    case "${sync}" in
+        request:*) echo "${result} --sync-request ${sync#request:}" ;;
+        interval:*) echo "${result} --sync-interval ${sync#interval:}" ;;
+        *) echo "Invalid sync of a scenario: ${sync}" >&2; exit 1 ;;
+    esac
+}
+
+# prints the total rate as a number of messages per second
+messages_per_second() {
+    local rate=$1
+    case "${rate}" in
+        *k) echo $(( ${rate%k} * 1000 )) ;;
+        *m) echo $(( ${rate%m} * 1000000 )) ;;
+        *) echo "${rate}" ;;
+    esac
+}
+
+run() {
+    local dir out
+    dir="$(pwd)"
+    out="mmap-perf-sync-$(date +%Y%m%d-%H%M%S)"
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --bytes) BYTES_SELECTED="$2"; shift 2 ;;
+            --speed) SPEEDS_SELECTED="$2"; shift 2 ;;
+            --dir) dir="$2"; shift 2 ;;
+            --out) out="$2"; shift 2 ;;
+            *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+        esac
+    done
+    check_values --bytes "${BYTES_SELECTED}" "${BYTES[@]}"
+    check_values --speed "${SPEEDS_SELECTED}" "${SPEEDS[@]}"
+    select_scenarios
+    [[ ${#SCENARIOS[@]} -gt 0 ]] || { echo "No scenario selected" >&2; exit 1; }
+    [[ -d "${dir}" ]] || { echo "Not a directory: ${dir}" >&2; exit 1; }
+    mkdir -p "${out}"
+    local caffeinate=()
+    if command -v caffeinate > /dev/null; then
+        caffeinate=(caffeinate -i)
+    fi
+    local i=0
+    for scenario in "${SCENARIOS[@]}"; do
+        IFS='|' read -r idler sync senders length rate speed <<< "${scenario}"
+        i=$((i + 1))
+        local log options per_sender
+        log="$(printf '%s/%02d.log' "${out}" "${i}")"
+        options="$(options "${idler}" "${sync}" "${senders}" "${length}")"
+        per_sender="$(messages_per_second "${rate}")"
+        echo "[${i}/${#SCENARIOS[@]}] ${scenario}" >&2
+        echo "# scenario|${scenario}|${options}" > "${log}"
+        # shellcheck disable=SC2086 # options are word lists
+        ${caffeinate[@]+"${caffeinate[@]}"} "${MMAP_PERF}" --queue mmap --receivers 1 --rate "${per_sender}" \
+            --messages $(( per_sender * 11 )) --warmup "${per_sender}" --dir "${dir}" ${options} ${PERF_OPTS:-} \
+            >> "${log}" 2>&1 || echo "# failed with exit code $?" >> "${log}"
+    done
+    table "${out}"
+    echo "Logs in: ${out}" >&2
+}
+
+table() {
+    local out=$1
+    [[ -d "${out}" ]] || { echo "Not a directory: ${out}" >&2; exit 1; }
+    local first
+    first="$(ls "${out}"/*.log | head -n 1)"
+    printf 'File store: %s, %s\n\n' "$(awk -F': ' '/fileStore/ {print $2; exit}' "${first}")" \
+        "$(awk -F': ' '/^[[:space:]]*java / {print $2; exit}' "${first}")"
+    echo "| Idler | Sync | Senders | Bytes | Rate per sender (msg/s) | Sent in total (msg/s) | p50 | p90 | p99 | p99.9 | p99.99 | max |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|"
+    for log in "${out}"/*.log; do
+        awk '
+            function value(v) { return v >= 1000000 ? ">=1 s" : (v >= 100 ? sprintf("%.0f", v) : sprintf("%.1f", v)) }
+            /^# scenario\|/ {
+                split($0, f, "|")
+                idler = f[2] == "none" ? "-" : f[2]; sync = f[3]; senders = f[4]; bytes = f[5]; rate = f[6]
+                sub(/:/, " every ", sync); sub(/^request every 1$/, "request every msg", sync)
+                sub(/^interval every /, "interval ", sync); sub(/^none$/, "no sync", sync)
+                sub(/_/, " ", idler)
+            }
+            /^# failed/ { failed = 1 }
+            /msg\/s  :/ { sent += $3 }
+            /Percentiles/ { receiver = 1 }
+            receiver && /^[[:space:]]*(50%|90%|99%|99\.9%|99\.99%|max)[[:space:]]/ {
+                key = $1; sub(/:$/, "", key); p[key] = $NF
+            }
+            END {
+                printf "| %s | %s | %s | %s | %s | ", idler, sync, senders, bytes, rate
+                if (failed || !("max" in p)) {
+                    print "failed, see log | | | | | | |"
+                } else {
+                    printf "%.0f | %s | %s | %s | %s | %s | %s |\n", sent, value(p["50%"]), value(p["90%"]),
+                        value(p["99%"]), value(p["99.9%"]), value(p["99.99%"]), value(p["max"])
+                }
+            }' "${log}"
+    done
+    echo
+    echo "Latencies in microseconds, from claiming a message to reading it, once durable unless 'no sync'."
+}
+
+case "${1:-}" in
+    run) shift; run "$@" ;;
+    table) [[ $# -eq 2 ]] || { usage >&2; exit 1; }; table "$2" ;;
+    -h|--help|"") usage ;;
+    *) echo "Unknown command: $1" >&2; usage >&2; exit 1 ;;
+esac

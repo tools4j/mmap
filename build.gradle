@@ -568,6 +568,20 @@ project(':mmap-perf') {
         }
     }
 
+    //scripts in src/dist/bin, e.g. the sync latency matrix mmap-perf-sync, executable also in the zip, whose entries
+    //otherwise get default permissions
+    distributions {
+        main {
+            contents {
+                filesMatching('bin/mmap-perf-sync') {
+                    permissions {
+                        unix('rwxr-xr-x')
+                    }
+                }
+            }
+        }
+    }
+
     //the distribution zip, ready to run with all dependencies, published next to the jar as mmap-perf-<version>.zip
     publishing {
         publications.withType(MavenPublication).configureEach {
