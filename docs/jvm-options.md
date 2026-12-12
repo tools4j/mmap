@@ -1,4 +1,11 @@
 # JVM options
+Contents:
+* [Required](#required)
+* [Optional features](#optional-features)
+  * [Native access](#native-access)
+  * [Zero fill](#zero-fill)
+* [Building and benchmarks](#building-and-benchmarks)
+
 mmap runs on Java 17 or later. It needs one JVM option in all cases, and further ones only for optional features.
 
 ## Required

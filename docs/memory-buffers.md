@@ -1,4 +1,12 @@
 # Memory buffers
+Contents:
+* [Introduction](#introduction)
+* [Quick example](#quick-example)
+* [Comparison with other buffers](#comparison-with-other-buffers)
+  * [Features & Characteristics](#features--characteristics)
+  * [Safety & Exceptions](#safety--exceptions)
+
+## Introduction
 Package `org.tools4j.mmap.core.buffer` of `mmap-core`, with `MemoryBuffers` as the entry point:
 * flyweights wrapping direct memory, byte buffers and arrays, and buffers of fixed or expandable capacity, on the heap
   or direct
@@ -9,6 +17,9 @@ Package `org.tools4j.mmap.core.buffer` of `mmap-core`, with `MemoryBuffers` as t
   Java 22 or later with `-Dmmap.core.memoryAccess=FFM` (plus `--enable-native-access=ALL-UNNAMED` to avoid a warning,
   and `--add-opens=java.base/java.nio=ALL-UNNAMED` to access byte buffers without allocating, see
   [JVM options](jvm-options.md))
+* CRC-32 and CRC-32C checksums over a range of a buffer with `Checksums`, chaining like zlib's `crc32()`, through the
+  JDK's intrinsics for direct memory without allocating (see [JVM options](jvm-options.md)), otherwise computed in
+  Java; queues use CRC-32C for their entry checksums
 * configuration shared by all modules, e.g. the default error listener (`mmap.core.errorListener`), in
   `org.tools4j.mmap.core.config.CoreConfigurations`
 

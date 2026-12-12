@@ -123,6 +123,43 @@ Notable changes per release. Entries are curated from the commits since the prev
 - `Queue.close()` warns through the error listener of each appender, poller and reader still open that another thread
   created, before closing any of them: that thread should have closed it, and closing one still in use can crash the
   JVM, which the warning then precedes.
+- **Durability:** queues sync their entries to disk, so that they survive a crash of the machine, see
+  [Durability](docs/queues.md#durability). Whether a queue syncs is part of its layout: `SyncMode` `ON`, `OFF` or
+  `AUTO` (the default, off only on a file system in memory such as tmpfs; `SyncMode.resolve(directory)` tells how it
+  resolves), set with `QueueConfigurator.syncMode(..)` or `mmap.queue.syncMode`. `Queue.durability()` returns the
+  queue's `Durability`: `durableIndex()`, `syncState()` (`OFF`, `OK`, `ABORTED` or `FAILED`), `requestSync(index)` and
+  `sync(index, maxWait, unit)`; a syncer syncs the entries of all appenders of all processes in rounds, on request and
+  at an optional interval. `Appender.requestSync()`, `sync(maxWait, unit)`, `isSynced()` and `lastAppendedIndex()`
+  sync the entries appended through an appender; closing an appender requests them, and closing the queue syncs the
+  requested entries, waiting up to a close timeout. Appenders and readers implement `DurabilityStatus`. Configured with
+  `QueueConfigurator.durabilityConfig(..)`: the sync interval, the syncer runtime and its idler, the close timeout, and
+  the thresholds of the warnings that syncing falls behind, lags behind (`maxSyncLag`, default 1 s) or stalls in a
+  round (`maxSyncRoundTime`, default 200 ms); system properties `mmap.queue.syncInterval`,
+  `mmap.queue.syncerRuntimeIdler`, `mmap.queue.syncerRuntimeSharingPolicy`, `mmap.queue.syncCloseTimeout`,
+  `mmap.queue.maxSyncLag` and `mmap.queue.maxSyncRoundTime`.
+- Readers of durable entries only: `ReaderConfigurator.durableOnly(true)`, or `mmap.queue.pollerDurableOnly`,
+  `mmap.queue.entryReaderDurableOnly` and `mmap.queue.entryIteratorDurableOnly`, make a poller, entry reader or entry
+  iterator read the entries up to the durable index only. `IndexReader.durableOnly()` and `lastCommittedIndex()`, the
+  last entry appended, durable or not, next to `lastIndex()`, the last one the reader can read.
+- **Checksums:** appenders store a CRC-32C with each entry, of its length and data, bound to its index;
+  `EntryHeader.storedChecksum()` and `computeChecksum()` differ if an entry is corrupt. Part of the queue layout:
+  `ChecksumMode` `ON`, `OFF` or `AUTO` (the default, following the sync mode), set with
+  `QueueConfigurator.checksumMode(..)` or `mmap.queue.checksums`. `Checksums` in `mmap-core` computes CRC-32 and
+  CRC-32C over a range of a `MemoryBuffer` without allocating.
+- `QueueAdmin` and its command line tool `mmap-admin` (published as `mmap-queue-<version>-admin.zip`), maintaining an
+  existing queue: layout and size, validating, enabling and disabling checksums, copying (`copyTo(..)`, also with
+  another layout and a filter removing entries), compacting, deleting entries, truncating, deleting unused files and
+  releasing the appender IDs of crashed processes; see [Queues](docs/queues.md#checksums).
+- `MutableMapping.sync()`, `sync(position)` and `sync(position, length)` write the modified pages of a mapping to disk
+  and wait until they are written: `msync` on Linux and macOS, `FlushViewOfFile` and `FlushFileBuffers` on Windows.
+- Close timeouts for async mapping and unmapping: closing finishes the pending work of the background task during the
+  first four fifths of the timeout, then stops it, reporting a timeout to the error listener; 5 s by default,
+  `AsyncMappingConfigurator.closeTimeout(..)` and `AsyncUnmappingConfigurator.closeTimeout(..)`, or
+  `mmap.mapping.async.mappingCloseTimeout` and `mmap.mapping.async.unmappingCloseTimeout`.
+- `mmap-perf` options for the mmap queue: `--checksums`, `--sync`, `--sync-interval`, `--sync-request <n>` (senders
+  request a sync after every n messages), `--durable-only` (receivers read durable messages only, so that the latency
+  includes syncing) and `--syncer-idler`; the script `mmap-perf-sync` in its distribution runs a matrix of durable
+  message latencies, see [Benchmarks](docs/benchmarks.md#durability).
 
 ### Changed
 - The only JVM option needed is `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED` (or `--add-opens`):
