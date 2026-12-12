@@ -23,6 +23,7 @@
  */
 package org.tools4j.mmap.core.internal;
 
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
@@ -107,6 +108,90 @@ public enum SystemProperties {
         } catch (final Exception e) {
             throw invalidValueException(propertyName, propVal, e);
         }
+    }
+
+    /**
+     * Returns the duration in nanoseconds given by the system property, a whole number with one of the units
+     * {@code ns}, {@code us}, {@code ms} or {@code s}, for instance {@code 10ms}, or zero without unit; or the default
+     * value if it is not set.
+     *
+     * @param propertyName the system property name
+     * @param validator    validates the value in nanoseconds, throwing an exception if it is invalid
+     * @param defaultNanos the value to return if the property is not set
+     * @return the property value in nanoseconds if set, and the default value otherwise
+     * @throws IllegalArgumentException if the property value is not a duration with unit, or invalid
+     */
+    public static long durationNanosProperty(final String propertyName,
+                                             final LongConsumer validator,
+                                             final long defaultNanos) {
+        final String propVal = System.getProperty(propertyName, null);
+        if (propVal == null) {
+            return defaultNanos;
+        }
+        try {
+            final long nanos = parseDurationNanos(propVal.trim());
+            validator.accept(nanos);
+            return nanos;
+        } catch (final Exception e) {
+            throw invalidValueException(propertyName, propVal, e);
+        }
+    }
+
+    /**
+     * Formats a duration in nanoseconds as {@link #durationNanosProperty(String, LongConsumer, long)} parses it, in
+     * the largest unit giving a whole number, for instance {@code 1500ms} for 1.5 seconds, and {@code 0} for zero.
+     *
+     * @param nanos the duration in nanoseconds
+     * @return the duration with unit, or {@code 0}
+     */
+    public static String formatDurationNanos(final long nanos) {
+        if (nanos == 0) {
+            return "0";
+        }
+        if (nanos % 1_000_000_000L == 0) {
+            return nanos / 1_000_000_000L + "s";
+        }
+        if (nanos % 1_000_000L == 0) {
+            return nanos / 1_000_000L + "ms";
+        }
+        if (nanos % 1_000L == 0) {
+            return nanos / 1_000L + "us";
+        }
+        return nanos + "ns";
+    }
+
+    /**
+     * Parses a duration as {@link #durationNanosProperty(String, LongConsumer, long)} does: a whole number with one of
+     * the units {@code ns}, {@code us}, {@code ms} or {@code s}, for instance {@code 10ms}, or zero without unit.
+     *
+     * @param value the duration with unit, or {@code 0}
+     * @return the duration in nanoseconds
+     * @throws IllegalArgumentException if the value is not a duration with unit
+     */
+    public static long parseDurationNanos(final String value) {
+        if ("0".equals(value)) {
+            return 0;
+        }
+        final int digits = digitsAtStart(value);
+        final long amount = Long.parseLong(value.substring(0, digits));
+        final String unit = value.substring(digits).trim();
+        return switch (unit) {
+            case "ns" -> amount;
+            case "us" -> TimeUnit.MICROSECONDS.toNanos(amount);
+            case "ms" -> TimeUnit.MILLISECONDS.toNanos(amount);
+            case "s" -> TimeUnit.SECONDS.toNanos(amount);
+            default -> throw new IllegalArgumentException("Expected a whole number with unit ns, us, ms or s, " +
+                    "for instance 10ms, but found unit '" + unit + "'");
+        };
+    }
+
+    private static int digitsAtStart(final String value) {
+        int digits = 0;
+        while (digits < value.length() && (Character.isDigit(value.charAt(digits)) ||
+                (digits == 0 && value.charAt(0) == '-'))) {
+            digits++;
+        }
+        return digits;
     }
 
     /**

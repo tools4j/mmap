@@ -30,6 +30,7 @@ import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import java.util.function.Supplier;
 
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultAheadMappingCacheSize;
+import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappingCloseTimeoutNanos;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappingRuntimeSupplier;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultRegionsToMapAhead;
 
@@ -57,6 +58,11 @@ public enum AsyncMappingConfigDefaults implements AsyncMappingConfig {
     @Override
     public Supplier<? extends AsyncRuntime> mappingRuntimeSupplier() {
         return defaultMappingRuntimeSupplier();
+    }
+
+    @Override
+    public long closeTimeoutNanos() {
+        return defaultMappingCloseTimeoutNanos();
     }
 
     @Override

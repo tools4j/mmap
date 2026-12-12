@@ -166,6 +166,7 @@ public enum QueuePerf {
     }
 
     //chronicle-queue is an optional dependency: only the distribution includes it
+    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
     private static boolean chronicleOnClassPath() {
         try {
             Class.forName(CHRONICLE_QUEUE_CLASS, false, QueuePerf.class.getClassLoader());
@@ -224,7 +225,22 @@ public enum QueuePerf {
         if (options.checksums() != null) {
             config.checksumMode(options.checksums());
         }
-        return new MmapPerfQueue(dir, config.toImmutableQueueConfig(), options.reader());
+        if (options.sync() != null) {
+            config.syncMode(options.sync());
+        }
+        if (options.syncInterval() != PerfOptions.DEFAULT_SYNC_INTERVAL) {
+            config.durabilityConfig(durability -> durability.syncInterval(options.syncInterval(),
+                    TimeUnit.NANOSECONDS));
+        }
+        if (options.durableOnly()) {
+            config.pollerConfig(poller -> poller.durableOnly(true))
+                    .entryIteratorConfig(iterator -> iterator.durableOnly(true));
+        }
+        if (options.syncerIdler() != null) {
+            config.durabilityConfig(durability -> durability.syncerRuntimeUsing(options.syncerIdler().idler()));
+        }
+        return new MmapPerfQueue(dir, config.toImmutableQueueConfig(), options.reader(), options.syncRequest(),
+                options.syncerIdler());
     }
 
     private static void mapAhead(final MappingStrategyConfigurator strategy, final int regionsToMapAhead) {

@@ -35,6 +35,7 @@ import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.config.SharingPolicy;
 
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
@@ -73,6 +74,11 @@ class AsyncConfiguratorImplTest {
         }
 
         @Override
+        public long closeTimeoutNanos() {
+            return 0;
+        }
+
+        @Override
         public AsyncMappingConfig toImmutableConfig() {
             return this;
         }
@@ -93,6 +99,11 @@ class AsyncConfiguratorImplTest {
         @Override
         public Supplier<? extends AsyncRuntime> unmappingRuntimeSupplier() {
             return null;
+        }
+
+        @Override
+        public long closeTimeoutNanos() {
+            return 0;
         }
 
         @Override
@@ -135,7 +146,7 @@ class AsyncConfiguratorImplTest {
         assertThrows(IllegalArgumentException.class, () -> AsyncUnmappingConfig.configure().unmappingCacheSize(-1));
         assertThrows(IllegalArgumentException.class, () -> AsyncUnmappingConfig.configure().unmappingCacheSize(3));
         assertThrows(IllegalArgumentException.class, () -> new AsyncUnmappingConfigImpl(0,
-                MappingConfigurations.defaultUnmappingRuntimeSupplier()));
+                MappingConfigurations.defaultUnmappingRuntimeSupplier(), 1));
     }
 
     @Test
@@ -149,6 +160,11 @@ class AsyncConfiguratorImplTest {
             @Override
             public Supplier<? extends AsyncRuntime> unmappingRuntimeSupplier() {
                 return null;
+            }
+
+            @Override
+            public long closeTimeoutNanos() {
+                return 0;
             }
 
             @Override
@@ -166,6 +182,7 @@ class AsyncConfiguratorImplTest {
         assertEquals(MappingConfigurations.defaultRegionsToMapAhead(), config.regionsToMapAhead());
         assertEquals(MappingConfigurations.defaultAheadMappingCacheSize(), config.aheadMappingCacheSize());
         assertSame(MappingConfigurations.defaultMappingRuntimeSupplier(), config.mappingRuntimeSupplier());
+        assertEquals(MappingConfigurations.defaultMappingCloseTimeoutNanos(), config.closeTimeoutNanos());
     }
 
     @Test
@@ -173,6 +190,21 @@ class AsyncConfiguratorImplTest {
         final AsyncUnmappingConfigurator config = AsyncUnmappingConfigurator.configure(UNSET_UNMAPPING_DEFAULTS);
         assertEquals(MappingConfigurations.defaultUnmappingCacheSize(), config.unmappingCacheSize());
         assertSame(MappingConfigurations.defaultUnmappingRuntimeSupplier(), config.unmappingRuntimeSupplier());
+        assertEquals(MappingConfigurations.defaultUnmappingCloseTimeoutNanos(), config.closeTimeoutNanos());
+    }
+
+    @Test
+    void closeTimeoutIsResolvedFromDefaultsAndMustBePositive() {
+        assertEquals(TimeUnit.SECONDS.toNanos(7), AsyncMappingConfigurator.configure(
+                AsyncMappingConfigurator.configure().closeTimeout(7, TimeUnit.SECONDS)).closeTimeoutNanos());
+        assertEquals(TimeUnit.MILLISECONDS.toNanos(7), AsyncUnmappingConfigurator.configure(
+                AsyncUnmappingConfigurator.configure().closeTimeout(7, TimeUnit.MILLISECONDS)).closeTimeoutNanos());
+        assertThrows(IllegalArgumentException.class,
+                () -> AsyncMappingConfigurator.configure().closeTimeout(0, TimeUnit.SECONDS));
+        assertThrows(IllegalArgumentException.class,
+                () -> AsyncUnmappingConfigurator.configure().closeTimeout(-1, TimeUnit.SECONDS));
+        assertThrows(IllegalArgumentException.class, () -> new AsyncMappingConfigImpl(1, 0,
+                MappingConfigurations.defaultMappingRuntimeSupplier(), 0));
     }
 
     @Test
@@ -295,9 +327,11 @@ class AsyncConfiguratorImplTest {
     @Test
     void toStringShowsUnresolvedValuesAndDefaults() {
         assertEquals("AsyncMappingConfiguratorImpl:regionsToMapAhead=3|aheadMappingCacheSize=-1" +
-                        "|defaults=UNSET_MAPPING_DEFAULTS",
+                        "|closeTimeout=unset|defaults=UNSET_MAPPING_DEFAULTS",
                 AsyncMappingConfigurator.configure(UNSET_MAPPING_DEFAULTS).regionsToMapAhead(3).toString());
-        assertEquals("AsyncUnmappingConfiguratorImpl:unmappingCacheSize=0|defaults=UNSET_UNMAPPING_DEFAULTS",
-                AsyncUnmappingConfigurator.configure(UNSET_UNMAPPING_DEFAULTS).toString());
+        assertEquals("AsyncUnmappingConfiguratorImpl:unmappingCacheSize=0|closeTimeout=250ms" +
+                        "|defaults=UNSET_UNMAPPING_DEFAULTS",
+                AsyncUnmappingConfigurator.configure(UNSET_UNMAPPING_DEFAULTS)
+                        .closeTimeout(250, TimeUnit.MILLISECONDS).toString());
     }
 }

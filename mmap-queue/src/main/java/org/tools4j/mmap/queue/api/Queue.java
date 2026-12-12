@@ -51,6 +51,15 @@ public interface Queue extends Closeable {
     QueueLayoutConfig layout();
 
     /**
+     * Returns the durability of this queue: how far its entries are synced to disk, and the means to request syncing.
+     * The queue syncs its entries if its {@linkplain QueueLayoutConfig#syncMode() sync mode} is on, in the background
+     * as configured by its {@linkplain QueueConfig#durabilityConfig() durability configuration}.
+     *
+     * @return the durability of this queue, the same instance for every call
+     */
+    Durability durability();
+
+    /**
      * Creates an appender using the queue's default {@link QueueConfig#appenderConfig() appender configuration}.
      *
      * @return new instance of an appender
@@ -134,6 +143,12 @@ public interface Queue extends Closeable {
      * Closes this queue and all appenders, pollers, entry readers, entry iterators and index readers created through
      * it that are still open. Errors closing those are reported to the queue's
      * {@linkplain QueueConfig#errorListener() error listener}, and the others are still closed.
+     * <p>
+     * A queue instance that syncs its entries, at its sync interval or on request, including the request of each
+     * appender closing, syncs the entries requested so far, which include all entries appended through it, before
+     * this method returns, waiting for its syncer up to the
+     * {@linkplain org.tools4j.mmap.queue.config.DurabilityConfig#closeTimeoutNanos() close timeout}, see
+     * {@link #durability()}.
      * <p>
      * Closing releases the queue elements but does not stop the threads using them: they are not thread-safe, and
      * closing one while another thread uses it can crash the JVM, since its memory is unmapped. Call this method only

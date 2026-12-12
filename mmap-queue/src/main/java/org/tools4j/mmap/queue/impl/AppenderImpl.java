@@ -37,10 +37,12 @@ import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.AppendingContext;
 import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.Index;
+import org.tools4j.mmap.queue.api.SyncState;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.TimeUnit;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.queue.impl.Exceptions.headerMoveException;
@@ -61,14 +63,21 @@ final class AppenderImpl implements Appender, Describable {
     private final int maxEntryLength;
     private final boolean checksums;
     private final Runnable onClose;
+    private final DurabilityImpl durability;
     private final LifecycleListener lifecycleListener;
     private long endIndex;
+    /**
+     * The index of the last entry appended through this appender, which the end index may not be after: it stays at
+     * the entry if the header cannot be moved after it was committed
+     */
+    private long lastAppendedIndex;
     private long lastOwnHeader;
     private int lastOwnPayloadLength;
     private boolean closed;
 
     public AppenderImpl(final String queueName, final AppenderMappings mappings, final QueueLayoutConfig layout,
-                        final Runnable onClose, final LifecycleListener lifecycleListener) {
+                        final Runnable onClose, final DurabilityImpl durability,
+                        final LifecycleListener lifecycleListener) {
         try {
             this.queueName = requireNonNull(queueName);
             this.mappings = requireNonNull(mappings);
@@ -80,8 +89,10 @@ final class AppenderImpl implements Appender, Describable {
             this.checksums = layout.checksumMode() == ChecksumMode.ON;
             this.context = new AppendingContextImpl(this);
             this.onClose = requireNonNull(onClose);
+            this.durability = requireNonNull(durability);
             this.lifecycleListener = requireNonNull(lifecycleListener);
             this.endIndex = Index.NULL;
+            this.lastAppendedIndex = Index.NULL;
             this.lastOwnHeader = NULL_HEADER;
             this.lastOwnPayloadLength = -1;
             initialMoveToEnd();
@@ -228,6 +239,7 @@ final class AppenderImpl implements Appender, Describable {
         //retry loop will find the slot taken and correctly advance from there, without losing this append's result
         //or skipping an index if the pre-position move fails
 
+        lastAppendedIndex = index;
         lastOwnHeader = headerValue;
         lastOwnPayloadLength = length + EntryHeader.HEADER_LENGTH;
         return index;
@@ -265,6 +277,50 @@ final class AppenderImpl implements Appender, Describable {
         }
     }
 
+    @Override
+    public long lastAppendedIndex() {
+        checkNotClosed();
+        return lastAppendedIndex;
+    }
+
+    @Override
+    public long requestSync() {
+        checkNotClosed();
+        return durability.requestSync(lastKnownIndex());
+    }
+
+    @Override
+    public long sync(final long maxWait, final TimeUnit unit) {
+        checkNotClosed();
+        return durability.sync(lastKnownIndex(), maxWait, unit);
+    }
+
+    @Override
+    public boolean isSynced() {
+        checkNotClosed();
+        return durability.durableIndex() >= lastAppendedIndex;
+    }
+
+    @Override
+    public long durableIndex() {
+        checkNotClosed();
+        return durability.durableIndex();
+    }
+
+    @Override
+    public SyncState syncState() {
+        checkNotClosed();
+        return durability.syncState();
+    }
+
+    /**
+     * Returns the index of the last entry known to this appender: the last entry appended through it, or the entry
+     * before its end index if later, as it caught up with other appenders
+     */
+    private long lastKnownIndex() {
+        return Math.max(lastAppendedIndex, endIndex - 1);
+    }
+
     private void checkNotClosed() {
         if (isClosed()) {
             throw new IllegalStateException("Appender " + appenderName() + " is closed");
@@ -279,14 +335,18 @@ final class AppenderImpl implements Appender, Describable {
     @Override
     public void close() {
         if (!isClosed()) {
+            final long lastIndex = lastKnownIndex();
             closed = true;
             context.abort();
             endIndex = Index.NULL;
+            lastAppendedIndex = Index.NULL;
             lastOwnHeader = NULL_HEADER;
             lastOwnPayloadLength = -1;
             mappings.close();
             onClose.run();
             lifecycleListener.onClosed(this);
+            //NOTE: also the entries of other appenders before it, a round syncing up to the last entry anyway
+            durability.requestSyncOnAppenderClose(lastIndex);
         }
     }
 

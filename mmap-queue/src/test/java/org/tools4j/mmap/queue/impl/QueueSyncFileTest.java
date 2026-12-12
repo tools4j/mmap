@@ -25,8 +25,12 @@ package org.tools4j.mmap.queue.impl;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
+import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.QueueAdmin;
 import org.tools4j.mmap.queue.config.QueueConfig;
@@ -34,6 +38,8 @@ import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -41,6 +47,8 @@ import java.util.Arrays;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit test for {@link QueueSyncFile}.
@@ -53,7 +61,7 @@ class QueueSyncFileTest {
     @Test
     void createdZeroFilledWithQueueSyncingOnly() throws IOException {
         create(dir("on"), OpenMode.CREATE, SyncMode.ON);
-        assertZeroFilled(syncFile("on"));
+        assertFresh(syncFile("on"));
         create(dir("off"), OpenMode.CREATE, SyncMode.OFF);
         assertFalse(syncFile("off").exists());
     }
@@ -64,7 +72,7 @@ class QueueSyncFileTest {
         create(dir, OpenMode.CREATE, SyncMode.ON);
         writeJunk(syncFile("queue"));
         create(dir, OpenMode.RECREATE, SyncMode.ON);
-        assertZeroFilled(syncFile("queue"));
+        assertFresh(syncFile("queue"));
         create(dir, OpenMode.RECREATE, SyncMode.OFF);
         assertFalse(syncFile("queue").exists());
     }
@@ -76,9 +84,57 @@ class QueueSyncFileTest {
         writeJunk(syncFile("queue"));
         final QueueAdmin admin = QueueAdmin.of(dir);
         assertEquals(1, admin.copyTo(dir("copy")));
-        assertZeroFilled(syncFile("copy"));
+        assertFresh(syncFile("copy"));
         assertEquals(1, admin.compact());
-        assertZeroFilled(syncFile("queue"));
+        assertFresh(syncFile("queue"));
+    }
+
+    @Test
+    void openedFileRaisesIndicesAndSetsFailedFlag() throws IOException {
+        createWithoutEntries(dir("queue"));
+        try (final QueueSyncFile syncFile = open("queue", AccessMode.READ_WRITE);
+             final QueueSyncFile reader = open("queue", AccessMode.READ_ONLY)) {
+            assertEquals(Index.NULL, reader.persistedIndex());
+            assertEquals(Index.NULL, reader.visibleIndex());
+            syncFile.persist(5);
+            syncFile.persist(3);
+            assertEquals(5, reader.persistedIndex(), "only raised");
+            assertEquals(Index.NULL, reader.visibleIndex(), "visible once published");
+            syncFile.publish(5);
+            syncFile.publish(3);
+            assertEquals(5, reader.visibleIndex(), "only raised");
+            syncFile.sync();
+            assertFalse(reader.failed());
+            syncFile.markFailed();
+            syncFile.markFailed();
+            assertTrue(reader.failed());
+        }
+        final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
+        expected.putLong(0, 6).putLong(8, 2).putInt(40, 1).putLong(64, 6);
+        assertArrayEquals(expected.array(), Files.readAllBytes(syncFile("queue").toPath()), "file format");
+    }
+
+    @Test
+    void fileOpenedReadOnlyRejectsWrites() {
+        createWithoutEntries(dir("queue"));
+        try (final QueueSyncFile syncFile = open("queue", AccessMode.READ_ONLY)) {
+            assertThrows(IllegalStateException.class, () -> syncFile.persist(0));
+            assertThrows(IllegalStateException.class, () -> syncFile.publish(0));
+            assertThrows(IllegalStateException.class, syncFile::markFailed);
+            assertThrows(IllegalStateException.class, syncFile::sync);
+        }
+    }
+
+    @Test
+    void openRejectsMissingFileAndInvalidLength() throws IOException {
+        assertThrows(IllegalStateException.class, () -> open("missing", AccessMode.READ_ONLY));
+        createWithoutEntries(dir("queue"));
+        Files.write(syncFile("queue").toPath(), new byte[QueueSyncFile.LENGTH - 8]);
+        assertThrows(IllegalStateException.class, () -> open("queue", AccessMode.READ_WRITE));
+    }
+
+    private QueueSyncFile open(final String name, final AccessMode accessMode) {
+        return QueueSyncFile.open(syncFile(name), accessMode, LifecycleListener.NO_OP, ErrorListener.NO_OP);
     }
 
     private File dir(final String name) {
@@ -96,13 +152,24 @@ class QueueSyncFileTest {
         }
     }
 
+    /** Creates a queue that syncs, without entries, so that its sync file stays zero-filled */
+    private static void createWithoutEntries(final File dir) {
+        Queue.open(dir, OpenMode.CREATE, QueueConfig.configure().syncMode(SyncMode.ON)).close();
+    }
+
     private static void writeJunk(final File file) throws IOException {
         final byte[] junk = new byte[QueueSyncFile.LENGTH];
         Arrays.fill(junk, (byte) 0x5a);
         Files.write(file.toPath(), junk);
     }
 
-    private static void assertZeroFilled(final File file) throws IOException {
-        assertArrayEquals(new byte[QueueSyncFile.LENGTH], Files.readAllBytes(file.toPath()), file.getName());
+    /**
+     * Asserts that the sync file was created zero-filled, and then raised by one sync of the queue's single entry when
+     * it closed: persisted and visible durable index 0, stored as 1, and sync counter 1
+     */
+    private static void assertFresh(final File file) throws IOException {
+        final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
+        expected.putLong(0, 1).putLong(8, 1).putLong(64, 1);
+        assertArrayEquals(expected.array(), Files.readAllBytes(file.toPath()), file.getName());
     }
 }

@@ -23,9 +23,12 @@
  */
 package org.tools4j.mmap.perf;
 
+import org.tools4j.mmap.core.idle.IdleMode;
+import org.tools4j.mmap.core.internal.SystemProperties;
 import org.tools4j.mmap.core.pinning.CpuLists;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.MappingStrategy;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.util.Arrays;
@@ -51,6 +54,12 @@ import java.util.stream.Collectors;
  * @param reader      the mmap reader used by receivers
  * @param prefill     the mmap prefill mode of new header and payload file space, or null for the system default
  * @param checksums   the mmap checksum mode of the queue, or null for the system default
+ * @param sync        the mmap sync mode of the queue, or null for the system default
+ * @param syncInterval the mmap sync interval in nanoseconds, zero to sync only on request, or
+ *                    {@link #DEFAULT_SYNC_INTERVAL} for the system default
+ * @param syncRequest the mmap messages after which each sender requests a sync, zero to not request syncs
+ * @param durableOnly true if mmap receivers read durable messages only
+ * @param syncerIdler the idle mode of the mmap syncer runtime, or null for the system default
  * @param pinCpus     the CPUs to pin threads to, assigned in order to senders, receivers and then mmap mapping
  *                    runtime threads, or null to not pin threads
  */
@@ -70,6 +79,11 @@ public record PerfOptions(QueueType queue,
                           ReaderType reader,
                           PrefillMode prefill,
                           ChecksumMode checksums,
+                          SyncMode sync,
+                          long syncInterval,
+                          int syncRequest,
+                          boolean durableOnly,
+                          IdleMode syncerIdler,
                           int[] pinCpus) {
 
     /** The queue implementations */
@@ -126,6 +140,9 @@ public record PerfOptions(QueueType queue,
         }
     }
 
+    /** Sync interval standing for the system default */
+    public static final long DEFAULT_SYNC_INTERVAL = -1;
+
     /** CPU list used by {@code --pin} without CPUs: from CPU 2 up to the highest online CPU */
     public static final String DEFAULT_PIN_CPUS = "2-";
 
@@ -164,7 +181,19 @@ public record PerfOptions(QueueType queue,
                                          both (default: system default, none unless set by system property)
               --checksums <mode>         store a checksum with each message: on, off, auto (default: system
                                          default, auto unless set by system property: on on disk)
+              --sync <mode>              sync the messages to disk: on, off, auto (default: system default, auto
+                                         unless set by system property: on on disk)
+              --sync-interval <time>     sync the messages appended so far in the background at this interval,
+                                         e.g. 10ms, with unit ns, us, ms or s; 0 syncs only on request, i.e. when
+                                         senders close (default: system default, 0 unless set by system property)
+              --sync-request <n>         senders request a sync after every n messages, 1 for each message, 0
+                                         for none (default: 0)
+              --durable-only             receivers read durable messages only, so that the latency includes
+                                         syncing; needs --sync-request or --sync-interval
+              --syncer-idler <mode>      how the syncer runtime idles: %s (default: system
+                                         default, BACKOFF unless set by system property)
             """.formatted(MessageCodec.MIN_MESSAGE_LENGTH, DEFAULT_PIN_CPUS, Arrays.stream(MappingStrategy.values())
+                    .map(Enum::name).collect(Collectors.joining(", ")), Arrays.stream(IdleMode.values())
                     .map(Enum::name).collect(Collectors.joining(", ")));
 
     /**
@@ -191,6 +220,11 @@ public record PerfOptions(QueueType queue,
         ReaderType reader = ReaderType.POLLER;
         PrefillMode prefill = null;
         ChecksumMode checksums = null;
+        SyncMode sync = null;
+        long syncInterval = DEFAULT_SYNC_INTERVAL;
+        int syncRequest = 0;
+        boolean durableOnly = false;
+        IdleMode syncerIdler = null;
         int[] pinCpus = null;
         for (int i = 0; i < args.length; i++) {
             final String option = args[i];
@@ -199,6 +233,7 @@ public record PerfOptions(QueueType queue,
                     return null;
                 }
                 case "--keep" -> keep = true;
+                case "--durable-only" -> durableOnly = true;
                 case "--pin" -> {
                     //the CPU list is optional
                     final boolean hasCpus = i + 1 < args.length && !args[i + 1].startsWith("--");
@@ -225,13 +260,18 @@ public record PerfOptions(QueueType queue,
                         case "--reader" -> reader = enumValue(ReaderType.class, option, value);
                         case "--prefill" -> prefill = enumValue(PrefillMode.class, option, value);
                         case "--checksums" -> checksums = enumValue(ChecksumMode.class, option, value);
+                        case "--sync" -> sync = enumValue(SyncMode.class, option, value);
+                        case "--sync-interval" -> syncInterval = duration(option, value);
+                        case "--sync-request" -> syncRequest = intNumber(option, value);
+                        case "--syncer-idler" -> syncerIdler = enumValue(IdleMode.class, option, value);
                         default -> throw new IllegalArgumentException("Unknown option: " + option);
                     }
                 }
             }
         }
         return new PerfOptions(queue, messages, warmup, rate, length, senders, receivers, dir, keep, timeout,
-                strategy, regionSize, mapAhead, reader, prefill, checksums, pinCpus).validate();
+                strategy, regionSize, mapAhead, reader, prefill, checksums, sync, syncInterval, syncRequest, durableOnly,
+                syncerIdler, pinCpus).validate();
     }
 
     private PerfOptions validate() {
@@ -245,14 +285,24 @@ public record PerfOptions(QueueType queue,
         check(timeout > 0, "--timeout must be positive");
         check(dir.isDirectory(), "--dir must be an existing directory: " + dir);
         check(mapAhead >= 0, "--map-ahead must not be negative");
+        check(syncRequest >= 0, "--sync-request must not be negative");
         if (queue != QueueType.MMAP) {
             check(strategy == null && regionSize == 0 && mapAhead == 0 && reader == ReaderType.POLLER
-                            && prefill == null && checksums == null,
-                    "--strategy, --region-size, --map-ahead, --reader, --prefill and --checksums are only supported " +
-                            "for --queue mmap");
+                            && prefill == null && checksums == null && sync == null
+                            && syncInterval == DEFAULT_SYNC_INTERVAL && syncRequest == 0 && !durableOnly
+                            && syncerIdler == null,
+                    "--strategy, --region-size, --map-ahead, --reader, --prefill, --checksums, --sync, " +
+                            "--sync-interval, --sync-request, --durable-only and --syncer-idler are only " +
+                            "supported for --queue mmap");
         }
         check(mapAhead == 0 || strategy == null || strategy.mappingStrategyConfig().asyncMapping().isPresent(),
                 "--map-ahead requires a strategy with async mapping, e.g. " + MappingStrategy.AsyncMapAheadStrategy);
+        check(syncInterval <= 0 || sync != SyncMode.OFF, "--sync-interval requires a sync mode other than off");
+        check(syncRequest == 0 || sync != SyncMode.OFF, "--sync-request requires a sync mode other than off");
+        check(!durableOnly || sync != SyncMode.OFF, "--durable-only requires a sync mode other than off");
+        check(!durableOnly || syncRequest > 0 || syncInterval > 0 || syncInterval == DEFAULT_SYNC_INTERVAL,
+                "--durable-only requires --sync-request or a positive --sync-interval, as receivers would only " +
+                        "receive the messages synced when senders close");
         return this;
     }
 
@@ -263,6 +313,18 @@ public record PerfOptions(QueueType queue,
             throw new IllegalArgumentException("Invalid CPU list for " + option + ": " + value + " (" +
                     e.getMessage() + ")");
         }
+    }
+
+    private static long duration(final String option, final String value) {
+        final long nanos;
+        try {
+            nanos = SystemProperties.parseDurationNanos(value);
+        } catch (final IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid duration for " + option + ": " + value + " (" +
+                    e.getMessage() + ")");
+        }
+        check(nanos >= 0, option + " must not be negative");
+        return nanos;
     }
 
     private static void check(final boolean condition, final String message) {

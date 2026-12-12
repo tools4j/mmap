@@ -36,6 +36,20 @@ public enum QueueValidations {
      */
     public static final int PAYLOAD_OVERLAP_SIZE_GRANULARITY = 4096;
 
+    public static void validateSyncInterval(final long syncIntervalNanos) {
+        if (syncIntervalNanos < 0) {
+            throw new IllegalArgumentException("Sync interval must not be negative but was " + syncIntervalNanos +
+                    " nanoseconds");
+        }
+    }
+
+    public static void validateMaxSyncLag(final long maxSyncLagNanos) {
+        if (maxSyncLagNanos < 0) {
+            throw new IllegalArgumentException("Max sync lag must not be negative but was " + maxSyncLagNanos +
+                    " nanoseconds");
+        }
+    }
+
     public static void validatePayloadOverlapSize(final int payloadOverlapSize) {
         if (payloadOverlapSize <= 0 || payloadOverlapSize % PAYLOAD_OVERLAP_SIZE_GRANULARITY != 0) {
             throw new IllegalArgumentException("Payload overlap size must be a positive multiple of " +

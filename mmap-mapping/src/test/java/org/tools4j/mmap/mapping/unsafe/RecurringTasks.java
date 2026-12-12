@@ -39,7 +39,8 @@ enum RecurringTasks {
 
     /**
      * Closes on another thread while executing the recurring task on this thread, as closing waits for the task to
-     * acknowledge the stop, which it only does when executed.
+     * stop, which it only does when executed. The mocked runtime must report that it is running, as a runtime
+     * executing tasks does: otherwise the closing thread runs the stopping steps too, concurrently.
      *
      * @param close the close action, for instance of a region mapper
      * @param task  the recurring task registered with the mocked async runtime

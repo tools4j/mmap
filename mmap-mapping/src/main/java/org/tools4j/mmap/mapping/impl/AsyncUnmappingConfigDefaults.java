@@ -29,6 +29,7 @@ import org.tools4j.mmap.mapping.config.MappingConfigurations;
 
 import java.util.function.Supplier;
 
+import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultUnmappingCloseTimeoutNanos;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultUnmappingRuntimeSupplier;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultUnmappingCacheSize;
 
@@ -51,6 +52,11 @@ public enum AsyncUnmappingConfigDefaults implements AsyncUnmappingConfig {
     @Override
     public Supplier<? extends AsyncRuntime> unmappingRuntimeSupplier() {
         return defaultUnmappingRuntimeSupplier();
+    }
+
+    @Override
+    public long closeTimeoutNanos() {
+        return defaultUnmappingCloseTimeoutNanos();
     }
 
     @Override

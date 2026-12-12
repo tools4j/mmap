@@ -30,6 +30,7 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.ChecksumMode;
+import org.tools4j.mmap.queue.config.DurabilityConfig;
 import org.tools4j.mmap.queue.config.MappingStrategy;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
@@ -40,6 +41,7 @@ import org.tools4j.mmap.queue.config.SyncMode;
 import java.io.File;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -70,10 +72,11 @@ class QueueConfiguratorTest {
         return new QueueConfigImpl(5, FILE_SIZE, 2 * FILE_SIZE, 4 * FILE_SIZE, 8 * FILE_SIZE,
                 REGION_SIZE, 2 * REGION_SIZE, 4096, true, false, false, true, SyncMode.OFF, ChecksumMode.ON,
                 new AppenderConfigImpl(STRATEGY_A, STRATEGY_B, 11, 12, 1, 2, true, true),
-                new ReaderConfigImpl(STRATEGY_A, STRATEGY_B, 21, 22),
-                new ReaderConfigImpl(STRATEGY_B, STRATEGY_A, 31, 32),
-                new ReaderConfigImpl(STRATEGY_A, STRATEGY_A, 41, 42),
+                new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_B, 21, 22),
+                new ReaderConfigImpl(false, STRATEGY_B, STRATEGY_A, 31, 32),
+                new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_A, 41, 42),
                 new IndexReaderConfigImpl(STRATEGY_B, 51),
+                new DurabilityConfigImpl(61, DurabilityConfiguratorTest.RUNTIME_A, 63, 62),
                 LIFECYCLE_LISTENER, ERROR_LISTENER);
     }
 
@@ -102,6 +105,8 @@ class QueueConfiguratorTest {
                 actual.entryIteratorConfig().toImmutableReaderConfig(), "entryIteratorConfig");
         assertEquals(expected.indexReaderConfig().toImmutableIndexReaderConfig(),
                 actual.indexReaderConfig().toImmutableIndexReaderConfig(), "indexReaderConfig");
+        assertEquals(expected.durabilityConfig().toImmutableDurabilityConfig(),
+                actual.durabilityConfig().toImmutableDurabilityConfig(), "durabilityConfig");
         assertSame(expected.lifecycleListener(), actual.lifecycleListener(), "lifecycleListener");
         assertSame(expected.errorListener(), actual.errorListener(), "errorListener");
     }
@@ -129,6 +134,7 @@ class QueueConfiguratorTest {
         assertSame(ENTRY_READER_CONFIG_DEFAULTS, config.entryReaderConfig());
         assertSame(ENTRY_ITERATOR_CONFIG_DEFAULTS, config.entryIteratorConfig());
         assertSame(INDEX_READER_CONFIG_DEFAULTS, config.indexReaderConfig());
+        assertSame(DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS, config.durabilityConfig());
 
         assertQueueConfig(QUEUE_CONFIG_DEFAULTS, config);
         assertQueueConfig(QUEUE_CONFIG_DEFAULTS, QUEUE_CONFIG_DEFAULTS.toImmutableQueueConfig());
@@ -145,10 +151,11 @@ class QueueConfiguratorTest {
     @Test
     void explicitValuesOverrideDefaultsUntilReset() {
         final AppenderConfig appenderConfig = new AppenderConfigImpl(STRATEGY_B, STRATEGY_B, 13, 14, 3, 4, false, true);
-        final ReaderConfig pollerConfig = new ReaderConfigImpl(STRATEGY_B, STRATEGY_B, 23, 24);
-        final ReaderConfig entryReaderConfig = new ReaderConfigImpl(STRATEGY_A, STRATEGY_B, 33, 34);
-        final ReaderConfig entryIteratorConfig = new ReaderConfigImpl(STRATEGY_B, STRATEGY_A, 43, 44);
+        final ReaderConfig pollerConfig = new ReaderConfigImpl(false, STRATEGY_B, STRATEGY_B, 23, 24);
+        final ReaderConfig entryReaderConfig = new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_B, 33, 34);
+        final ReaderConfig entryIteratorConfig = new ReaderConfigImpl(false, STRATEGY_B, STRATEGY_A, 43, 44);
         final IndexReaderConfig indexReaderConfig = new IndexReaderConfigImpl(STRATEGY_A, 53);
+        final DurabilityConfig durabilityConfig = new DurabilityConfigImpl(63, DurabilityConfiguratorTest.RUNTIME_B, 65, 64);
         final QueueConfigurator config = QueueConfig.configure(customDefaults())
                 .maxAppenders(7)
                 .minHeaderFileSize(0)
@@ -169,12 +176,13 @@ class QueueConfiguratorTest {
                 .entryReaderConfig(entryReaderConfig)
                 .entryIteratorConfig(entryIteratorConfig)
                 .indexReaderConfig(indexReaderConfig)
+                .durabilityConfig(durabilityConfig)
                 .lifecycleListener(LifecycleListener.NO_OP)
                 .errorListener(ErrorListener.NO_OP);
         assertQueueConfig(new QueueConfigImpl(7, 0, FILE_SIZE, 0, 2 * FILE_SIZE,
                 4 * REGION_SIZE, 8 * REGION_SIZE, 8192, false, true, true, false, SyncMode.ON, ChecksumMode.OFF,
                 appenderConfig, pollerConfig, entryReaderConfig, entryIteratorConfig, indexReaderConfig,
-                LifecycleListener.NO_OP, ErrorListener.NO_OP), config);
+                durabilityConfig, LifecycleListener.NO_OP, ErrorListener.NO_OP), config);
         config.reset();
         assertQueueConfig(customDefaults(), config);
     }
@@ -234,11 +242,11 @@ class QueueConfiguratorTest {
                 .payloadFilesToCreateAhead(4);
         assertEquals(new AppenderConfigImpl(STRATEGY_A, STRATEGY_B, 61, 62, 3, 4, true, true),
                 config.appenderConfig().toImmutableAppenderConfig());
-        assertEquals(new ReaderConfigImpl(STRATEGY_A, STRATEGY_B, 61, 62),
+        assertEquals(new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_B, 61, 62),
                 config.pollerConfig().toImmutableReaderConfig());
-        assertEquals(new ReaderConfigImpl(STRATEGY_B, STRATEGY_A, 61, 62),
+        assertEquals(new ReaderConfigImpl(false, STRATEGY_B, STRATEGY_A, 61, 62),
                 config.entryReaderConfig().toImmutableReaderConfig());
-        assertEquals(new ReaderConfigImpl(STRATEGY_A, STRATEGY_A, 61, 62),
+        assertEquals(new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_A, 61, 62),
                 config.entryIteratorConfig().toImmutableReaderConfig());
         assertEquals(new IndexReaderConfigImpl(STRATEGY_B, 61),
                 config.indexReaderConfig().toImmutableIndexReaderConfig());
@@ -252,25 +260,31 @@ class QueueConfiguratorTest {
                 .mappingStrategy(MappingStrategy.SyncMappingStrategy);
         assertEquals(new AppenderConfigImpl(sync, sync, 11, 12, 1, 2, true, true),
                 config.appenderConfig().toImmutableAppenderConfig());
-        assertEquals(new ReaderConfigImpl(sync, sync, 21, 22), config.pollerConfig().toImmutableReaderConfig());
-        assertEquals(new ReaderConfigImpl(sync, sync, 31, 32), config.entryReaderConfig().toImmutableReaderConfig());
-        assertEquals(new ReaderConfigImpl(sync, sync, 41, 42), config.entryIteratorConfig().toImmutableReaderConfig());
+        assertEquals(new ReaderConfigImpl(false, sync, sync, 21, 22), config.pollerConfig().toImmutableReaderConfig());
+        assertEquals(new ReaderConfigImpl(false, sync, sync, 31, 32),
+                config.entryReaderConfig().toImmutableReaderConfig());
+        assertEquals(new ReaderConfigImpl(false, sync, sync, 41, 42),
+                config.entryIteratorConfig().toImmutableReaderConfig());
         assertEquals(new IndexReaderConfigImpl(sync, 51), config.indexReaderConfig().toImmutableIndexReaderConfig());
 
         config.headerMappingStrategy(MappingStrategy.AsyncMapAheadStrategy);
         assertEquals(new AppenderConfigImpl(async, sync, 11, 12, 1, 2, true, true),
                 config.appenderConfig().toImmutableAppenderConfig());
-        assertEquals(new ReaderConfigImpl(async, sync, 21, 22), config.pollerConfig().toImmutableReaderConfig());
-        assertEquals(new ReaderConfigImpl(async, sync, 31, 32), config.entryReaderConfig().toImmutableReaderConfig());
-        assertEquals(new ReaderConfigImpl(async, sync, 41, 42), config.entryIteratorConfig().toImmutableReaderConfig());
+        assertEquals(new ReaderConfigImpl(false, async, sync, 21, 22), config.pollerConfig().toImmutableReaderConfig());
+        assertEquals(new ReaderConfigImpl(false, async, sync, 31, 32),
+                config.entryReaderConfig().toImmutableReaderConfig());
+        assertEquals(new ReaderConfigImpl(false, async, sync, 41, 42),
+                config.entryIteratorConfig().toImmutableReaderConfig());
         assertEquals(new IndexReaderConfigImpl(async, 51), config.indexReaderConfig().toImmutableIndexReaderConfig());
 
         config.payloadMappingStrategy(MappingStrategy.AsyncMapAheadStrategy);
         assertEquals(new AppenderConfigImpl(async, async, 11, 12, 1, 2, true, true),
                 config.appenderConfig().toImmutableAppenderConfig());
-        assertEquals(new ReaderConfigImpl(async, async, 21, 22), config.pollerConfig().toImmutableReaderConfig());
-        assertEquals(new ReaderConfigImpl(async, async, 31, 32), config.entryReaderConfig().toImmutableReaderConfig());
-        assertEquals(new ReaderConfigImpl(async, async, 41, 42),
+        assertEquals(new ReaderConfigImpl(false, async, async, 21, 22),
+                config.pollerConfig().toImmutableReaderConfig());
+        assertEquals(new ReaderConfigImpl(false, async, async, 31, 32),
+                config.entryReaderConfig().toImmutableReaderConfig());
+        assertEquals(new ReaderConfigImpl(false, async, async, 41, 42),
                 config.entryIteratorConfig().toImmutableReaderConfig());
         assertEquals(new IndexReaderConfigImpl(async, 51), config.indexReaderConfig().toImmutableIndexReaderConfig());
     }
@@ -361,7 +375,7 @@ class QueueConfiguratorTest {
         config.maxAppenders(9).headerRegionSize(8 * REGION_SIZE).rollHeaderFile(true).maxOpenHeaderFiles(71);
         assertEquals(5, immutable.maxAppenders());
         assertEquals(REGION_SIZE, immutable.headerRegionSize());
-        assertEquals(false, immutable.rollHeaderFile());
+        assertFalse(immutable.rollHeaderFile());
         assertEquals(61, immutable.appenderConfig().maxOpenHeaderFiles());
         assertEquals(61, immutable.indexReaderConfig().maxOpenHeaderFiles());
     }

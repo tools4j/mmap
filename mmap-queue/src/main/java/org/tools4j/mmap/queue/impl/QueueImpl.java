@@ -33,6 +33,7 @@ import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.api.ReadOnlyOpenMode;
 import org.tools4j.mmap.mapping.api.ReadWriteOpenMode;
 import org.tools4j.mmap.queue.api.Appender;
+import org.tools4j.mmap.queue.api.Durability;
 import org.tools4j.mmap.queue.api.EntryIterator;
 import org.tools4j.mmap.queue.api.EntryReader;
 import org.tools4j.mmap.queue.api.IndexReader;
@@ -43,6 +44,7 @@ import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.ReaderConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -71,6 +73,7 @@ public final class QueueImpl implements Queue, Describable {
     private final Factory<AppenderConfig, Appender> appenderFactory;
     /** ID pool of appenders, null in read-only mode; closed last, after appenders have released their IDs */
     private final AppenderIdPool idPool;
+    private final DurabilityImpl durability;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final java.util.Queue<Registration> registrations = new ConcurrentLinkedQueue<>();
 
@@ -82,29 +85,42 @@ public final class QueueImpl implements Queue, Describable {
         this.effectiveConfig = new AtomicReference<>(openQueue(openMode));
 
         final Supplier<QueueConfig> effectiveConfigSupplier = this::effectiveConfig;
-        this.pollerFactory = factory((pollerConfig, onClose) -> new PollerImpl(
-                queueNameIfNotClosed(),
-                ReaderMappings.create(files, openMode, effectiveConfigSupplier, pollerConfig),
-                onClose,
-                lifecycleListener,
-                errorListener
-        ));
-        this.entryReaderFactory = factory((readerConfig, onClose) -> new EntryReaderImpl(
-                queueNameIfNotClosed(),
-                ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
-                onClose,
-                lifecycleListener
-        ));
-        this.entryIteratorFactory = factory((readerConfig, onClose) -> new EntryIteratorImpl(
-                queueNameIfNotClosed(),
-                ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
-                onClose,
-                lifecycleListener
-        ));
+        this.durability = new DurabilityImpl(files, openMode.accessMode(), config.durabilityConfig(),
+                effectiveConfigSupplier, lifecycleListener, errorListener);
+        //NOTE: the durable limit is created before the mappings, so that a durable-only reader rejected leaks none
+        this.pollerFactory = factory((pollerConfig, onClose) -> {
+            final DurableLimit durableLimit = durableLimit(pollerConfig);
+            return new PollerImpl(
+                    queueNameIfNotClosed(),
+                    ReaderMappings.create(files, openMode, effectiveConfigSupplier, pollerConfig),
+                    onClose,
+                    durableLimit,
+                    lifecycleListener,
+                    errorListener);
+        });
+        this.entryReaderFactory = factory((readerConfig, onClose) -> {
+            final DurableLimit durableLimit = durableLimit(readerConfig);
+            return new EntryReaderImpl(
+                    queueNameIfNotClosed(),
+                    ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
+                    onClose,
+                    durableLimit,
+                    lifecycleListener);
+        });
+        this.entryIteratorFactory = factory((readerConfig, onClose) -> {
+            final DurableLimit durableLimit = durableLimit(readerConfig);
+            return new EntryIteratorImpl(
+                    queueNameIfNotClosed(),
+                    ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
+                    onClose,
+                    durableLimit,
+                    lifecycleListener);
+        });
         this.indexReaderFactory = factory((indReaderConfig, onClose) -> new IndexReaderImpl(
                 queueNameIfNotClosed(),
                 ReaderMappings.create(files, openMode, effectiveConfigSupplier, indReaderConfig),
                 onClose,
+                durability,
                 lifecycleListener
         ));
         if (openMode.accessMode() == AccessMode.READ_ONLY) {
@@ -128,7 +144,7 @@ public final class QueueImpl implements Queue, Describable {
                     Closeables.closeOnFailure(mappings, t);
                     throw t;
                 }
-                return new AppenderImpl(queueName, mappings, layout, onClose, lifecycleListener);
+                return new AppenderImpl(queueName, mappings, layout, onClose, durability, lifecycleListener);
             });
         }
         lifecycleListener.onOpened(this);
@@ -194,6 +210,27 @@ public final class QueueImpl implements Queue, Describable {
     @Override
     public QueueLayoutConfig layout() {
         return effectiveConfig();
+    }
+
+    @Override
+    public Durability durability() {
+        return durability;
+    }
+
+    /**
+     * Returns the durable limit of a new reader, allocated once per reader; rejects a durable-only reader if the queue
+     * exists and does not sync, else a reader of a queue that does not exist yet fails once it reads past the limit
+     */
+    private DurableLimit durableLimit(final ReaderConfig readerConfig) {
+        final boolean durableOnly = readerConfig.durableOnly();
+        if (durableOnly) {
+            final QueueConfig current = effectiveConfig();
+            if (current != null && current.syncMode() != SyncMode.ON) {
+                throw new IllegalStateException("Durable-only reader for queue " + queueNameIfNotClosed() +
+                        ", which does not sync");
+            }
+        }
+        return new DurableLimit(durability, durableOnly);
     }
 
     private QueueConfig effectiveConfig() {
@@ -359,6 +396,7 @@ public final class QueueImpl implements Queue, Describable {
                 closeReportingError(registration.closeable);
             }
             registrations.clear();
+            closeReportingError(durability.closer());
             if (idPool != null) {
                 closeReportingError(idPool);
             }

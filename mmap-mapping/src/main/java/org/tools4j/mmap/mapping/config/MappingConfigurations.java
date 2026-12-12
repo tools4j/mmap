@@ -44,6 +44,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static org.tools4j.mmap.core.internal.SystemProperties.booleanProperty;
+import static org.tools4j.mmap.core.internal.SystemProperties.durationNanosProperty;
 import static org.tools4j.mmap.core.internal.SystemProperties.enumProperty;
 import static org.tools4j.mmap.core.internal.SystemProperties.instanceProperty;
 import static org.tools4j.mmap.core.internal.SystemProperties.intProperty;
@@ -171,10 +172,30 @@ public enum MappingConfigurations {
      * set.
      */
     public static final int AHEAD_MAPPING_CACHE_SIZE_DEFAULT = 0;
+    /**
+     * Name of the system property to override the default close timeout of ahead-mapping tasks, as a duration with
+     * unit {@code ns}, {@code us}, {@code ms} or {@code s}, for instance {@code 5s}.
+     */
+    public static final String MAPPING_CLOSE_TIMEOUT_PROPERTY = "mmap.mapping.async.mappingCloseTimeout";
+    /**
+     * The default close timeout of ahead-mapping tasks in nanoseconds, 5 seconds, used if system property
+     * {@value #MAPPING_CLOSE_TIMEOUT_PROPERTY} is not set.
+     */
+    public static final long MAPPING_CLOSE_TIMEOUT_DEFAULT = 5_000_000_000L;
     /** Name of the system property to override the default unmapping cache size. */
     public static final String UNMAPPING_CACHE_SIZE_PROPERTY = "mmap.mapping.async.unmappingCacheSize";
     /** The default unmapping cache size, used if system property {@value #UNMAPPING_CACHE_SIZE_PROPERTY} is not set. */
     public static final int UNMAPPING_CACHE_SIZE_DEFAULT = 32;
+    /**
+     * Name of the system property to override the default close timeout of unmapping tasks, as a duration with unit
+     * {@code ns}, {@code us}, {@code ms} or {@code s}, for instance {@code 5s}.
+     */
+    public static final String UNMAPPING_CLOSE_TIMEOUT_PROPERTY = "mmap.mapping.async.unmappingCloseTimeout";
+    /**
+     * The default close timeout of unmapping tasks in nanoseconds, 5 seconds, used if system property
+     * {@value #UNMAPPING_CLOSE_TIMEOUT_PROPERTY} is not set.
+     */
+    public static final long UNMAPPING_CLOSE_TIMEOUT_DEFAULT = 5_000_000_000L;
     /**
      * Name of the system property to override the idler of mapping runtimes created by default, with the name of an
      * {@link IdleMode} such as {@code BUSY_SPIN} or {@code BACKOFF}, or the class name of an {@link Idler} (with a
@@ -486,6 +507,32 @@ public enum MappingConfigurations {
      */
     public static int defaultAheadMappingCacheSize() {
         return intProperty(AHEAD_MAPPING_CACHE_SIZE_PROPERTY, MappingValidations::validateAheadMappingCacheSize, AHEAD_MAPPING_CACHE_SIZE_DEFAULT);
+    }
+
+    /**
+     * Returns the default close timeout of ahead-mapping tasks.
+     *
+     * @return the close timeout in nanoseconds given by system property {@value #MAPPING_CLOSE_TIMEOUT_PROPERTY} if
+     *         set, and {@link #MAPPING_CLOSE_TIMEOUT_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is invalid
+     * @see AsyncMappingConfig#closeTimeoutNanos()
+     */
+    public static long defaultMappingCloseTimeoutNanos() {
+        return durationNanosProperty(MAPPING_CLOSE_TIMEOUT_PROPERTY, MappingValidations::validateCloseTimeout,
+                MAPPING_CLOSE_TIMEOUT_DEFAULT);
+    }
+
+    /**
+     * Returns the default close timeout of unmapping tasks.
+     *
+     * @return the close timeout in nanoseconds given by system property {@value #UNMAPPING_CLOSE_TIMEOUT_PROPERTY} if
+     *         set, and {@link #UNMAPPING_CLOSE_TIMEOUT_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is invalid
+     * @see AsyncUnmappingConfig#closeTimeoutNanos()
+     */
+    public static long defaultUnmappingCloseTimeoutNanos() {
+        return durationNanosProperty(UNMAPPING_CLOSE_TIMEOUT_PROPERTY, MappingValidations::validateCloseTimeout,
+                UNMAPPING_CLOSE_TIMEOUT_DEFAULT);
     }
 
     /**

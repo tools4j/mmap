@@ -31,6 +31,7 @@ import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.queue.api.EntryReader;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.ReadingContext;
+import org.tools4j.mmap.queue.api.SyncState;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.queue.impl.Exceptions.invalidIndexException;
@@ -42,15 +43,18 @@ final class EntryReaderImpl implements EntryReader, Describable {
     private final String queueName;
     private final ReaderMappings mappings;
     private final Runnable onClose;
+    private final DurableLimit durableLimit;
     private final LifecycleListener lifecycleListener;
     private final ReadingContextImpl context;
 
     EntryReaderImpl(final String queueName, final ReaderMappings mappings, final Runnable onClose,
+                    final DurableLimit durableLimit,
                     final LifecycleListener lifecycleListener) {
         try {
             this.queueName = requireNonNull(queueName);
             this.mappings = requireNonNull(mappings);
             this.onClose = requireNonNull(onClose);
+            this.durableLimit = requireNonNull(durableLimit);
             this.lifecycleListener = requireNonNull(lifecycleListener);
             this.context = new ReadingContextImpl(this);
         } catch (final Throwable t) {
@@ -64,6 +68,17 @@ final class EntryReaderImpl implements EntryReader, Describable {
     public long lastIndex() {
         checkNotClosed();
         final DynamicMapping header = mappings.header();
+        if (header == null) {
+            return Index.NULL;
+        }
+        return durableLimit.durableOnly() ? durableLimit.durableIndex() :
+                Headers.binarySearchLastIndex(header, Index.FIRST);
+    }
+
+    @Override
+    public long lastCommittedIndex() {
+        checkNotClosed();
+        final DynamicMapping header = mappings.header();
         return header != null ? Headers.binarySearchLastIndex(header, Index.FIRST) : Index.NULL;
     }
 
@@ -71,7 +86,7 @@ final class EntryReaderImpl implements EntryReader, Describable {
     public boolean hasEntry(final long index) {
         checkNotClosed();
         final DynamicMapping header = mappings.header();
-        return header != null && Headers.hasNonEmptyHeaderAt(header, index);
+        return header != null && durableLimit.covers(index) && Headers.hasNonEmptyHeaderAt(header, index);
     }
 
     @Override
@@ -88,6 +103,23 @@ final class EntryReaderImpl implements EntryReader, Describable {
     @Override
     public ReadingContext readingLast() {
         return reading(Index.LAST);
+    }
+
+    @Override
+    public boolean durableOnly() {
+        return durableLimit.durableOnly();
+    }
+
+    @Override
+    public long durableIndex() {
+        checkNotClosed();
+        return durableLimit.durability().durableIndex();
+    }
+
+    @Override
+    public SyncState syncState() {
+        checkNotClosed();
+        return durableLimit.durability().syncState();
     }
 
     @Override
@@ -147,9 +179,15 @@ final class EntryReaderImpl implements EntryReader, Describable {
                 entry.unwrap();
                 return;
             }
-            final long hdr = index != Index.LAST ?
-                    Headers.moveAndGetHeader(header, index):
-                    Headers.binarySearchAndGetLastHeader(header, Math.max(maxIndex, Index.FIRST));
+            final DurableLimit limit = reader.durableLimit;
+            final long target = index == Index.LAST && limit.durableOnly() ? limit.durableIndex() : index;
+            final long hdr;
+            if (target == Index.LAST) {
+                hdr = Headers.binarySearchAndGetLastHeader(header, Math.max(maxIndex, Index.FIRST));
+            } else {
+                hdr = target != Index.NULL && limit.covers(target) ? Headers.moveAndGetHeader(header, target) :
+                        NULL_HEADER;
+            }
             if (hdr == NULL_HEADER) {
                 entry.unwrap();
                 return;
@@ -160,7 +198,7 @@ final class EntryReaderImpl implements EntryReader, Describable {
             if (!payload.moveTo(position, DynamicMapping.STRETCH_LENGTH)) {
                 throw payloadMoveException(reader, appenderId, position);
             }
-            final long actualIndex = index != Index.LAST ? index : Headers.indexForHeaderPosition(header.position());
+            final long actualIndex = target != Index.LAST ? target : Headers.indexForHeaderPosition(header.position());
             entry.wrap(payload.buffer(), actualIndex, mappings.checksums());
         }
 

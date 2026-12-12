@@ -37,7 +37,7 @@ import org.tools4j.mmap.core.base.Closeable;
  * Not thread-safe: an entry iterator is used and closed by one thread at a time, a thread taking it over only after a
  * happens-before edge with the previous one; see {@link Queue#close()} for closing it with its queue.
  */
-public interface EntryIterator extends Closeable {
+public interface EntryIterator extends DurabilityStatus, Closeable {
     /**
      * Returns the reading context to iterate over the entries of the queue starting from the specified entry index.
      * <p>
@@ -135,4 +135,12 @@ public interface EntryIterator extends Closeable {
      * @return an entry iterable that can be used in a for-loop
      */
     IterableContext readingFromEnd();
+
+    /**
+     * Returns true if this entry iterator reads durable entries only, those up to the {@linkplain #durableIndex() durable index},
+     * as {@linkplain org.tools4j.mmap.queue.config.ReaderConfig#durableOnly() configured}.
+     *
+     * @return true if this entry iterator reads durable entries only
+     */
+    boolean durableOnly();
 }

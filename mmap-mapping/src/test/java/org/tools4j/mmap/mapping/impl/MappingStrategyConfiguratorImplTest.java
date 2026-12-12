@@ -173,9 +173,10 @@ class MappingStrategyConfiguratorImplTest {
         assertEquals("MappingStrategyConfiguratorImpl:cacheSize=-1|lruCacheSize=-1" +
                 "|deferUnmapping=null|asyncMapping=null|asyncUnmapping=null|defaults=UNSET_DEFAULTS", config.toString());
         config.asyncMapping(false).asyncUnmapping(new AsyncUnmappingConfigImpl(16,
-                MappingConfigurations.defaultUnmappingRuntimeSupplier()));
+                MappingConfigurations.defaultUnmappingRuntimeSupplier(), 5_000_000_000L));
         assertEquals("MappingStrategyConfiguratorImpl:cacheSize=-1|lruCacheSize=-1" +
                 "|deferUnmapping=null|asyncMapping=n/a|asyncUnmapping=AsyncUnmappingConfigImpl:unmappingCacheSize=16" +
+                "|closeTimeout=5s" +
                 "|defaults=UNSET_DEFAULTS", config.toString());
     }
 }

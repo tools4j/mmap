@@ -27,6 +27,7 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.ChecksumMode;
+import org.tools4j.mmap.queue.config.DurabilityConfig;
 import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.ReaderConfig;
@@ -55,6 +56,7 @@ public class QueueConfigImpl implements QueueConfig {
     private final ReaderConfig entryReaderConfig;
     private final ReaderConfig entryIteratorConfig;
     private final IndexReaderConfig indexReaderConfig;
+    private final DurabilityConfig durabilityConfig;
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
 
@@ -82,6 +84,7 @@ public class QueueConfigImpl implements QueueConfig {
                 queueConfig.entryReaderConfig(),
                 queueConfig.entryIteratorConfig(),
                 queueConfig.indexReaderConfig(),
+                queueConfig.durabilityConfig(),
                 queueConfig.lifecycleListener(),
                 queueConfig.errorListener());
     }
@@ -105,6 +108,7 @@ public class QueueConfigImpl implements QueueConfig {
                            final ReaderConfig entryReaderConfig,
                            final ReaderConfig entryIteratorConfig,
                            final IndexReaderConfig indexReaderConfig,
+                           final DurabilityConfig durabilityConfig,
                            final LifecycleListener lifecycleListener,
                            final ErrorListener errorListener) {
         this.maxAppenders = maxAppenders;
@@ -126,6 +130,7 @@ public class QueueConfigImpl implements QueueConfig {
         this.entryReaderConfig = entryReaderConfig.toImmutableReaderConfig();
         this.entryIteratorConfig = entryIteratorConfig.toImmutableReaderConfig();
         this.indexReaderConfig = indexReaderConfig.toImmutableIndexReaderConfig();
+        this.durabilityConfig = durabilityConfig.toImmutableDurabilityConfig();
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.errorListener = requireNonNull(errorListener);
     }
@@ -226,6 +231,11 @@ public class QueueConfigImpl implements QueueConfig {
     }
 
     @Override
+    public DurabilityConfig durabilityConfig() {
+        return durabilityConfig;
+    }
+
+    @Override
     public LifecycleListener lifecycleListener() {
         return lifecycleListener;
     }
@@ -262,6 +272,7 @@ public class QueueConfigImpl implements QueueConfig {
                 "|entryReaderConfig={" + entryReaderConfig + "}" +
                 "|entryIteratorConfig={" + entryIteratorConfig + "}" +
                 "|indexReaderConfig={" + indexReaderConfig + "}" +
+                "|durabilityConfig={" + durabilityConfig + "}" +
                 "|lifecycleListener=" + lifecycleListener +
                 "|errorListener=" + errorListener;
     }
