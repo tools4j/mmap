@@ -35,16 +35,19 @@ import java.util.function.Supplier;
 import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxSyncLagNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncCloseTimeoutNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncIntervalNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncerRuntimeSupplier;
 import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxSyncLag;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateSyncInterval;
 
 public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     private final DurabilityConfig defaults;
     private long syncIntervalNanos;
     private Supplier<? extends AsyncRuntime> syncerRuntimeSupplier;
+    private long maxSyncLagNanos;
     private long closeTimeoutNanos;
 
     public DurabilityConfiguratorImpl() {
@@ -60,6 +63,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     public DurabilityConfigurator reset() {
         syncIntervalNanos = -1;
         syncerRuntimeSupplier = null;
+        maxSyncLagNanos = -1;
         closeTimeoutNanos = 0;
         return this;
     }
@@ -118,6 +122,25 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     }
 
     @Override
+    public long maxSyncLagNanos() {
+        if (maxSyncLagNanos < 0) {
+            maxSyncLagNanos = defaults.maxSyncLagNanos();
+        }
+        if (maxSyncLagNanos < 0) {
+            maxSyncLagNanos = defaultMaxSyncLagNanos();
+        }
+        return maxSyncLagNanos;
+    }
+
+    @Override
+    public DurabilityConfigurator maxSyncLag(final long maxSyncLag, final TimeUnit unit) {
+        final long nanos = unit.toNanos(maxSyncLag);
+        validateMaxSyncLag(nanos);
+        this.maxSyncLagNanos = nanos;
+        return this;
+    }
+
+    @Override
     public long closeTimeoutNanos() {
         if (closeTimeoutNanos <= 0) {
             closeTimeoutNanos = defaults.closeTimeoutNanos();
@@ -146,6 +169,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
         return "DurabilityConfiguratorImpl" +
                 ":syncInterval=" + (syncIntervalNanos < 0 ? "unset" : formatDurationNanos(syncIntervalNanos)) +
                 "|syncerRuntimeSupplier=" + syncerRuntimeSupplier +
+                "|maxSyncLag=" + (maxSyncLagNanos < 0 ? "unset" : formatDurationNanos(maxSyncLagNanos)) +
                 "|closeTimeout=" + (closeTimeoutNanos <= 0 ? "unset" : formatDurationNanos(closeTimeoutNanos)) +
                 "|defaults=" + defaults;
     }

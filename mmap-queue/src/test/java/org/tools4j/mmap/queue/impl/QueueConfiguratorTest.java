@@ -75,7 +75,7 @@ class QueueConfiguratorTest {
                 new ReaderConfigImpl(STRATEGY_B, STRATEGY_A, 31, 32),
                 new ReaderConfigImpl(STRATEGY_A, STRATEGY_A, 41, 42),
                 new IndexReaderConfigImpl(STRATEGY_B, 51),
-                new DurabilityConfigImpl(61, DurabilityConfiguratorTest.RUNTIME_A, 62),
+                new DurabilityConfigImpl(61, DurabilityConfiguratorTest.RUNTIME_A, 63, 62),
                 LIFECYCLE_LISTENER, ERROR_LISTENER);
     }
 
@@ -154,7 +154,7 @@ class QueueConfiguratorTest {
         final ReaderConfig entryReaderConfig = new ReaderConfigImpl(STRATEGY_A, STRATEGY_B, 33, 34);
         final ReaderConfig entryIteratorConfig = new ReaderConfigImpl(STRATEGY_B, STRATEGY_A, 43, 44);
         final IndexReaderConfig indexReaderConfig = new IndexReaderConfigImpl(STRATEGY_A, 53);
-        final DurabilityConfig durabilityConfig = new DurabilityConfigImpl(63, DurabilityConfiguratorTest.RUNTIME_B, 64);
+        final DurabilityConfig durabilityConfig = new DurabilityConfigImpl(63, DurabilityConfiguratorTest.RUNTIME_B, 65, 64);
         final QueueConfigurator config = QueueConfig.configure(customDefaults())
                 .maxAppenders(7)
                 .minHeaderFileSize(0)

@@ -54,6 +54,16 @@ public interface DurabilityConfig {
     Supplier<? extends AsyncRuntime> syncerRuntimeSupplier();
 
     /**
+     * Returns the max sync lag: syncing lags behind if the entries committed when it got busy are not synced after
+     * this time, which is reported to the error listener of the queue as a warning, at most once per minute, stating
+     * how long they take to sync, projected from the progress so far. Syncing is busy when the backlog takes more than
+     * one round. The time entries wait for the next sync round, up to the sync interval, is not counted.
+     *
+     * @return the max sync lag in nanoseconds, or zero to not warn of lagging behind
+     */
+    long maxSyncLagNanos();
+
+    /**
      * Returns the close timeout: the time closing the queue waits for the final sync of the entries appended through
      * it. The final sync runs during the first four fifths of the timeout, then it is abandoned after the current
      * round; timeouts are reported to the error listener of the queue, as entries may not be durable then.

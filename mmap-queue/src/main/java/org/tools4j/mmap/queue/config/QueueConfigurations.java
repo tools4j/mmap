@@ -230,6 +230,17 @@ public enum QueueConfigurations {
      */
     public static final long SYNC_INTERVAL_DEFAULT = 0;
     /**
+     * Name of the system property to override the default {@linkplain DurabilityConfig#maxSyncLagNanos() max sync
+     * lag}, a whole number with one of the units {@code ns}, {@code us}, {@code ms} or {@code s}, for instance
+     * {@code 30s}, or {@code 0} to not warn of lagging behind.
+     */
+    public static final String MAX_SYNC_LAG_PROPERTY = "mmap.queue.maxSyncLag";
+    /**
+     * The default {@linkplain DurabilityConfig#maxSyncLagNanos() max sync lag} in nanoseconds, 10 seconds, used if
+     * system property {@value #MAX_SYNC_LAG_PROPERTY} is not set.
+     */
+    public static final long MAX_SYNC_LAG_DEFAULT = 10_000_000_000L;
+    /**
      * Name of the system property to override the default {@linkplain DurabilityConfig#closeTimeoutNanos() close
      * timeout} of syncing, a whole number with one of the units {@code ns}, {@code us}, {@code ms} or {@code s}, for
      * instance {@code 10s}.
@@ -766,6 +777,18 @@ public enum QueueConfigurations {
     public static long defaultSyncIntervalNanos() {
         return durationNanosProperty(SYNC_INTERVAL_PROPERTY, QueueValidations::validateSyncInterval,
                 SYNC_INTERVAL_DEFAULT);
+    }
+
+    /**
+     * Returns the default {@linkplain DurabilityConfig#maxSyncLagNanos() max sync lag}.
+     *
+     * @return the max sync lag in nanoseconds given by system property {@value #MAX_SYNC_LAG_PROPERTY} if set, and
+     *         {@link #MAX_SYNC_LAG_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a duration with unit, or negative
+     */
+    public static long defaultMaxSyncLagNanos() {
+        return durationNanosProperty(MAX_SYNC_LAG_PROPERTY, QueueValidations::validateMaxSyncLag,
+                MAX_SYNC_LAG_DEFAULT);
     }
 
     /**

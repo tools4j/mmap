@@ -83,6 +83,11 @@ class QueueSyncerTest {
     /** The steps of falling behind just before warning, the first step starting to fall behind */
     private static final int STEPS_BEHIND = (int) (QueueSyncer.BEHIND_NANOS / STEP_NANOS);
     private static final String FALLS_BEHIND = "Syncing falls behind";
+    private static final String LAGS_BEHIND = "Syncing lags behind";
+    private static final long MAX_SYNC_LAG_NANOS = TimeUnit.SECONDS.toNanos(2);
+    private static final int STEPS_TO_MAX_LAG = (int) (MAX_SYNC_LAG_NANOS / STEP_NANOS);
+    /** The entries synced per second, one round per step */
+    private static final int ENTRIES_PER_SECOND = (int) (ENTRIES_PER_ROUND * TimeUnit.SECONDS.toNanos(1) / STEP_NANOS);
     private static final String CAUGHT_UP = "Syncing caught up: all committed entries are synced";
     private final List<String> warnings = new ArrayList<>();
     private long nanos;
@@ -101,8 +106,13 @@ class QueueSyncerTest {
         return syncer(CONFIG, roundLimit);
     }
 
+    private QueueSyncer laggingSyncer(final long maxSyncLagNanos) {
+        return new QueueSyncer(new QueueFiles(dir()), CONFIG, maxSyncLagNanos, warningRecorder, ROUND_LIMIT,
+                () -> nanos);
+    }
+
     private QueueSyncer syncer(final QueueConfig config, final long roundLimit) {
-        return new QueueSyncer(new QueueFiles(dir()), config, warningRecorder, roundLimit, () -> nanos);
+        return new QueueSyncer(new QueueFiles(dir()), config, 0, warningRecorder, roundLimit, () -> nanos);
     }
 
     @Test
@@ -168,12 +178,13 @@ class QueueSyncerTest {
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
             assertFalse(syncer.sync());
-            busy(appender, syncer, STEPS_BEHIND, ENTRIES_PER_ROUND + 1);
+            //the first round of the busy period starts measuring the rates
+            busy(appender, syncer, 1 + STEPS_BEHIND, ENTRIES_PER_ROUND + 1);
             assertEquals(List.of(), warnings, "just under " + QueueSyncer.BEHIND_NANOS + " ns");
             busy(appender, syncer, 1, ENTRIES_PER_ROUND + 1);
-            //40 entries appended and 30 synced per second, 16 bytes each, 54 entries not synced
+            //40 entries appended and 30 synced per second, 16 bytes each, 55 entries not synced
             assertEquals(List.of("Syncing falls behind: for 5 s, entries were appended at about 640 bytes/s and " +
-                    "synced at about 480 bytes/s, about 864 bytes are not synced; the disk syncs slower than entries " +
+                    "synced at about 480 bytes/s, about 880 bytes are not synced; the disk syncs slower than entries " +
                     "are appended"), warnings);
             busy(appender, syncer, 2 * STEPS_BEHIND, ENTRIES_PER_ROUND + 1);
             assertEquals(1, warnings.size(), "warned once while behind");
@@ -189,9 +200,7 @@ class QueueSyncerTest {
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
             assertFalse(syncer.sync());
-            for (int i = 0; i < 10; i++) {
-                appender.append(new byte[8]);
-            }
+            append(appender, 10);
             busy(appender, syncer, 4 * STEPS_BEHIND, ENTRIES_PER_ROUND);
             assertEquals(List.of(), warnings);
         }
@@ -208,6 +217,21 @@ class QueueSyncerTest {
                 busy(appender, syncer, STEPS_BEHIND / 2, ENTRIES_PER_ROUND - 1);
             }
             assertEquals(List.of(), warnings);
+        }
+    }
+
+    @Test
+    void doesNotCountTheBacklogOfBeforeTheBusyPeriodAsAppendedInIt() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
+            assertFalse(syncer.sync());
+            append(appender, 50);
+            //3 s, 2 s before the backlog appended before would have counted as appending faster for 5 s
+            busy(appender, syncer, 30, ENTRIES_PER_ROUND - 1);
+            append(appender, 80);
+            busy(appender, syncer, 30, ENTRIES_PER_ROUND - 1);
+            assertEquals(List.of(), warnings, "a burst, but appending slower than syncing otherwise");
         }
     }
 
@@ -249,6 +273,106 @@ class QueueSyncerTest {
         }
     }
 
+    @Test
+    void warnsWhenTheBacklogTakesLongerThanTheMaxSyncLagAndWhenCaughtUp() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = laggingSyncer(MAX_SYNC_LAG_NANOS)) {
+            assertFalse(syncer.sync());
+            append(appender, 3 * ENTRIES_PER_SECOND);
+            busy(appender, syncer, STEPS_TO_MAX_LAG + 1, 0);
+            assertEquals(List.of(), warnings, "not longer than the max sync lag");
+            busy(appender, syncer, 1, 0);
+            //90 entries of 16 bytes, 30 synced per second
+            assertEquals(List.of("Syncing lags behind: the backlog of 2 s ago, about 1440 bytes, is not synced yet; " +
+                    "at about 480 bytes/s it takes about 3 s, longer than the max sync lag of 2 s; the disk syncs the " +
+                    "appended entries too slowly"), warnings);
+            busy(appender, syncer, ENTRIES_PER_SECOND / ENTRIES_PER_ROUND - STEPS_TO_MAX_LAG - 3, 0);
+            assertEquals(1, warnings.size(), "warned once per batch");
+            catchUp(syncer);
+            assertEquals(List.of(LAGS_BEHIND, CAUGHT_UP), kinds());
+        }
+    }
+
+    @Test
+    void doesNotWarnOfABacklogSyncedWithinTheMaxSyncLag() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = laggingSyncer(MAX_SYNC_LAG_NANOS)) {
+            assertFalse(syncer.sync());
+            append(appender, 2 * ENTRIES_PER_SECOND + ENTRIES_PER_ROUND);
+            catchUp(syncer);
+            assertEquals(List.of(), warnings, "synced in the round at the max sync lag");
+        }
+    }
+
+    @Test
+    void warnsOfABacklogSyncedInTheRoundAfterTheMaxSyncLag() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = laggingSyncer(MAX_SYNC_LAG_NANOS)) {
+            assertFalse(syncer.sync());
+            append(appender, 2 * ENTRIES_PER_SECOND + 2 * ENTRIES_PER_ROUND);
+            catchUp(syncer);
+            assertEquals(List.of(LAGS_BEHIND, CAUGHT_UP), kinds(), "checked in the round ending the busy period");
+        }
+    }
+
+    @Test
+    void measuresEachBatchOfABusyPeriod() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = laggingSyncer(MAX_SYNC_LAG_NANOS)) {
+            assertFalse(syncer.sync());
+            append(appender, 50);
+            busy(appender, syncer, 2 * STEPS_TO_MAX_LAG, ENTRIES_PER_ROUND - 1);
+            assertEquals(List.of(), warnings, "busy, but each batch synced within the max sync lag");
+            append(appender, 3 * ENTRIES_PER_SECOND);
+            busy(appender, syncer, 2 * STEPS_TO_MAX_LAG, ENTRIES_PER_ROUND - 1);
+            assertEquals(List.of(LAGS_BEHIND), kinds(), "the batch after the burst");
+        }
+    }
+
+    @Test
+    void warnsOfLaggingBehindAtMostOncePerQuietPeriodCountingTheTimesNotWarned() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = laggingSyncer(MAX_SYNC_LAG_NANOS)) {
+            assertFalse(syncer.sync());
+            lagBehindAndCatchUp(appender, syncer);
+            lagBehindAndCatchUp(appender, syncer);
+            assertEquals(List.of(LAGS_BEHIND, CAUGHT_UP), kinds(), "within the quiet period");
+            nanos += QueueSyncer.WARNING_QUIET_PERIOD_NANOS;
+            lagBehindAndCatchUp(appender, syncer);
+            assertEquals(List.of(LAGS_BEHIND, CAUGHT_UP, LAGS_BEHIND, CAUGHT_UP), kinds());
+            assertTrue(warnings.get(2).endsWith(" (lagged behind 1 more time since the last warning)"),
+                    warnings.get(2));
+        }
+    }
+
+    @Test
+    void doesNotWarnOfLaggingBehindWithoutMaxSyncLag() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = laggingSyncer(0)) {
+            assertFalse(syncer.sync());
+            lagBehindAndCatchUp(appender, syncer);
+            assertEquals(List.of(), warnings);
+        }
+    }
+
+    /** Appends a backlog taking 3 s to sync, longer than the max sync lag, and syncs it */
+    private void lagBehindAndCatchUp(final Appender appender, final QueueSyncer syncer) {
+        append(appender, 3 * ENTRIES_PER_SECOND);
+        catchUp(syncer);
+    }
+
+    private static void append(final Appender appender, final int entries) {
+        for (int i = 0; i < entries; i++) {
+            appender.append(new byte[8]);
+        }
+    }
+
     /** Falls behind for just long enough to be warned of, then catches up */
     private void fallBehindAndCatchUp(final Appender appender, final QueueSyncer syncer) {
         busy(appender, syncer, STEPS_BEHIND + 1, ENTRIES_PER_ROUND + 1);
@@ -275,7 +399,8 @@ class QueueSyncerTest {
 
     /** Returns the warnings without the details of falling behind */
     private List<String> kinds() {
-        return warnings.stream().map(warning -> warning.startsWith(FALLS_BEHIND) ? FALLS_BEHIND : warning).toList();
+        return warnings.stream().map(warning -> warning.startsWith(FALLS_BEHIND) ? FALLS_BEHIND :
+                warning.startsWith(LAGS_BEHIND) ? LAGS_BEHIND : warning).toList();
     }
 
     @Test

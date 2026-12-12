@@ -71,6 +71,7 @@ final class DurabilityImpl implements Durability, Describable {
     private final long syncIntervalNanos;
     private final Supplier<? extends QueueConfig> config;
     private final Supplier<? extends AsyncRuntime> syncerRuntimeSupplier;
+    private final long maxSyncLagNanos;
     private final long closeTimeoutNanos;
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
@@ -88,12 +89,12 @@ final class DurabilityImpl implements Durability, Describable {
      * @param files                 the files of the queue
      * @param accessMode            the access mode of the queue instance, read-write if it can append
      * @param durabilityConfig      the durability configuration with sync interval, syncer runtime supplier, invoked
-     *                              when syncing starts or restarts, and close timeout
+     *                              when syncing starts or restarts, max sync lag and close timeout
      * @param config                the config in effect, with the queue layout; returning null until the queue
      *                              exists, which a queue instance that can append never does
      * @param lifecycleListener     the listener of the sync file mappings
      * @param errorListener         the listener notified about errors aborting the sync task, and warned when syncing
-     *                              falls behind
+     *                              falls or lags behind
      * @throws RuntimeException if syncing at an interval cannot be started
      */
     DurabilityImpl(final QueueFiles files,
@@ -106,6 +107,7 @@ final class DurabilityImpl implements Durability, Describable {
         this.accessMode = requireNonNull(accessMode);
         this.syncIntervalNanos = durabilityConfig.syncIntervalNanos();
         this.syncerRuntimeSupplier = requireNonNull(durabilityConfig.syncerRuntimeSupplier());
+        this.maxSyncLagNanos = durabilityConfig.maxSyncLagNanos();
         this.closeTimeoutNanos = durabilityConfig.closeTimeoutNanos();
         this.config = requireNonNull(config);
         this.lifecycleListener = requireNonNull(lifecycleListener);
@@ -475,7 +477,7 @@ final class DurabilityImpl implements Durability, Describable {
 
         private QueueSyncer syncer() {
             if (syncer == null) {
-                syncer = new QueueSyncer(files, config.get(), errorListener);
+                syncer = new QueueSyncer(files, config.get(), maxSyncLagNanos, errorListener);
             }
             return syncer;
         }
