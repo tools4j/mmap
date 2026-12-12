@@ -62,6 +62,17 @@ public interface DurabilityConfigurator extends DurabilityConfig {
     DurabilityConfigurator maxSyncLag(long maxSyncLag, TimeUnit unit);
 
     /**
+     * Sets the max sync round time: a single sync round taking longer stalled, which is reported as a warning.
+     *
+     * @param maxSyncRoundTime the max sync round time, zero to not warn of stalled rounds
+     * @param unit             the unit of the max sync round time
+     * @return this configurator for method chaining
+     * @throws IllegalArgumentException if the max sync round time is negative
+     * @see #maxSyncRoundTimeNanos()
+     */
+    DurabilityConfigurator maxSyncRoundTime(long maxSyncRoundTime, TimeUnit unit);
+
+    /**
      * Sets the close timeout: the time closing the queue waits for the final sync of the entries appended through it.
      *
      * @param timeout the close timeout, positive

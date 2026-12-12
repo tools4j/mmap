@@ -236,10 +236,21 @@ public enum QueueConfigurations {
      */
     public static final String MAX_SYNC_LAG_PROPERTY = "mmap.queue.maxSyncLag";
     /**
-     * The default {@linkplain DurabilityConfig#maxSyncLagNanos() max sync lag} in nanoseconds, 10 seconds, used if
+     * The default {@linkplain DurabilityConfig#maxSyncLagNanos() max sync lag} in nanoseconds, 1 second, used if
      * system property {@value #MAX_SYNC_LAG_PROPERTY} is not set.
      */
-    public static final long MAX_SYNC_LAG_DEFAULT = 10_000_000_000L;
+    public static final long MAX_SYNC_LAG_DEFAULT = 1_000_000_000L;
+    /**
+     * Name of the system property to override the default {@linkplain DurabilityConfig#maxSyncRoundTimeNanos() max
+     * sync round time}, a whole number with one of the units {@code ns}, {@code us}, {@code ms} or {@code s}, for
+     * instance {@code 1s}, or {@code 0} to not warn of stalled rounds.
+     */
+    public static final String MAX_SYNC_ROUND_TIME_PROPERTY = "mmap.queue.maxSyncRoundTime";
+    /**
+     * The default {@linkplain DurabilityConfig#maxSyncRoundTimeNanos() max sync round time} in nanoseconds, 200
+     * milliseconds, used if system property {@value #MAX_SYNC_ROUND_TIME_PROPERTY} is not set.
+     */
+    public static final long MAX_SYNC_ROUND_TIME_DEFAULT = 200_000_000L;
     /**
      * Name of the system property to override the default {@linkplain DurabilityConfig#closeTimeoutNanos() close
      * timeout} of syncing, a whole number with one of the units {@code ns}, {@code us}, {@code ms} or {@code s}, for
@@ -820,6 +831,18 @@ public enum QueueConfigurations {
     public static long defaultMaxSyncLagNanos() {
         return durationNanosProperty(MAX_SYNC_LAG_PROPERTY, QueueValidations::validateMaxSyncLag,
                 MAX_SYNC_LAG_DEFAULT);
+    }
+
+    /**
+     * Returns the default {@linkplain DurabilityConfig#maxSyncRoundTimeNanos() max sync round time}.
+     *
+     * @return the max sync round time in nanoseconds given by system property {@value #MAX_SYNC_ROUND_TIME_PROPERTY}
+     *         if set, and {@link #MAX_SYNC_ROUND_TIME_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a duration with unit, or negative
+     */
+    public static long defaultMaxSyncRoundTimeNanos() {
+        return durationNanosProperty(MAX_SYNC_ROUND_TIME_PROPERTY, QueueValidations::validateMaxSyncRoundTime,
+                MAX_SYNC_ROUND_TIME_DEFAULT);
     }
 
     /**
