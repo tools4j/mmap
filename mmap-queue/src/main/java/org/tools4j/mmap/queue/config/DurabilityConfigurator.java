@@ -50,6 +50,18 @@ public interface DurabilityConfigurator extends DurabilityConfig {
     DurabilityConfigurator syncInterval(long interval, TimeUnit unit);
 
     /**
+     * Sets the max sync lag: syncing lags behind if the entries committed when it got busy are not synced after this
+     * time, which is reported as a warning.
+     *
+     * @param maxSyncLag the max sync lag, zero to not warn of lagging behind
+     * @param unit       the unit of the max sync lag
+     * @return this configurator for method chaining
+     * @throws IllegalArgumentException if the max sync lag is negative
+     * @see #maxSyncLagNanos()
+     */
+    DurabilityConfigurator maxSyncLag(long maxSyncLag, TimeUnit unit);
+
+    /**
      * Sets the close timeout: the time closing the queue waits for the final sync of the entries appended through it.
      *
      * @param timeout the close timeout, positive

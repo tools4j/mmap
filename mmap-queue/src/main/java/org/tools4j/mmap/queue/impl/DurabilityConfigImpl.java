@@ -32,24 +32,32 @@ import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNano
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxSyncLag;
+import static org.tools4j.mmap.queue.impl.QueueValidations.validateSyncInterval;
 
 public record DurabilityConfigImpl(long syncIntervalNanos,
                                    Supplier<? extends AsyncRuntime> syncerRuntimeSupplier,
+                                   long maxSyncLagNanos,
                                    long closeTimeoutNanos) implements DurabilityConfig {
     public DurabilityConfigImpl() {
         this(DURABILITY_CONFIG_DEFAULTS);
     }
 
     public DurabilityConfigImpl(final DurabilityConfig config) {
-        this(config.syncIntervalNanos(), config.syncerRuntimeSupplier(), config.closeTimeoutNanos());
+        this(config.syncIntervalNanos(), config.syncerRuntimeSupplier(), config.maxSyncLagNanos(),
+                config.closeTimeoutNanos());
     }
 
     public DurabilityConfigImpl(final long syncIntervalNanos,
                                 final Supplier<? extends AsyncRuntime> syncerRuntimeSupplier,
+                                final long maxSyncLagNanos,
                                 final long closeTimeoutNanos) {
+        validateSyncInterval(syncIntervalNanos);
+        validateMaxSyncLag(maxSyncLagNanos);
         validateCloseTimeout(closeTimeoutNanos);
         this.syncIntervalNanos = syncIntervalNanos;
         this.syncerRuntimeSupplier = requireNonNull(syncerRuntimeSupplier);
+        this.maxSyncLagNanos = maxSyncLagNanos;
         this.closeTimeoutNanos = closeTimeoutNanos;
     }
 
@@ -63,6 +71,7 @@ public record DurabilityConfigImpl(long syncIntervalNanos,
         return "DurabilityConfigImpl" +
                 ":syncInterval=" + formatDurationNanos(syncIntervalNanos) +
                 "|syncerRuntimeSupplier=" + syncerRuntimeSupplier +
+                "|maxSyncLag=" + formatDurationNanos(maxSyncLagNanos) +
                 "|closeTimeout=" + formatDurationNanos(closeTimeoutNanos);
     }
 }
