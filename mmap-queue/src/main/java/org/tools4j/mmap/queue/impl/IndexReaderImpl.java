@@ -27,6 +27,7 @@ import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
+import org.tools4j.mmap.queue.api.DurabilityStatus;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.IndexReader;
 
@@ -37,14 +38,17 @@ final class IndexReaderImpl implements IndexReader, Describable {
     private final String queueName;
     private final ReaderMappings mappings;
     private final Runnable onClose;
+    private final DurabilityStatus durability;
     private final LifecycleListener lifecycleListener;
 
     IndexReaderImpl(final String queueName, final ReaderMappings mappings, final Runnable onClose,
+                    final DurabilityStatus durability,
                     final LifecycleListener lifecycleListener) {
         try {
             this.queueName = requireNonNull(queueName);
             this.mappings = requireNonNull(mappings);
             this.onClose = requireNonNull(onClose);
+            this.durability = requireNonNull(durability);
             this.lifecycleListener = requireNonNull(lifecycleListener);
         } catch (final Throwable t) {
             Closeables.closeOnFailure(mappings, t);
@@ -65,6 +69,11 @@ final class IndexReaderImpl implements IndexReader, Describable {
         checkNotClosed();
         final DynamicMapping header = mappings.header();
         return header != null && Headers.hasNonEmptyHeaderAt(header, index);
+    }
+
+    @Override
+    public DurabilityStatus durability() {
+        return durability;
     }
 
     @Override

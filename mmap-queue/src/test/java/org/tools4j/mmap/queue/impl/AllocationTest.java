@@ -23,6 +23,7 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -34,6 +35,7 @@ import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
+import org.tools4j.mmap.queue.api.DurabilityStatus;
 import org.tools4j.mmap.queue.api.EntryHandler;
 import org.tools4j.mmap.queue.api.Move;
 import org.tools4j.mmap.queue.api.Poller;
@@ -42,11 +44,13 @@ import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.MappingStrategy;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.ReaderConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -54,7 +58,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Allocation test for {@link Appender} and {@link Poller} of {@link QueueImpl}: appending and polling in steady state,
  * across header and payload regions with every mapping strategy, allocates no garbage on the appending and polling
- * thread, and neither does polling while waiting for the queue, its header file and its first entry to be created.
+ * thread, and neither does polling while waiting for the queue, its header file and its first entry to be created,
+ * nor reading the {@link DurabilityStatus} and requesting syncs through the appender once syncing started.
  */
 class AllocationTest {
     private static final com.sun.management.ThreadMXBean THREAD_MX_BEAN =
@@ -139,6 +144,38 @@ class AllocationTest {
                 }
             }
         }
+    }
+
+    @Test
+    void durabilityStatusAndSyncRequestsAllocateNoGarbage() {
+        final QueueConfig config = QueueConfig.configure()
+                .syncMode(SyncMode.ON)
+                .durabilityConfig(cfg -> cfg.syncInterval(0, TimeUnit.SECONDS))
+                .lifecycleListener(LifecycleListener.NO_OP)
+                .errorListener(ErrorListener.NO_OP)
+                .toImmutableQueueConfig();
+        try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE, config);
+             final Appender appender = queue.createAppender()) {
+            appender.append(message, 0, message.capacity());
+            final DurabilityStatus status = appender.durability();
+            readStatusAndRequestSyncs(appender, status);//starts syncing, and warms up
+            final long before = THREAD_MX_BEAN.getCurrentThreadAllocatedBytes();
+            final long sum = readStatusAndRequestSyncs(appender, status);
+            final long allocated = THREAD_MX_BEAN.getCurrentThreadAllocatedBytes() - before;
+            assertThat(sum).isNotNegative();
+            //NOTE: tolerate sporadic allocations, while a single allocation per call would be at least 16 bytes
+            assertThat(allocated)
+                    .as("bytes allocated by %s calls of each", PENDING_POLLS)
+                    .isLessThan(8L * PENDING_POLLS);
+        }
+    }
+
+    private static long readStatusAndRequestSyncs(final Appender appender, final DurabilityStatus status) {
+        long sum = 0;
+        for (int i = 0; i < PENDING_POLLS; i++) {
+            sum += status.durableIndex() + 1 + status.syncState().ordinal() + appender.requestSync() + 1;
+        }
+        return sum;
     }
 
     private static void assertPendingPollsAllocateNoGarbage(final Poller poller, final int pendingResult,

@@ -134,4 +134,12 @@ public interface Poller extends Closeable {
      * @see #seekEnd()
      */
     void seek(long index);
+
+    /**
+     * Returns the durability status of the queue: its durable index and sync state. Allocation-free; the status is
+     * usable as long as the queue is open, also after this poller is closed.
+     *
+     * @return the durability status of the queue
+     */
+    DurabilityStatus durability();
 }

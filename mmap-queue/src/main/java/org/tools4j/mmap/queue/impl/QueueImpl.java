@@ -49,7 +49,6 @@ import java.io.File;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
@@ -91,6 +90,7 @@ public final class QueueImpl implements Queue, Describable {
                 queueNameIfNotClosed(),
                 ReaderMappings.create(files, openMode, effectiveConfigSupplier, pollerConfig),
                 onClose,
+                durability,
                 lifecycleListener,
                 errorListener
         ));
@@ -98,18 +98,21 @@ public final class QueueImpl implements Queue, Describable {
                 queueNameIfNotClosed(),
                 ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
                 onClose,
+                durability,
                 lifecycleListener
         ));
         this.entryIteratorFactory = factory((readerConfig, onClose) -> new EntryIteratorImpl(
                 queueNameIfNotClosed(),
                 ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
                 onClose,
+                durability,
                 lifecycleListener
         ));
         this.indexReaderFactory = factory((indReaderConfig, onClose) -> new IndexReaderImpl(
                 queueNameIfNotClosed(),
                 ReaderMappings.create(files, openMode, effectiveConfigSupplier, indReaderConfig),
                 onClose,
+                durability,
                 lifecycleListener
         ));
         if (openMode.accessMode() == AccessMode.READ_ONLY) {
@@ -123,7 +126,6 @@ public final class QueueImpl implements Queue, Describable {
             final AppenderIdPool pool = new AppenderIdPool(files.idPoolFile(), writerConfig.maxAppenders(), lifecycleListener,
                     errorListener);
             this.idPool = pool;
-            final LongConsumer syncRequestOnClose = durability::requestSyncOnAppenderClose;
             this.appenderFactory = factory((appenderConfig, onClose) -> {
                 final String queueName = queueNameIfNotClosed();
                 final AppenderMappings mappings = AppenderMappings.create(files, pool, writerConfig, appenderConfig);
@@ -134,7 +136,7 @@ public final class QueueImpl implements Queue, Describable {
                     Closeables.closeOnFailure(mappings, t);
                     throw t;
                 }
-                return new AppenderImpl(queueName, mappings, layout, onClose, syncRequestOnClose, lifecycleListener);
+                return new AppenderImpl(queueName, mappings, layout, onClose, durability, lifecycleListener);
             });
         }
         lifecycleListener.onOpened(this);

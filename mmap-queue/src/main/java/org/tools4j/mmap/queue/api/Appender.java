@@ -26,7 +26,9 @@ package org.tools4j.mmap.queue.api;
 import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.util.concurrent.TimeUnit;
 
 /**
  * API to append entries at the end of a {@link Queue}. Existing data can be appended through
@@ -154,4 +156,42 @@ public interface Appender extends Closeable {
      * @throws IllegalStateException if the appender or the underlying queue is closed
      */
     AppendingContext appending(int capacity);
+
+    /**
+     * Requests the entries appended through this appender so far to be synced, and returns right away; like
+     * {@link Durability#requestSync(long) requestSync(index)} of the queue with the index of the last entry appended
+     * through this appender, or the last entry it saw when it caught up with other appenders, so that the entries
+     * before it are synced too.
+     *
+     * @return the durable index, which may be lower than the index of the last entry appended through this appender
+     * @throws IllegalStateException if the appender or the queue is closed, the queue does not sync, or syncing was
+     *                               {@linkplain SyncState#ABORTED aborted}
+     * @throws UncheckedIOException  if a sync of the queue failed
+     * @see #durability()
+     */
+    long requestSync();
+
+    /**
+     * Requests the entries appended through this appender so far to be synced, and waits until they are, or until
+     * the given time elapsed; like {@link Durability#sync(long, long, TimeUnit) sync(index, maxWait, unit)} of the
+     * queue with the index of {@link #requestSync()}.
+     *
+     * @param maxWait the maximum time to wait
+     * @param unit    the unit of the maximum time
+     * @return the durable index, lower than the index of the last entry appended through this appender if the time
+     *         elapsed first
+     * @throws IllegalStateException if the appender or the queue is closed, the queue does not sync, or syncing was
+     *                               {@linkplain SyncState#ABORTED aborted}, also while waiting
+     * @throws UncheckedIOException  if a sync of the queue failed, also while waiting
+     */
+    long sync(long maxWait, TimeUnit unit);
+
+    /**
+     * Returns the durability status of the queue: its durable index and sync state, for instance to busy spin until
+     * an entry is durable after {@link #requestSync()}. Allocation-free; the status is usable as long as the queue is
+     * open, also after this appender is closed.
+     *
+     * @return the durability status of the queue
+     */
+    DurabilityStatus durability();
 }

@@ -48,28 +48,11 @@ import java.util.concurrent.TimeUnit;
  * error listener of the queue: the state is then {@link SyncState#ABORTED ABORTED} until syncing is
  * {@linkplain #startSyncing() started} again.
  * <p>
- * Obtained through {@link Queue#durability()}; thread-safe, but like the queue elements not to be used concurrently
+ * Obtained through {@link Queue#durability()}, its read-only part {@link DurabilityStatus} also from the queue
+ * elements; thread-safe, but like the queue elements not to be used concurrently
  * with or after {@link Queue#close()}.
  */
-public interface Durability {
-    /**
-     * Returns the durable index: the entries up to it are synced to disk.
-     *
-     * @return the durable index, {@link Index#NULL} if no entry is durable or the queue does not sync
-     * @throws IllegalStateException if the queue is closed
-     */
-    long durableIndex();
-
-    /**
-     * Returns the sync state of the queue.
-     *
-     * @return {@link SyncState#OFF OFF} if the queue does not sync, {@link SyncState#FAILED FAILED} if a sync failed,
-     *         {@link SyncState#ABORTED ABORTED} if syncing of this queue instance was aborted after another error, and
-     *         {@link SyncState#OK OK} otherwise
-     * @throws IllegalStateException if the queue is closed
-     */
-    SyncState syncState();
-
+public interface Durability extends DurabilityStatus {
     /**
      * Returns the interval at which this queue instance syncs the entries appended so far in the background.
      *
