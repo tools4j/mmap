@@ -31,14 +31,18 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.impl.RollingFiles;
 import org.tools4j.mmap.queue.api.Appender;
+import org.tools4j.mmap.queue.api.Durability;
 import org.tools4j.mmap.queue.api.Entry;
 import org.tools4j.mmap.queue.api.EntryHeader;
+import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.IterableContext;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.QueueAdmin;
+import org.tools4j.mmap.queue.api.SyncState;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
@@ -555,6 +559,26 @@ class QueueAdminTest {
             assertEquals(expected, readAll(copy, true));
         }
         assertEquals(0, acquiredIds(dir), "IDs released");
+    }
+
+    @ParameterizedTest(name = "syncMode={0}")
+    @EnumSource(value = SyncMode.class, names = {"ON", "OFF"})
+    void copySyncsTheCopyThroughItsAppenderIfItSyncs(final SyncMode syncMode) {
+        final File dir = queueDir();
+        appendEntries(dir, QueueConfig.configure(config(ChecksumMode.ON, false)).syncMode(syncMode)
+                .toImmutableQueueConfig());
+        final File copyDir = copyDir();
+        assertEquals(ENTRIES, QueueAdmin.of(dir).copyTo(copyDir));
+        try (final Queue copy = Queue.open(copyDir, OpenMode.READ_ONLY)) {
+            final Durability durability = copy.durability();
+            if (syncMode == SyncMode.ON) {
+                assertEquals(SyncState.OK, durability.syncState());
+                assertEquals(ENTRIES - 1, durability.durableIndex(), "all entries durable");
+            } else {
+                assertEquals(SyncState.OFF, durability.syncState());
+                assertEquals(Index.NULL, durability.durableIndex());
+            }
+        }
     }
 
     @Test
