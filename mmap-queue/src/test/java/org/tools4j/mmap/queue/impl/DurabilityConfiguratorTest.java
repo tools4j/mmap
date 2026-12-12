@@ -175,9 +175,10 @@ class DurabilityConfiguratorTest {
         try (final AsyncRuntime runtime = SyncerRuntimes.newSyncerRuntime(Idler.backoff())) {
             assertSame(runtime, config.syncerRuntime(runtime).syncerRuntimeSupplier().get());
         }
-        config.syncerRuntimeUsing(Idler.backoff());
-        try (final AsyncRuntime first = config.syncerRuntimeSupplier().get();
-             final AsyncRuntime second = config.syncerRuntimeSupplier().get()) {
+        final Supplier<? extends AsyncRuntime> supplier = config.syncerRuntimeUsing(Idler.backoff())
+                .syncerRuntimeSupplier();
+        try (final AsyncRuntime first = supplier.get();
+             final AsyncRuntime second = supplier.get()) {
             assertNotSame(first, second, "a new runtime per queue instance");
         }
     }
