@@ -68,6 +68,15 @@ Notes:
   logged and threads run unpinned. Pin to isolated cores for the most stable
   latencies.
 
+## Durability
+`bin/mmap-perf-sync run [--dir <path>]` in the distribution (or `mmap-perf/build/install/mmap-perf/bin` after
+`./gradlew :mmap-perf:installDist`) runs a fixed matrix of 66 scenarios measuring the latency of durable
+messages, about 15 minutes: the syncer idling with back-off or busy spinning, senders requesting a sync after every
+message or batch, or the syncer syncing at an interval, one sender at 10k, 100k and 1m messages per second or two at
+5k, 50k and 500k each, 100-byte messages and some with 1000 bytes, plus a baseline without syncing; it prints the results as a Markdown table, with a column
+per setting; `--bytes 100|1000` and `--speed slow|medium|fast` (comma separated lists) run only part of it, e.g. the
+fast rates of 100-byte messages. Pass a `--dir` on a disk, not on tmpfs. Without arguments it prints its usage and the scenarios.
+
 ## Before and after a change
 To compare the mmap queue before and after a change, `mmap-perf/perf-baseline.sh run` (from source) runs a fixed set
 of scenarios several times and summarises them; `mmap-perf/perf-baseline.sh compare <before> <after>` prints two runs
