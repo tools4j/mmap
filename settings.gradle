@@ -1,3 +1,12 @@
+pluginManagement {
+    repositories {
+        // Maven Central first: it serves all our plugins and is more reliable than the plugin portal, which failed
+        // to resolve them on CI now and then
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
 include (
     'mmap-core',
     'mmap-mapping',
