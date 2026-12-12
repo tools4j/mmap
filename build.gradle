@@ -103,6 +103,17 @@ def libraryProjects = subprojects.findAll { it.name != 'mmap-perf' }
 configure(libraryProjects) {
     apply plugin: 'java-library'
     apply plugin: 'biz.aQute.bnd.builder'
+
+    //no baselining against the previous release: by default, resolving bnd's baseline configuration lists the released
+    //versions on Maven Central, also when the baseline task does not run (e.g. for jacocoTestReport), and a failed
+    //listing disables the repository for the rest of the build, failing later resolutions such as jacoco's; an
+    //explicit dependency, here none, replaces the default one
+    configurations.named('baseline') {
+        dependencies.add(project.dependencies.create(project.files()))
+    }
+    tasks.named('baseline') {
+        enabled = false
+    }
 }
 
 subprojects {
