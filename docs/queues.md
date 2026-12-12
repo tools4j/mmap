@@ -1,139 +1,34 @@
 # Queues
+Contents:
+* [Introduction](#introduction)
+* [Quick example](#quick-example)
+* [Concurrent Access](#concurrent-access)
+* [Entry length](#entry-length)
+* [Durability](#durability)
+  * [Sync mode](#sync-mode)
+  * [Syncing](#syncing)
+  * [Reading durable entries only](#reading-durable-entries-only)
+  * [Syncer runtime and latency](#syncer-runtime-and-latency)
+  * [Failures and warnings](#failures-and-warnings)
+* [Checksums](#checksums)
+  * [Command line tool](#command-line-tool)
+
+## Introduction
 Package `org.tools4j.mmap.queue.api` contains the queue types, with `Queue.open(..)` as the main entry point.
 Configuration is in `org.tools4j.mmap.queue.config`.
 
 Main classes:
-* `Queue`: a queue stored in a directory, opened as defined by an `OpenMode`; creates appenders, pollers and readers,
-  and closes them when it is closed
-* `Appender`: appends entries from a byte array or buffer, or zero-copy via `appending(..)` and `AppendingContext`;
-  multiple appenders can append to the same queue concurrently
-* `Poller`: sequential retrieval of entries via `EntryHandler` callback, which returns how to move to the next entry
-  (see `Move`)
-* `EntryReader`: random access to entries by index
-* `EntryIterator`: iteration over entries from a start index, forward, backward or continuously (also returning
-  entries appended later, like a continuous query)
-* `IndexReader`: first and last index, and number of entries
-* `QueueConfig`, `AppenderConfig`, `ReaderConfig` and `IndexReaderConfig`: configuration of the queue, appenders and
-  readers; defaults can be set via system properties
 
-## Concurrent Access
-Appenders, pollers and readers are not thread-safe: each thread needs its own instances. Multiple appenders can
-append to the same queue concurrently, and pollers and readers can read the queue while entries are being appended.
-
-Closing a queue also closes the appenders, pollers and readers created through it that are still open, but it does not
-stop the threads using them: closing one while another thread still uses it can crash the JVM, as its memory is
-unmapped. Close the queue only once those threads have finished, with a happens-before edge such as `Thread.join()`
-or a volatile flag they set when done; preferably each thread closes its own instances. Before closing any of them,
-the queue warns through its error listener of each one still open that another thread created, so that the warning
-precedes a crash if that thread still uses it (with a synchronous log appender).
-
-## Entry length
-An entry is stored in the payload file of its appender as an 8-byte header, the data length and a checksum of the data
-(`EntryHeader`), followed by its data, at a position that is a multiple of 8, so that the data is 8-byte aligned.
-Payload regions are mapped with an overlap beyond their end (see
-[Region overlap](mappings.md#region-overlap)), so that an entry is accessible in one piece from the region it starts
-in, also across a region end or the end of a payload file. Two entry lengths follow from the queue layout, available
-through `Queue.layout()`:
-* the **safe entry length**, equal to the payload overlap size, `QueueLayoutConfig.safeEntryLength()`: an entry up
-  to this length fits at every position, and it is the capacity of `Appender.appending()`
-* the **max entry length**, the payload region size plus the payload overlap size minus 8 bytes,
-  `QueueLayoutConfig.maxEntryLength()`, for `Appender.appending(capacity)` and the `append(..)` methods: a longer entry
-  that does not fit at the next position starts at the next payload region instead, leaving the rest of the current
-  region unused
-
-The payload overlap size is part of the queue layout, stored when the queue is created: 64 KB by default (system
-property `mmap.queue.payloadOverlapSize`, or `QueueConfigurator.payloadOverlapSize(..)`), limited to the payload region
-size unless set explicitly, and a positive multiple of 4096 up to the payload region size. Payload files are
-physically larger than the max payload file size by the overlap size.
-
-## Sync mode
-Whether a queue syncs its entries to disk is part of the queue layout, stored when the queue is created, as all
-writers of a queue must agree on it: `SyncMode` `ON`, `OFF` or `AUTO` (system property `mmap.queue.syncMode`, or
-`QueueConfigurator.syncMode(..)`). The default `AUTO` is off for a queue in memory, on a file system of type `tmpfs`,
-`ramfs` or `hugetlbfs`, for instance a queue in `/dev/shm` used to exchange data between processes, and on otherwise:
-it is off only if the file system is known to be in memory, since syncing in memory only costs time, whereas not
-syncing on disk loses entries on a crash of the operating system. `Queue.layout().syncMode()` returns the stored mode,
-`ON` or `OFF`. Queues do not sync their entries yet; the mode is stored for the durability support to come.
-
-## Checksums
-With checksums, the appender stores a CRC-32C with each entry: of the data length and data, continued with the entry
-index, which is not stored, so that it also detects an entry header pointing to the payload of another entry. Readers
-don't verify entries themselves: `EntryHeader.storedChecksum()` returns the stored checksum, and
-`EntryHeader.computeChecksum()` computes it from the entry as stored now; they differ if the entry is corrupt. Without
-checksums, both return 0. An entry whose stored length is corrupt is read as an entry without data rather than
-throwing, and fails the comparison. Computing the checksum reads the entry data once more when appending, using the
-JVM's CRC intrinsics.
-
-Whether entries have checksums is part of the queue layout, stored when the queue is created: `ChecksumMode` `ON`,
-`OFF` or `AUTO` (system property `mmap.queue.checksums`, or `QueueConfigurator.checksumMode(..)`). The default `AUTO`
-follows the [sync mode](#sync-mode): checksums are on if the queue syncs its entries to disk, and off otherwise, as
-they detect almost nothing in memory. `Queue.layout().checksumMode()` returns the stored mode, `ON` or `OFF`.
-
-`QueueAdmin` validates the checksums of an existing queue, or switches them on or off. It holds nothing between
-operations; each operation takes the access it needs while it runs:
-```java
-QueueAdmin admin = QueueAdmin.of(new File("/tmp/myQueue"));
-admin.enableChecksums();//or disableChecksums()
-admin.validateChecksums(index -> System.out.println("invalid entry: " + index));
-```
-`validateChecksums(..)` reports each entry whose stored and computed checksums differ. It only reads the queue, also
-while appenders are running: readers see complete entries only, as the appender writes length and checksum before
-publishing the entry, so it validates the entries appended so far.
-
-`enableChecksums()` and `disableChecksums()` change the queue with exclusive access: they lock the queue's meta file,
-so that opening the queue waits until they are done, and claim all appender IDs, so that they fail if an appender is
-open. An appender that crashed keeps its ID: `releaseAllAppenderIds()` or `releaseAppenderIds(ids)` release such IDs,
-but only once the appenders holding them are known to be no longer running, as two appenders with the same ID
-corrupt the queue. Appenders created afterwards use the new mode, also in queue instances opened before, but the layout and the readers
-of those instances keep the previous one: close the instances of the queue first, or reopen them afterwards.
-`enableChecksums()` computes and stores the checksum of every entry, syncs the payload files to disk and only then
-sets the mode, so that an interrupted call leaves the queue without checksums and can be repeated.
-`disableChecksums()` only changes the mode; the stored checksums are ignored from then on.
-
-`copyTo(dir)` copies the queue to a new queue in another directory, with exclusive access, so that the copy is a
-consistent snapshot; `copyTo(dir, false)` copies the entries appended so far, also while appenders are running. A copy
-validates the checksums of the entries it copies and keeps their indices. `copyTo(..)` with a layout and a filter
-creates the copy with another layout, for instance other region sizes or checksums switched on, and removes the
-entries the filter rejects, for instance corrupt ones, which fail the copy otherwise; the entries after a removed
-entry move down by one index per entry removed before them, so indices stored by applications must be adjusted:
-```java
-admin.copyTo(new File("/tmp/myQueueCopy"), true, admin.layout(),
-        entry -> entry.storedChecksum() == entry.computeChecksum(),
-        index -> System.out.println("removed corrupt entry: " + index));
-```
-`compact()` rewrites the queue in place with one appender, with exclusive access, so that its entries are stored
-densely; like `copyTo(..)`, it validates the checksums, and also takes another layout and a filter.
-`deleteEntries(indices)` removes the given entries by compacting the queue. All queue instances must be closed first. A
-compaction copies the queue into a directory inside the queue directory, syncs it, and then sets a flag in the meta
-file from which it completes even if interrupted: it replaces the queue files with the copied ones, and finally writes
-the layout of the copy, clearing the flag. While the flag is set, the queue cannot be opened; the next operation with
-exclusive access, for instance `compact()` again, completes it.
-
-`truncate(size)` removes the entries from the given size on, with exclusive access, for instance those of a crash
-that were appended but not synced to disk; the other entries keep their indices. Their files are kept and used again
-by the entries appended next; `deleteUnusedFiles()` deletes the files no entry refers to, with exclusive access: the
-payload files of appender IDs without entries, and the rolled payload and header files after the last one an entry
-refers to.
-
-### Command line tool
-The command line tool `mmap-admin` does the same from a shell, one command per `QueueAdmin` operation. Its
-distribution, `mmap-queue-<version>-admin.zip`,
-contains the start scripts `bin/mmap-admin` and `bin/mmap-admin.bat` and the jars of mmap-queue, mmap-mapping and
-mmap-core; from source, `./gradlew :mmap-queue:installDist` installs it to `mmap-queue/build/install/mmap-admin`.
-```
-mmap-admin <queue-dir> info                 # the queue layout and the number of entries
-mmap-admin <queue-dir> validate-checksums   # lists invalid entries, exit code 1 if there are any
-mmap-admin <queue-dir> enable-checksums
-mmap-admin <queue-dir> disable-checksums
-mmap-admin <queue-dir> copy <dir> [--live]  # copies to a new queue, with --live while appenders are running
-mmap-admin <queue-dir> compact               # rewrites the queue in place with one appender
-mmap-admin <queue-dir> delete-entries <index>...  # removes entries, the later ones move down
-mmap-admin <queue-dir> truncate <size>      # removes the entries from the given size on
-mmap-admin <queue-dir> delete-unused-files  # deletes the files no entry refers to
-mmap-admin <queue-dir> release-ids [<id>...]  # appender IDs left by crashed processes, all if none given
-```
-It runs on the class path of an application using mmap-queue too, with the JVM options of the library:
-`java --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED -cp <class path> org.tools4j.mmap.queue.tool.QueueAdminTool`.
+| Class | Purpose |
+|---|---|
+| `Queue` | a queue stored in a directory, opened as defined by an `OpenMode`; creates appenders, pollers and readers, and closes them when it is closed |
+| `Appender` | appends entries from a byte array or buffer, or zero-copy via `appending(..)` and `AppendingContext`; several appenders can append to the same queue concurrently |
+| `Poller` | sequential retrieval of entries via an `EntryHandler` callback, which returns how to move to the next entry (see `Move`) |
+| `EntryReader` | random access to entries by index |
+| `EntryIterator` | iteration over entries from a start index, forward, backward or continuously, also returning entries appended later, like a continuous query |
+| `IndexReader` | first and last index, and number of entries |
+| `Durability` | syncing the entries to disk, and how far they are synced, see [Durability](#durability) |
+| `QueueConfig`, `AppenderConfig`, `ReaderConfig`, `IndexReaderConfig` | configuration of the queue, appenders and readers; defaults can be set via system properties |
 
 ## Quick example
 ```java
@@ -180,3 +75,221 @@ try (Queue queue = Queue.open(new File("/tmp/myQueue"))) {
 ```
 The full example is in
 [QueueIntroTest](../mmap-queue/src/test/java/org/tools4j/mmap/queue/api/QueueIntroTest.java).
+
+## Concurrent Access
+Appenders, pollers and readers are not thread-safe: each thread needs its own instances. Multiple appenders can
+append to the same queue concurrently, and pollers and readers can read the queue while entries are being appended.
+
+Closing a queue also closes the appenders, pollers and readers created through it that are still open, but it does not
+stop the threads using them: closing one while another thread still uses it can crash the JVM, as its memory is
+unmapped. Close the queue only once those threads have finished, with a happens-before edge such as `Thread.join()`
+or a volatile flag they set when done; preferably each thread closes its own instances. Before closing any of them,
+the queue warns through its error listener of each one still open that another thread created, so that the warning
+precedes a crash if that thread still uses it (with a synchronous log appender).
+
+## Entry length
+An entry is stored in the payload file of its appender as an 8-byte header, the data length and a checksum of the data
+(`EntryHeader`), followed by its data, at a position that is a multiple of 8, so that the data is 8-byte aligned.
+Payload regions are mapped with an overlap beyond their end (see
+[Region overlap](mappings.md#region-overlap)), so that an entry is accessible in one piece from the region it starts
+in, also across a region end or the end of a payload file. Two entry lengths follow from the queue layout, available
+through `Queue.layout()`:
+* the **safe entry length**, equal to the payload overlap size, `QueueLayoutConfig.safeEntryLength()`: an entry up
+  to this length fits at every position, and it is the capacity of `Appender.appending()`
+* the **max entry length**, the payload region size plus the payload overlap size minus 8 bytes,
+  `QueueLayoutConfig.maxEntryLength()`, for `Appender.appending(capacity)` and the `append(..)` methods: a longer entry
+  that does not fit at the next position starts at the next payload region instead, leaving the rest of the current
+  region unused
+
+The payload overlap size is part of the queue layout, stored when the queue is created: 64 KB by default (system
+property `mmap.queue.payloadOverlapSize`, or `QueueConfigurator.payloadOverlapSize(..)`), limited to the payload region
+size unless set explicitly, and a positive multiple of 4096 up to the payload region size. Payload files are
+physically larger than the max payload file size by the overlap size.
+
+## Durability
+Entries are durable once they are synced to disk: they then survive a crash of the machine or a power loss, not only
+a crash of the process. Appending only writes to the page cache of the operating system; syncing writes the pages to
+disk and waits until they are written, which takes milliseconds rather than the microseconds of appending.
+
+### Sync mode
+Whether a queue syncs its entries to disk is part of the queue layout, stored when the queue is created, as all
+writers of a queue must agree on it: `SyncMode` `ON`, `OFF` or `AUTO` (system property `mmap.queue.syncMode`, or
+`QueueConfigurator.syncMode(..)`). The default `AUTO` is off for a queue in memory, on a file system of type `tmpfs`,
+`ramfs` or `hugetlbfs`, for instance a queue in `/dev/shm` used to exchange data between processes, and on otherwise:
+it is off only if the file system is known to be in memory, since syncing in memory only costs time, whereas not
+syncing on disk loses entries on a crash of the operating system. `SyncMode.resolve(directory)` tells how `AUTO`
+resolves in a directory before a queue is created there, and `Queue.layout().syncMode()` returns the stored mode, `ON`
+or `OFF`. Set the mode explicitly where `AUTO` cannot tell, for instance on a RAM disk of macOS or Windows.
+
+### Syncing
+`Queue.durability()` returns the queue's `Durability`, thread-safe:
+```java
+Durability durability = queue.durability();
+long index = appender.append(bytes);
+durability.requestSync(index);//returns right away
+long durable = durability.sync(index, 1, TimeUnit.SECONDS);//waits until synced, or for at most a second
+long durableIndex = durability.durableIndex();//entries up to it are on disk
+SyncState state = durability.syncState();//OFF, OK, ABORTED or FAILED
+```
+A syncer syncs the entries in rounds, in the background: each round syncs all entries appended since the previous
+one, by all appenders of all processes, payloads first, then headers, and then raises the durable index. Requests of
+several threads and processes are served together by the next round, so a round costs about the same whether it syncs
+one entry or many. The durable index is shared by all instances of the queue, also in other processes, and only ever
+raised. An index not appended yet can be requested too: it is synced once it is appended.
+
+A queue instance that can append syncs on request by default, and also at an interval if one is configured
+(`DurabilityConfigurator.syncInterval(..)`, or system property `mmap.queue.syncInterval`, e.g. `10ms`; default `0`,
+on request only). Requests are served right away also with an interval. Syncing starts with the first request, or
+when the queue is opened if it syncs at an interval; `Durability.startSyncing()` starts it up front, as starting
+allocates once.
+
+An appender requests or waits for the entries appended through it: `Appender.requestSync()` and
+`sync(maxWait, unit)` sync up to `Appender.lastAppendedIndex()`, the last entry appended through this appender, and
+`isSynced()` tells whether it is durable, for instance to spin on after `requestSync()`. Closing an appender requests
+its entries to be synced, without waiting, and closing the queue syncs the requested entries before it returns,
+waiting up to the close timeout (`DurabilityConfigurator.closeTimeout(..)`, or `mmap.queue.syncCloseTimeout`; default
+10 s). The final sync runs during the first four fifths of the timeout; a timeout is reported to the error listener,
+as entries may not be durable then.
+
+### Reading durable entries only
+Appenders and readers report the durability of the queue themselves, as they implement `DurabilityStatus`:
+`durableIndex()` and `syncState()`, used by the thread owning them like their other methods. `Queue.durability()`
+returns the queue's own `Durability`, which is thread-safe, to share with other threads, for instance for monitoring.
+
+Readers can be restricted to durable entries, for instance to forward only entries that survive a crash: with
+`ReaderConfigurator.durableOnly(true)`, or the system properties `mmap.queue.pollerDurableOnly`,
+`mmap.queue.entryReaderDurableOnly` and `mmap.queue.entryIteratorDurableOnly`, a poller, entry reader or entry iterator
+reads the entries up to the durable index only, and the later ones once they are synced. A durable-only reader of a
+queue that does not sync is rejected when created, or when first used once a lazily opened queue exists.
+`IndexReader.lastIndex()` and the other index methods of an entry reader describe the entries it can read, the
+durable ones if durable only, and `lastCommittedIndex()` the last entry appended to the queue, durable or not:
+```java
+EntryReader reader = queue.createEntryReader(ReaderConfig.configureEntryReader().durableOnly(true));
+long lastDurable = reader.lastIndex();
+long lastCommitted = reader.lastCommittedIndex();//entries after lastDurable are not synced yet
+```
+
+### Syncer runtime and latency
+Rounds run on a syncer runtime, a background thread shared by the queues of the JVM by default
+(`mmap.queue.syncerRuntimeSharingPolicy`: `SHARED`, `PER_THREAD` or `INDIVIDUAL`, or
+`DurabilityConfigurator.syncerRuntime(..)`). It idles with back-off by default, parking up to a millisecond
+(`mmap.queue.syncerRuntimeIdler`, an `IdleMode` such as `BUSY_SPIN`, or
+`DurabilityConfigurator.syncerRuntimeUsing(..)`).
+**For syncing on the hot path, let the syncer busy spin**: the park adds up to a millisecond to every sync, which
+dominates the sync itself on a fast disk. On a MacBook (apfs), the time from claiming a 100-byte entry until a reader
+of durable entries only reads it was:
+
+| Syncer idler | Sync requested | p50 | p99 |
+|---|---|---|---|
+| back-off (default) | after every entry, or interval 1 ms | 0.8 ms | 1.5 ms |
+| busy spin | after every entry | 80–100 µs | 150–200 µs |
+| busy spin | interval 10 µs or 50 µs, no requests | 100 µs | 200 µs |
+
+Busy spinning costs a CPU; with it, a short sync interval makes requests unnecessary. `Durability.sync(..)` waits
+with a back-off of spinning, yielding and parking too; for the lowest latency, request the sync and spin on
+`Appender.isSynced()` or `durableIndex()` instead. Requesting a sync after a batch of entries delays its first entry
+by the time it takes to fill the batch. On macOS, rounds following each other back to back at about 100 MB/s or more
+stalled for about a second now and then, which a sync interval of a millisecond avoided.
+[Benchmarks](benchmarks.md#durability) measures this on a machine with `mmap-perf-sync`.
+
+### Failures and warnings
+A sync that fails stops syncing of the queue, in all processes: the state is then `FAILED`, and the durable index
+stays where it is, as the operating system may report later syncs as successful although the data did not reach the
+disk after a failed one. The entries themselves are intact. Other errors, for instance a file that cannot be mapped,
+abort syncing of the queue instance only: the state is then `ABORTED`, until `Durability.startSyncing()` starts it
+again or the queue is reopened. Requests and waits throw in both states.
+
+The syncer warns through the error listener of the queue, each at most once per minute, and once it caught up again:
+* when it **falls behind**: entries are appended faster than they are synced for 5 seconds, and the backlog grows
+* when it **lags behind**: the entries committed when it got busy, with a backlog of more than one round, are not
+  synced after the max sync lag (`DurabilityConfigurator.maxSyncLag(..)`, or `mmap.queue.maxSyncLag`; default 1 s,
+  `0` not warning); the warning states how long they take, projected from the progress so far
+* when a round **stalls**: a single round takes longer than the max sync round time
+  (`DurabilityConfigurator.maxSyncRoundTime(..)`, or `mmap.queue.maxSyncRoundTime`; default 200 ms, `0` not warning);
+  a round syncs at most 64 MB, which a disk usually syncs in milliseconds, so a longer round points to a disk or
+  file system that stalls, or that is slow
+
+Entries after the durable index may be lost on a crash of the machine, also partly: the operating system writes pages
+back in any order. `QueueAdmin.truncate(size)` removes them, see [Checksums](#checksums). On macOS, `msync` does not
+flush the drive's write cache, so recently synced entries may still be lost on a power loss.
+
+## Checksums
+With checksums, the appender stores a CRC-32C with each entry: of the data length and data, continued with the entry
+index, which is not stored, so that it also detects an entry header pointing to the payload of another entry. Readers
+don't verify entries themselves: `EntryHeader.storedChecksum()` returns the stored checksum, and
+`EntryHeader.computeChecksum()` computes it from the entry as stored now; they differ if the entry is corrupt. Without
+checksums, both return 0. An entry whose stored length is corrupt is read as an entry without data rather than
+throwing, and fails the comparison. Computing the checksum reads the entry data once more when appending, using the
+JVM's CRC intrinsics.
+
+Whether entries have checksums is part of the queue layout, stored when the queue is created: `ChecksumMode` `ON`,
+`OFF` or `AUTO` (system property `mmap.queue.checksums`, or `QueueConfigurator.checksumMode(..)`). The default `AUTO`
+follows the [sync mode](#sync-mode): checksums are on if the queue syncs its entries to disk, and off otherwise, as
+they detect almost nothing in memory (`ChecksumMode.resolve(syncMode)`). `Queue.layout().checksumMode()` returns the stored mode, `ON` or `OFF`.
+
+`QueueAdmin` validates the checksums of an existing queue, or switches them on or off. It holds nothing between
+operations; each operation takes the access it needs while it runs:
+```java
+QueueAdmin admin = QueueAdmin.of(new File("/tmp/myQueue"));
+admin.enableChecksums();//or disableChecksums()
+admin.validateChecksums(index -> System.out.println("invalid entry: " + index));
+```
+`validateChecksums(..)` reports each entry whose stored and computed checksums differ. It only reads the queue, also
+while appenders are running: readers see complete entries only, as the appender writes length and checksum before
+publishing the entry, so it validates the entries appended so far.
+
+`enableChecksums()` and `disableChecksums()` change the queue with exclusive access: they lock the queue's meta file,
+so that opening the queue waits until they are done, and claim all appender IDs, so that they fail if an appender is
+open. An appender that crashed keeps its ID: `releaseAllAppenderIds()` or `releaseAppenderIds(ids)` release such IDs,
+but only once the appenders holding them are known to be no longer running, as two appenders with the same ID
+corrupt the queue. Appenders created afterwards use the new mode, also in queue instances opened before, but the layout and the readers
+of those instances keep the previous one: close the instances of the queue first, or reopen them afterwards.
+`enableChecksums()` computes and stores the checksum of every entry, syncs the payload files to disk and only then
+sets the mode, so that an interrupted call leaves the queue without checksums and can be repeated.
+`disableChecksums()` only changes the mode; the stored checksums are ignored from then on.
+
+`copyTo(dir)` copies the queue to a new queue in another directory, with exclusive access, so that the copy is a
+consistent snapshot; `copyTo(dir, false)` copies the entries appended so far, also while appenders are running. A copy
+validates the checksums of the entries it copies and keeps their indices, and is synced to disk before `copyTo(..)`
+returns. `copyTo(..)` with a layout and a filter
+creates the copy with another layout, for instance other region sizes or checksums switched on, and removes the
+entries the filter rejects, for instance corrupt ones, which fail the copy otherwise; the entries after a removed
+entry move down by one index per entry removed before them, so indices stored by applications must be adjusted:
+```java
+admin.copyTo(new File("/tmp/myQueueCopy"), true, admin.layout(),
+        entry -> entry.storedChecksum() == entry.computeChecksum(),
+        index -> System.out.println("removed corrupt entry: " + index));
+```
+`compact()` rewrites the queue in place with one appender, with exclusive access, so that its entries are stored
+densely; like `copyTo(..)`, it validates the checksums, and also takes another layout and a filter.
+`deleteEntries(indices)` removes the given entries by compacting the queue. All queue instances must be closed first. A
+compaction copies the queue into a directory inside the queue directory, syncs it, and then sets a flag in the meta
+file from which it completes even if interrupted: it replaces the queue files with the copied ones, and finally writes
+the layout of the copy, clearing the flag. While the flag is set, the queue cannot be opened; the next operation with
+exclusive access, for instance `compact()` again, completes it.
+
+`truncate(size)` removes the entries from the given size on, with exclusive access, for instance those of a crash
+that were appended but not synced to disk; the other entries keep their indices. Their files are kept and used again
+by the entries appended next; `deleteUnusedFiles()` deletes the files no entry refers to, with exclusive access: the
+payload files of appender IDs without entries, and the rolled payload and header files after the last one an entry
+refers to.
+
+### Command line tool
+The command line tool `mmap-admin` does the same from a shell, one command per `QueueAdmin` operation. Its
+distribution, `mmap-queue-<version>-admin.zip`,
+contains the start scripts `bin/mmap-admin` and `bin/mmap-admin.bat` and the jars of mmap-queue, mmap-mapping and
+mmap-core; from source, `./gradlew :mmap-queue:installDist` installs it to `mmap-queue/build/install/mmap-admin`.
+```
+mmap-admin <queue-dir> info                 # the queue layout and the number of entries
+mmap-admin <queue-dir> validate-checksums   # lists invalid entries, exit code 1 if there are any
+mmap-admin <queue-dir> enable-checksums
+mmap-admin <queue-dir> disable-checksums
+mmap-admin <queue-dir> copy <dir> [--live]  # copies to a new queue, with --live while appenders are running
+mmap-admin <queue-dir> compact               # rewrites the queue in place with one appender
+mmap-admin <queue-dir> delete-entries <index>...  # removes entries, the later ones move down
+mmap-admin <queue-dir> truncate <size>      # removes the entries from the given size on
+mmap-admin <queue-dir> delete-unused-files  # deletes the files no entry refers to
+mmap-admin <queue-dir> release-ids [<id>...]  # appender IDs left by crashed processes, all if none given
+```
+It runs on the class path of an application using mmap-queue too, with the JVM options of the library:
+`java --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED -cp <class path> org.tools4j.mmap.queue.tool.QueueAdminTool`.

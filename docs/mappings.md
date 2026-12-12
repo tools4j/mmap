@@ -1,87 +1,38 @@
 # Mappings
+Contents:
+* [Introduction](#introduction)
+* [Quick example](#quick-example)
+* [Region overlap](#region-overlap)
+* [Syncing to disk](#syncing-to-disk)
+* [Monitoring](#monitoring)
+* [Concurrent Access](#concurrent-access)
+* [Closing](#closing)
+
+## Introduction
 Package `org.tools4j.mmap.mapping.api` contains the mapping types and the `Mappings` factory, the main entry point.
 Configuration is in `org.tools4j.mmap.mapping.config`. The low-level mapping engine in
 `org.tools4j.mmap.mapping.unsafe` is not intended for use by application code.
 
-Main classes:
-* `Mappings`: factory methods for all mapping types and mapping pools
-* `Mapping`: a block of a file mapped into memory for reading, accessed via its `buffer()`, a `MemoryBuffer` of
-  mmap-core
-* `MutableMapping`: a mapping also for writing, its `buffer()` a `MutableMemoryBuffer`
-* `FixedMapping`: a mapping with fixed start and end position, `FixedMutableMapping` its mutable variant
-* `DynamicMapping`: a mapping of a slice of the file that can be moved to any position, with a length from zero up to
-  the end of the overlap of the region the position lies in (see [Region overlap](#region-overlap));
-  moves map the length last requested, by default `DynamicMapping.STRETCH_LENGTH`, all bytes to the end of the
-  overlap, and throw if an explicit length does not fit; `DynamicMutableMapping` its mutable variant
-* `MappingPool`: provides many mappings of the same file that share the underlying mapped regions,
-  `MutableMappingPool` mutable ones
-* `OpenMode`: how a file is opened, a `ReadOnlyOpenMode` (`READ_ONLY`, `READ_ONLY_LAZY` before it exists) for
-  mappings, or a `ReadWriteOpenMode` (`READ_WRITE`, `CREATE`, `OPEN_OR_CREATE`, `RECREATE`) for mutable mappings,
-  e.g. `Mappings.dynamicMapping(file, OpenMode.READ_ONLY)` and
-  `Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE)`; the other kind of open mode does not compile
-* `MappingConfig` and `MappingStrategyConfig`: file size, rolling files, region size, overlap size, region caching and
-  async mapping/unmapping; defaults can be set via system properties
+`Mappings` has the factory methods for all mapping types and mapping pools. A `Mapping` is a block of a file mapped
+into memory for reading, accessed via its `buffer()`, a `MemoryBuffer` of mmap-core; a `MutableMapping` is one also
+for writing, its `buffer()` a `MutableMemoryBuffer`. Each kind of mapping has a type for each:
 
-## Region overlap
-Dynamic mappings map the file in regions of the region size, and every region with an overlap beyond its end: the
-region at position `k * regionSize` is mapped with `regionSize + overlapSize` bytes, the overlap being the first bytes
-of the next region, mapped a second time. A slice can extend to the end of the overlap, so that at least the overlap
-size of contiguous bytes is accessible from any position, also across a region end. `safeLength(alignment)` is the
-length that fits at every position that is a multiple of the alignment, the overlap size plus the alignment.
+| Kind | For reading | For writing too | Purpose |
+|---|---|---|---|
+| fixed | `FixedMapping` | `FixedMutableMapping` | a fixed range of the file, from a start to an end position |
+| dynamic | `DynamicMapping` | `DynamicMutableMapping` | a slice of the file that can be moved to any position, up to the end of the overlap of the region it lies in (see [Region overlap](#region-overlap)) |
+| pool | `MappingPool` | `MutableMappingPool` | many dynamic mappings of the same file, sharing their mapped regions |
 
-The last region of a file has its overlap too, so that the safe length holds at every position: **files are physically
-larger than the max file size by the overlap size.** The max file size is the size of the data a file holds, and the
-extra bytes at its end are only accessible through the overlap of its last region. With rolling files, the next file
-starts with its own bytes: the tail of a file is not continued in the next one, so data written across the max file
-size stays in the file it started in, and is read back through the same region.
+Moves of a dynamic mapping map the length last requested: by default `DynamicMapping.STRETCH_LENGTH`, all bytes to the
+end of the overlap, and an explicit length exactly, throwing if it does not fit at the new position.
 
-The overlap size is 64 KB by default (system property `mmap.mapping.overlapSize`), limited to the region size unless
-set explicitly through `MappingConfigurator.overlapSize(..)`; it is a multiple of the OS page size, at most the region
-size, and zero for no overlap.
+An `OpenMode` defines how a file is opened: a `ReadOnlyOpenMode` (`READ_ONLY`, or `READ_ONLY_LAZY` before the file
+exists) for mappings for reading, or a `ReadWriteOpenMode` (`READ_WRITE`, `CREATE`, `OPEN_OR_CREATE`, `RECREATE`) for
+mutable ones, e.g. `Mappings.dynamicMapping(file, OpenMode.READ_ONLY)` and
+`Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE)`; the other kind of open mode does not compile.
 
-**A file must be read with an overlap size no larger than the one it was written with.** A region can only be mapped
-for reading once the file covers the region plus the reader's overlap, so with a larger overlap, the last region of a
-file never becomes available: the writer does not grow the file beyond its own overlap. A smaller overlap is fine, but
-limits the contiguous bytes accessible to the reader's overlap. A writable mapping with a larger overlap than a file was
-created with grows the file by the difference.
-
-## Syncing to disk
-Data written to a mapping is in the operating system's page cache: it survives a crash of the JVM, as the operating
-system writes it to the file eventually, but not a crash of the operating system or a power loss.
-`MutableMapping.sync()` writes the modified pages of the mapping's buffer to the storage device and waits until they
-are written, `sync(position, length)` those of a range of file positions, and `sync(position)` those from a position
-to the end. Whole pages are written, and syncing takes milliseconds rather than microseconds, so it is no operation
-for every write on a latency-critical path.
-
-A fixed mapping syncs a range within the positions it maps. A dynamic mapping syncs any range of the file and stays at
-its position: a range within its current region and overlap entirely through its own mapping, any other range region
-by region, its current region through its own mapping, other regions through the mappings its caches hold, and else
-through temporary mappings, which leave the caches as they are. Nothing is created: syncing ends at the end of the
-file, or at a missing rolling file, and continues after the end of an existing rolling file at the start of the next
-one. So `sync(0)` syncs the whole file; if earlier rolling files were deleted, it has to start after them.
-
-Syncing uses `msync` on Linux and macOS, and `FlushViewOfFile` followed by `FlushFileBuffers` on Windows. On macOS,
-`msync` does not flush the drive's write cache, so recently synced data may still be lost on a power loss.
-
-## Monitoring
-`Mappings.mappedBytes()` and `Mappings.mappingCount()` return the bytes and the number of memory mappings the library
-currently has mapped in the JVM, for all mappings and pools, and for queues built on them. This includes regions that
-are cached, mapped ahead or waiting to be unmapped by a background thread, and returns to its previous value once they
-are closed. It is the virtual address space taken, not memory use: pages never accessed take no memory, and a region
-mapped several times counts each time. The count matters against the operating system's limit of mappings per
-process, e.g. `vm.max_map_count` on Linux (65530 by default, also counting the JVM's own mappings), which many
-readers with large caches and map-ahead can approach.
-
-## Concurrent Access
-Mappings and mapping pools are not thread-safe: each thread needs its own mappings, or its own pool. The mapped
-memory itself is shared, however, and the mapping's buffer supports CAS and memory ordering operations, for
-`long` and `int` values:
-* CAS: `compareAndSetLong`, `getAndAddLong`, ...
-* Memory ordering: `putLongRelease`, `getLongAcquire`, `putLongVolatile`, `getLongVolatile`, ...
-
-Atomic operations require naturally aligned file positions, e.g. a multiple of 8 for `long` values. Threads, and also
-processes, can hence coordinate through their own mappings of the same file, as the queue does when appenders claim
-the next entry.
+`MappingConfig` and `MappingStrategyConfig` configure the file size, rolling files, region size, overlap size, region
+caching and async mapping and unmapping; defaults can be set via system properties.
 
 ## Quick example
 ```java
@@ -160,3 +111,71 @@ try (var mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY, config)) {
 ```
 The full example is in
 [MappingIntroTest](../mmap-mapping/src/test/java/org/tools4j/mmap/mapping/api/MappingIntroTest.java).
+
+## Region overlap
+Dynamic mappings map the file in regions of the region size, and every region with an overlap beyond its end: the
+region at position `k * regionSize` is mapped with `regionSize + overlapSize` bytes, the overlap being the first bytes
+of the next region, mapped a second time. A slice can extend to the end of the overlap, so that at least the overlap
+size of contiguous bytes is accessible from any position, also across a region end. `safeLength(alignment)` is the
+length that fits at every position that is a multiple of the alignment, the overlap size plus the alignment.
+
+The last region of a file has its overlap too, so that the safe length holds at every position: **files are physically
+larger than the max file size by the overlap size.** The max file size is the size of the data a file holds, and the
+extra bytes at its end are only accessible through the overlap of its last region. With rolling files, the next file
+starts with its own bytes: the tail of a file is not continued in the next one, so data written across the max file
+size stays in the file it started in, and is read back through the same region.
+
+The overlap size is 64 KB by default (system property `mmap.mapping.overlapSize`), limited to the region size unless
+set explicitly through `MappingConfigurator.overlapSize(..)`; it is a multiple of the OS page size, at most the region
+size, and zero for no overlap.
+
+**A file must be read with an overlap size no larger than the one it was written with.** A region can only be mapped
+for reading once the file covers the region plus the reader's overlap, so with a larger overlap, the last region of a
+file never becomes available: the writer does not grow the file beyond its own overlap. A smaller overlap is fine, but
+limits the contiguous bytes accessible to the reader's overlap. A writable mapping with a larger overlap than a file was
+created with grows the file by the difference.
+
+## Syncing to disk
+Data written to a mapping is in the operating system's page cache: it survives a crash of the JVM, as the operating
+system writes it to the file eventually, but not a crash of the operating system or a power loss.
+`MutableMapping.sync()` writes the modified pages of the mapping's buffer to the storage device and waits until they
+are written, `sync(position, length)` those of a range of file positions, and `sync(position)` those from a position
+to the end. Whole pages are written, and syncing takes milliseconds rather than microseconds, so it is no operation
+for every write on a latency-critical path.
+
+A fixed mapping syncs a range within the positions it maps. A dynamic mapping syncs any range of the file and stays at
+its position: a range within its current region and overlap entirely through its own mapping, any other range region
+by region, its current region through its own mapping, other regions through the mappings its caches hold, and else
+through temporary mappings, which leave the caches as they are. Nothing is created: syncing ends at the end of the
+file, or at a missing rolling file, and continues after the end of an existing rolling file at the start of the next
+one. So `sync(0)` syncs the whole file; if earlier rolling files were deleted, it has to start after them.
+
+Syncing uses `msync` on Linux and macOS, and `FlushViewOfFile` followed by `FlushFileBuffers` on Windows. On macOS,
+`msync` does not flush the drive's write cache, so recently synced data may still be lost on a power loss.
+
+## Monitoring
+`Mappings.mappedBytes()` and `Mappings.mappingCount()` return the bytes and the number of memory mappings the library
+currently has mapped in the JVM, for all mappings and pools, and for queues built on them. This includes regions that
+are cached, mapped ahead or waiting to be unmapped by a background thread, and returns to its previous value once they
+are closed. It is the virtual address space taken, not memory use: pages never accessed take no memory, and a region
+mapped several times counts each time. The count matters against the operating system's limit of mappings per
+process, e.g. `vm.max_map_count` on Linux (65530 by default, also counting the JVM's own mappings), which many
+readers with large caches and map-ahead can approach.
+
+## Concurrent Access
+Mappings and mapping pools are not thread-safe: each thread needs its own mappings, or its own pool. The mapped
+memory itself is shared, however, and the mapping's buffer supports CAS and memory ordering operations, for
+`long` and `int` values:
+* CAS: `compareAndSetLong`, `getAndAddLong`, ...
+* Memory ordering: `putLongRelease`, `getLongAcquire`, `putLongVolatile`, `getLongVolatile`, ...
+
+Atomic operations require naturally aligned file positions, e.g. a multiple of 8 for `long` values. Threads, and also
+processes, can hence coordinate through their own mappings of the same file, as the queue does when appenders claim
+the next entry.
+
+## Closing
+Closing a mapping with async mapping or unmapping stops its task on the background thread: the task finishes its
+pending work, for instance the regions still to unmap, during the first four fifths of the close timeout, and is then
+stopped; a timeout is reported to the error listener. The close timeouts are 5 seconds by default
+(`AsyncMappingConfigurator.closeTimeout(..)` and `AsyncUnmappingConfigurator.closeTimeout(..)`, or the system
+properties `mmap.mapping.async.mappingCloseTimeout` and `mmap.mapping.async.unmappingCloseTimeout`).
