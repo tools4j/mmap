@@ -59,9 +59,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Allocation test for {@link Appender} and {@link Poller} of {@link QueueImpl}: appending and polling in steady state,
  * across header and payload regions with every mapping strategy, allocates no garbage on the appending and polling
  * thread, and neither does polling while waiting for the queue, its header file and its first entry to be created,
- * nor reading the {@link DurabilityStatus}, requesting syncs and checking whether they are done through the appender
- * once syncing started, nor
- * polling durable entries only, also at the durable index.
+ * nor reading the {@link DurabilityStatus} of the appender, requesting syncs and checking whether they are done
+ * once syncing started, nor polling durable entries only, also at the durable index.
  */
 class AllocationTest {
     private static final com.sun.management.ThreadMXBean THREAD_MX_BEAN =
@@ -159,10 +158,9 @@ class AllocationTest {
         try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE, config);
              final Appender appender = queue.createAppender()) {
             appender.append(message, 0, message.capacity());
-            final DurabilityStatus status = appender.durability();
-            readStatusAndRequestSyncs(appender, status);//starts syncing, and warms up
+            readStatusAndRequestSyncs(appender);//starts syncing, and warms up
             final long before = THREAD_MX_BEAN.getCurrentThreadAllocatedBytes();
-            final long sum = readStatusAndRequestSyncs(appender, status);
+            final long sum = readStatusAndRequestSyncs(appender);
             final long allocated = THREAD_MX_BEAN.getCurrentThreadAllocatedBytes() - before;
             assertThat(sum).isNotNegative();
             //NOTE: tolerate sporadic allocations, while a single allocation per call would be at least 16 bytes
@@ -218,11 +216,11 @@ class AllocationTest {
         return allocated;
     }
 
-    private static long readStatusAndRequestSyncs(final Appender appender, final DurabilityStatus status) {
+    private static long readStatusAndRequestSyncs(final Appender appender) {
         long sum = 0;
         for (int i = 0; i < PENDING_POLLS; i++) {
-            sum += status.durableIndex() + 1 + status.syncState().ordinal() + appender.requestSync() + 1 +
-                    (appender.isSynced() ? 1 : 0) + appender.durableIndex() + 1 + appender.syncState().ordinal();
+            sum += appender.durableIndex() + 1 + appender.syncState().ordinal() + appender.requestSync() + 1 +
+                    (appender.isSynced() ? 1 : 0);
         }
         return sum;
     }

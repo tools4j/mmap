@@ -48,9 +48,9 @@ import java.util.concurrent.TimeUnit;
  * error listener of the queue: the state is then {@link SyncState#ABORTED ABORTED} until syncing is
  * {@linkplain #startSyncing() started} again.
  * <p>
- * Obtained through {@link Queue#durability()}, its read-only part {@link DurabilityStatus} also from the queue
- * elements; thread-safe, but like the queue elements not to be used concurrently
- * with or after {@link Queue#close()}.
+ * Obtained through {@link Queue#durability()}, its read-only part {@link DurabilityStatus} also implemented by the
+ * queue elements; thread-safe, but like the queue elements not to be used concurrently with or after
+ * {@link Queue#close()}.
  */
 public interface Durability extends DurabilityStatus {
     /**

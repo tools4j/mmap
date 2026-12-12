@@ -143,12 +143,4 @@ public interface EntryIterator extends DurabilityStatus, Closeable {
      * @return true if this entry iterator reads durable entries only
      */
     boolean durableOnly();
-
-    /**
-     * Returns the durability status of the queue: its durable index and sync state. Allocation-free; the status is
-     * thread-safe, unlike this entry iterator, and usable as long as the queue is open, also after this entry iterator is closed.
-     *
-     * @return the durability status of the queue
-     */
-    DurabilityStatus durability();
 }

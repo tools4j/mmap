@@ -35,7 +35,6 @@ import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.AppendingContext;
-import org.tools4j.mmap.queue.api.DurabilityStatus;
 import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.SyncState;
@@ -312,11 +311,6 @@ final class AppenderImpl implements Appender, Describable {
     public SyncState syncState() {
         checkNotClosed();
         return durability.syncState();
-    }
-
-    @Override
-    public DurabilityStatus durability() {
-        return durability;
     }
 
     /**
