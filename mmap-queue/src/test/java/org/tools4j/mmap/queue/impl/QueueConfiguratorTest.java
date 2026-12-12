@@ -41,6 +41,7 @@ import org.tools4j.mmap.queue.config.SyncMode;
 import java.io.File;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -368,7 +369,7 @@ class QueueConfiguratorTest {
         config.maxAppenders(9).headerRegionSize(8 * REGION_SIZE).rollHeaderFile(true).maxOpenHeaderFiles(71);
         assertEquals(5, immutable.maxAppenders());
         assertEquals(REGION_SIZE, immutable.headerRegionSize());
-        assertEquals(false, immutable.rollHeaderFile());
+        assertFalse(immutable.rollHeaderFile());
         assertEquals(61, immutable.appenderConfig().maxOpenHeaderFiles());
         assertEquals(61, immutable.indexReaderConfig().maxOpenHeaderFiles());
     }
