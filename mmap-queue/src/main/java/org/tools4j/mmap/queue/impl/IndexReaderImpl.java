@@ -95,11 +95,6 @@ final class IndexReaderImpl implements IndexReader, Describable {
     }
 
     @Override
-    public DurabilityStatus durability() {
-        return durability;
-    }
-
-    @Override
     public boolean isClosed() {
         return mappings.isClosed();
     }

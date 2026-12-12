@@ -124,12 +124,4 @@ public interface IndexReader extends DurabilityStatus, Closeable {
     default boolean isEmpty() {
         return !hasEntry(Index.FIRST);
     }
-
-    /**
-     * Returns the durability status of the queue: its durable index and sync state. Allocation-free; the status is
-     * thread-safe, unlike this reader, and usable as long as the queue is open, also after this reader is closed.
-     *
-     * @return the durability status of the queue
-     */
-    DurabilityStatus durability();
 }

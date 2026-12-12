@@ -142,12 +142,4 @@ public interface Poller extends DurabilityStatus, Closeable {
      * @return true if this poller reads durable entries only
      */
     boolean durableOnly();
-
-    /**
-     * Returns the durability status of the queue: its durable index and sync state. Allocation-free; the status is
-     * thread-safe, unlike this poller, and usable as long as the queue is open, also after this poller is closed.
-     *
-     * @return the durability status of the queue
-     */
-    DurabilityStatus durability();
 }

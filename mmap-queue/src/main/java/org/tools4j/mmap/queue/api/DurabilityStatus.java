@@ -29,10 +29,9 @@ package org.tools4j.mmap.queue.api;
  * {@link EntryIterator}, {@link IndexReader} and {@link EntryReader}, so that parts of a program given only those can
  * read it.
  * <p>
- * Allocation-free, also for busy spinning on the {@linkplain #durableIndex() durable index}. The status returned by
- * {@code durability()} of the queue or of a queue element is thread-safe and usable as long as the queue is open, also
- * after the queue element it was obtained from is closed. A queue element itself follows its own contract: used by one
- * thread at a time, and throwing once it is closed.
+ * Allocation-free, also for busy spinning on the {@linkplain #durableIndex() durable index}. Thread-safe as
+ * {@link Durability} of the queue; a queue element follows its own contract instead: used by one thread at a time,
+ * and throwing once it is closed.
  */
 public interface DurabilityStatus {
     /**

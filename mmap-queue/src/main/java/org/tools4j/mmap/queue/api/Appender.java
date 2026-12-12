@@ -175,7 +175,6 @@ public interface Appender extends DurabilityStatus, Closeable {
      * @throws IllegalStateException if the appender or the queue is closed, the queue does not sync, or syncing was
      *                               {@linkplain SyncState#ABORTED aborted}
      * @throws UncheckedIOException  if a sync of the queue failed
-     * @see #durability()
      */
     long requestSync();
 
@@ -208,13 +207,4 @@ public interface Appender extends DurabilityStatus, Closeable {
      * @throws IllegalStateException if the appender or the queue is closed
      */
     boolean isSynced();
-
-    /**
-     * Returns the durability status of the queue: its durable index and sync state, for instance to busy spin until
-     * an entry is durable after {@link #requestSync()}. Allocation-free; the status is thread-safe, unlike this appender,
-     * and usable as long as the queue is open, also after this appender is closed.
-     *
-     * @return the durability status of the queue
-     */
-    DurabilityStatus durability();
 }

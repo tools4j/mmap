@@ -29,7 +29,6 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
-import org.tools4j.mmap.queue.api.DurabilityStatus;
 import org.tools4j.mmap.queue.api.EntryHandler;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.Poller;
@@ -215,11 +214,6 @@ final class PollerImpl implements Poller, Describable {
     public SyncState syncState() {
         checkNotClosed();
         return durableLimit.durability().syncState();
-    }
-
-    @Override
-    public DurabilityStatus durability() {
-        return durableLimit.durability();
     }
 
     @Override

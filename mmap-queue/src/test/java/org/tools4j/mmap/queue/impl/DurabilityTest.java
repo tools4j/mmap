@@ -283,33 +283,6 @@ class DurabilityTest {
     }
 
     @Test
-    void queueElementsShareTheDurabilityStatusOfTheQueue() {
-        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST)) {
-            final Durability durability = queue.durability();
-            try (final Appender appender = queue.createAppender();
-                 final Poller poller = queue.createPoller();
-                 final EntryReader entryReader = queue.createEntryReader();
-                 final EntryIterator entryIterator = queue.createEntryIterator();
-                 final IndexReader indexReader = queue.createIndexReader()) {
-                assertSame(durability, appender.durability());
-                assertSame(durability, poller.durability());
-                assertSame(durability, entryReader.durability());
-                assertSame(durability, entryIterator.durability());
-                assertSame(durability, indexReader.durability());
-            }
-        }
-        try (final Queue queue = Queue.open(dir(), OpenMode.READ_ONLY, SYNCING)) {
-            final DurabilityStatus status;
-            try (final Poller poller = queue.createPoller()) {
-                status = poller.durability();
-            }
-            makeDurable(6);
-            assertEquals(6, status.durableIndex(), "also after the poller is closed");
-            assertEquals(SyncState.OK, status.syncState());
-        }
-    }
-
-    @Test
     void queueElementsReadTheDurabilityStatusThemselvesWhileOpen() {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST)) {
             final Appender appender = queue.createAppender();
@@ -352,7 +325,7 @@ class DurabilityTest {
             final long next = append(appender, 5);
             assertFalse(appender.isSynced());
             assertTrue(appender.requestSync() <= next);
-            awaitDurable(appender.durability(), next);
+            awaitDurable(appender, next);
             assertTrue(appender.isSynced());
         }
     }
@@ -377,7 +350,7 @@ class DurabilityTest {
             append(appender, 1);
             assertThrows(IllegalStateException.class, appender::requestSync);
             assertThrows(IllegalStateException.class, () -> appender.sync(1, TimeUnit.SECONDS));
-            assertEquals(SyncState.OFF, appender.durability().syncState());
+            assertEquals(SyncState.OFF, appender.syncState());
             assertFalse(appender.isSynced(), "never synced");
             appender.close();
             assertThrows(IllegalStateException.class, appender::isSynced);
