@@ -131,11 +131,14 @@ class QueueSyncerTest {
 
     @Test
     void syncsAllCommittedEntriesOfSeveralAppendersAcrossRolledFiles() {
+        final byte[] data = new byte[1000];
+        //rolls the payload files of both appenders, 4 regions each, whose size depends on the platform, by appending to
+        //them rather than relying on the rolled files being mapped ahead in time
+        final int rollingEntries = 2 * (int) (4L * REGION_SIZE / data.length + 1);
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender first = queue.createAppender();
              final Appender second = queue.createAppender();
              final QueueSyncer syncer = syncer(QueueSyncer.ROUND_LIMIT)) {
-            final byte[] data = new byte[1000];
             for (int i = 0; i < 100; i++) {
                 (i % 3 == 0 ? second : first).append(data);
             }
@@ -143,15 +146,15 @@ class QueueSyncerTest {
             assertEquals(99, syncer.durableIndex());
             assertFalse(syncer.sync());
             assertEquals(99, syncer.durableIndex(), "nothing new");
-            //rolls the payload files of both appenders, 4 regions each
-            for (int i = 0; i < 300; i++) {
+            for (int i = 0; i < rollingEntries; i++) {
                 (i % 2 == 0 ? second : first).append(data);
             }
             assertTrue(new File(dir(), "queue_dat_0_1.mmq").exists());
+            assertTrue(new File(dir(), "queue_dat_1_1.mmq").exists());
             assertFalse(syncer.sync());
-            assertEquals(399, syncer.durableIndex());
+            assertEquals(99 + rollingEntries, syncer.durableIndex());
         }
-        assertEquals(399, persistedIndex());
+        assertEquals(99 + rollingEntries, persistedIndex());
     }
 
     @Test
