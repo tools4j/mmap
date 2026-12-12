@@ -84,6 +84,16 @@ The full example is in
 Appenders, pollers and readers are not thread-safe: each thread needs its own instances. Multiple appenders can
 append to the same queue concurrently, and pollers and readers can read the queue while entries are being appended.
 
+Several processes can open the same queue at the same time, appending and reading concurrently as threads do: each
+process opens its own `Queue` instance on the directory, and entries appended in one process are visible to the readers
+of all others. Creating the queue files is guarded by a file lock, so processes may open a queue concurrently with
+`OpenMode.OPEN_OR_CREATE`, which creates it once (`CREATE` succeeds in one process only, and `RECREATE` must only be
+used while no other process has the queue open); a reader in a process started before the queue exists can open it with
+`READ_ONLY_LAZY`. Appender IDs come from a pool file shared by all processes, with up to 256 appenders at a time; the
+IDs of a process that crashed stay taken until released, see [Queue admin](#queue-admin). Syncing is shared as well: the
+durable index and a failed sync are seen by all processes, see [Durability](#durability). Closing a queue closes only
+the instances of its own process.
+
 Closing a queue also closes the appenders, pollers and readers created through it that are still open, but it does not
 stop the threads using them: closing one while another thread still uses it can crash the JVM, as its memory is
 unmapped. Close the queue only once those threads have finished, with a happens-before edge such as `Thread.join()`
