@@ -49,8 +49,8 @@ import org.tools4j.mmap.queue.config.SyncMode;
 import java.io.File;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
-import java.util.concurrent.CountDownLatch;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -310,15 +310,50 @@ class DurabilityTest {
     }
 
     @Test
+    void queueElementsReadTheDurabilityStatusThemselvesWhileOpen() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST)) {
+            final Appender appender = queue.createAppender();
+            final Poller poller = queue.createPoller();
+            final EntryReader entryReader = queue.createEntryReader();
+            final EntryIterator entryIterator = queue.createEntryIterator();
+            final IndexReader indexReader = queue.createIndexReader();
+            final List<DurabilityStatus> elements = List.of(appender, poller, entryReader, entryIterator, indexReader);
+            for (final DurabilityStatus element : elements) {
+                assertEquals(Index.NULL, element.durableIndex(), "nothing durable");
+                assertEquals(SyncState.OK, element.syncState());
+            }
+            appender.append(new byte[8]);
+            makeDurable(0);
+            for (final DurabilityStatus element : elements) {
+                assertEquals(0, element.durableIndex());
+            }
+            appender.close();
+            poller.close();
+            entryReader.close();
+            entryIterator.close();
+            indexReader.close();
+            for (final DurabilityStatus element : elements) {
+                assertThrows(IllegalStateException.class, element::durableIndex);
+                assertThrows(IllegalStateException.class, element::syncState);
+            }
+        }
+    }
+
+    @Test
     void appenderSyncsTheEntriesAppendedThroughIt() throws InterruptedException {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST);
              final Appender appender = queue.createAppender()) {
             assertEquals(Index.NULL, appender.sync(0, TimeUnit.SECONDS), "nothing appended");
+            assertTrue(appender.isSynced(), "nothing appended");
             final long last = append(appender, 10);
+            assertFalse(appender.isSynced());
             assertEquals(last, appender.sync(10, TimeUnit.SECONDS));
+            assertTrue(appender.isSynced());
             final long next = append(appender, 5);
+            assertFalse(appender.isSynced());
             assertTrue(appender.requestSync() <= next);
             awaitDurable(appender.durability(), next);
+            assertTrue(appender.isSynced());
         }
     }
 
@@ -329,7 +364,9 @@ class DurabilityTest {
              final Appender second = queue.createAppender()) {
             append(first, 3);
             final long last = append(second, 4);
+            assertFalse(first.isSynced());
             assertEquals(last, second.sync(10, TimeUnit.SECONDS));
+            assertTrue(first.isSynced(), "the entries of the first appender are before the last of the second");
         }
     }
 
@@ -341,7 +378,9 @@ class DurabilityTest {
             assertThrows(IllegalStateException.class, appender::requestSync);
             assertThrows(IllegalStateException.class, () -> appender.sync(1, TimeUnit.SECONDS));
             assertEquals(SyncState.OFF, appender.durability().syncState());
+            assertFalse(appender.isSynced(), "never synced");
             appender.close();
+            assertThrows(IllegalStateException.class, appender::isSynced);
             assertThrows(IllegalStateException.class, appender::requestSync);
             assertThrows(IllegalStateException.class, () -> appender.sync(1, TimeUnit.SECONDS));
         }

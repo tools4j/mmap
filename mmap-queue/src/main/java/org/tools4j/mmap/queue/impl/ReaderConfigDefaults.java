@@ -26,8 +26,10 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.queue.config.ReaderConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultEntryIteratorDurableOnly;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultEntryIteratorHeaderMappingStrategy;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultEntryIteratorPayloadMappingStrategy;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultEntryReaderDurableOnly;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultEntryReaderHeaderMappingStrategy;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultEntryReaderPayloadMappingStrategy;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxOpenEntryIteratorHeaderFiles;
@@ -36,11 +38,17 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxOpenEn
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxOpenEntryReaderPayloadFiles;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxOpenPollerHeaderFiles;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxOpenPollerPayloadFiles;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPollerDurableOnly;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPollerHeaderMappingStrategy;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPollerPayloadMappingStrategy;
 
 public enum ReaderConfigDefaults implements ReaderConfig {
     POLLER_CONFIG_DEFAULTS {
+        @Override
+        public boolean durableOnly() {
+            return defaultPollerDurableOnly();
+        }
+
         @Override
         public MappingStrategyConfig headerMappingStrategy() {
             return defaultPollerHeaderMappingStrategy();
@@ -63,6 +71,11 @@ public enum ReaderConfigDefaults implements ReaderConfig {
     },
     ENTRY_READER_CONFIG_DEFAULTS {
         @Override
+        public boolean durableOnly() {
+            return defaultEntryReaderDurableOnly();
+        }
+
+        @Override
         public MappingStrategyConfig headerMappingStrategy() {
             return defaultEntryReaderHeaderMappingStrategy();
         }
@@ -83,6 +96,11 @@ public enum ReaderConfigDefaults implements ReaderConfig {
         }
     },
     ENTRY_ITERATOR_CONFIG_DEFAULTS {
+        @Override
+        public boolean durableOnly() {
+            return defaultEntryIteratorDurableOnly();
+        }
+
         @Override
         public MappingStrategyConfig headerMappingStrategy() {
             return defaultEntryIteratorHeaderMappingStrategy();
@@ -113,6 +131,7 @@ public enum ReaderConfigDefaults implements ReaderConfig {
     public String toString() {
         return "ReaderConfigDefaults" +
                 ":name=" + name() +
+                "|durableOnly=" + durableOnly() +
                 "|headerMappingStrategy=" + headerMappingStrategy() +
                 "|payloadMappingStrategy=" + payloadMappingStrategy() +
                 "|maxOpenHeaderFiles=" + maxOpenHeaderFiles() +

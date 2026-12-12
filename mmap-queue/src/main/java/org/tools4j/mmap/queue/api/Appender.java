@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit;
  * Not thread-safe: an appender is used and closed by one thread at a time, a thread taking it over only after a
  * happens-before edge with the previous one; see {@link Queue#close()} for closing it with its queue.
  */
-public interface Appender extends Closeable {
+public interface Appender extends DurabilityStatus, Closeable {
     /**
      * Appends an entry copying the data provided in the given array.
      *
@@ -158,12 +158,20 @@ public interface Appender extends Closeable {
     AppendingContext appending(int capacity);
 
     /**
-     * Requests the entries appended through this appender so far to be synced, and returns right away; like
-     * {@link Durability#requestSync(long) requestSync(index)} of the queue with the index of the last entry appended
-     * through this appender, or the last entry it saw when it caught up with other appenders, so that the entries
-     * before it are synced too.
+     * Returns the index of the last entry appended through this appender; entries appended earlier by other appenders,
+     * also with the same appender ID, are not counted.
      *
-     * @return the durable index, which may be lower than the index of the last entry appended through this appender
+     * @return the last appended index, {@link Index#NULL} if no entry was appended through this appender
+     * @throws IllegalStateException if the appender is closed
+     */
+    long lastAppendedIndex();
+
+    /**
+     * Requests the entries up to the {@linkplain #lastAppendedIndex() last appended index} to be synced, and returns
+     * right away; like {@link Durability#requestSync(long) requestSync(index)} of the queue with the last appended
+     * index, or with the last entry this appender saw when it caught up with other appenders if later.
+     *
+     * @return the durable index, which may be lower than the last appended index
      * @throws IllegalStateException if the appender or the queue is closed, the queue does not sync, or syncing was
      *                               {@linkplain SyncState#ABORTED aborted}
      * @throws UncheckedIOException  if a sync of the queue failed
@@ -172,14 +180,13 @@ public interface Appender extends Closeable {
     long requestSync();
 
     /**
-     * Requests the entries appended through this appender so far to be synced, and waits until they are, or until
-     * the given time elapsed; like {@link Durability#sync(long, long, TimeUnit) sync(index, maxWait, unit)} of the
+     * Requests the entries up to the {@linkplain #lastAppendedIndex() last appended index} to be synced, and waits
+     * until they are, or until the given time elapsed; like {@link Durability#sync(long, long, TimeUnit) sync(index, maxWait, unit)} of the
      * queue with the index of {@link #requestSync()}.
      *
      * @param maxWait the maximum time to wait
      * @param unit    the unit of the maximum time
-     * @return the durable index, lower than the index of the last entry appended through this appender if the time
-     *         elapsed first
+     * @return the durable index, lower than the last appended index if the time elapsed first
      * @throws IllegalStateException if the appender or the queue is closed, the queue does not sync, or syncing was
      *                               {@linkplain SyncState#ABORTED aborted}, also while waiting
      * @throws UncheckedIOException  if a sync of the queue failed, also while waiting
@@ -187,9 +194,25 @@ public interface Appender extends Closeable {
     long sync(long maxWait, TimeUnit unit);
 
     /**
+     * Returns true if all entries appended through this appender are synced, that is, the
+     * {@linkplain DurabilityStatus#durableIndex() durable index} is at or after the
+     * {@linkplain #lastAppendedIndex() last appended index}; also if none was appended. Allocation-free, for instance to busy spin until the entries are durable after {@link #requestSync()}:
+     * <pre>
+     * appender.requestSync();
+     * while (!appender.isSynced()) {
+     *     Thread.onSpinWait();
+     * }
+     * </pre>
+     *
+     * @return true if all entries appended through this appender are synced
+     * @throws IllegalStateException if the appender or the queue is closed
+     */
+    boolean isSynced();
+
+    /**
      * Returns the durability status of the queue: its durable index and sync state, for instance to busy spin until
-     * an entry is durable after {@link #requestSync()}. Allocation-free; the status is usable as long as the queue is
-     * open, also after this appender is closed.
+     * an entry is durable after {@link #requestSync()}. Allocation-free; the status is thread-safe, unlike this appender,
+     * and usable as long as the queue is open, also after this appender is closed.
      *
      * @return the durability status of the queue
      */

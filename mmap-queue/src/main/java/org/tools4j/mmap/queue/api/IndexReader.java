@@ -26,26 +26,57 @@ package org.tools4j.mmap.queue.api;
 import org.tools4j.mmap.core.base.Closeable;
 
 /**
- * API for reading and checking entry indices of a {@link Queue}.
+ * API for reading and checking entry indices of a {@link Queue}, the entries a reader can read: all committed entries,
+ * or the durable entries only if the reader is {@linkplain #durableOnly() durable only}. Also the
+ * {@linkplain DurabilityStatus durability status} of the queue, and its {@linkplain #lastCommittedIndex() last
+ * committed index}, for instance to compare it with the {@linkplain #durableIndex() durable index}.
  * <p>
  * Not thread-safe: an index reader is used and closed by one thread at a time, a thread taking it over only after a
  * happens-before edge with the previous one; see {@link Queue#close()} for closing it with its queue.
  */
-public interface IndexReader extends Closeable {
+public interface IndexReader extends DurabilityStatus, Closeable {
 
     /**
-     * Returns the index of the first entry in the queue, or {@link Index#NULL} if the queue is empty.  Note that
-     * if the queue is non-empty, the returns value will always be zero.
+     * Returns true if this reader reads durable entries only, those up to the {@linkplain #durableIndex() durable
+     * index}, as configured for {@linkplain org.tools4j.mmap.queue.config.ReaderConfig#durableOnly() entry readers};
+     * then the index methods of this reader see the durable entries only. Always false for an index reader
+     * {@linkplain Queue#createIndexReader() created} as such.
      *
-     * @return zero if the queue is non-empty, and {@link Index#NULL} otherwise
-     * @throws IllegalStateException if queue or this index reader is closed
+     * @return true if this reader reads durable entries only
+     */
+    boolean durableOnly();
+
+    /**
+     * Returns the index of the first entry, or {@link Index#NULL} if there is none; of the first durable entry if
+     * {@linkplain #durableOnly() durable only}.  Note that if there is an entry, the returned value will always be
+     * zero.
+     *
+     * @return zero if there is an entry, and {@link Index#NULL} otherwise
+     * @throws IllegalStateException if queue or this index reader is closed, or if durable only and the queue does
+     *                               not sync
      */
     default long firstIndex() {
         return hasEntry(Index.FIRST) ? Index.FIRST : Index.NULL;
     }
 
     /**
-     * Returns the index of the last entry in the queue, or {@link Index#NULL} if the queue is empty.
+     * Returns the index of the last entry this reader can read: the {@linkplain #durableIndex() durable index} if
+     * {@linkplain #durableOnly() durable only}, else the {@linkplain #lastCommittedIndex() last committed index}.
+     * <p>
+     * Note that consecutive calls may return different results if entries are appended or synced in the background.
+     * Note also that unless durable only, this is not an instant operation and the method should not be called from a
+     * latency sensitive context.
+     *
+     * @return a non-negative entry index of the last entry this reader can read, or {@link Index#NULL} if there is
+     *         none
+     * @throws IllegalStateException if queue or this index reader is closed, or if durable only and the queue does
+     *                               not sync
+     */
+    long lastIndex();
+
+    /**
+     * Returns the index of the last entry committed to the queue, durable or not; the same as {@link #lastIndex()}
+     * unless {@linkplain #durableOnly() durable only}.
      * <p>
      * Note that consecutive calls may return different results if entries are appended in the background.  Note also
      * that this is not an instant operation and the method should not be called from a latency sensitive context.
@@ -53,36 +84,42 @@ public interface IndexReader extends Closeable {
      * @return a non-negative entry index of the last entry in the queue, or {@link Index#NULL} if the queue is empty
      * @throws IllegalStateException if queue or this index reader is closed
      */
-    long lastIndex();
+    long lastCommittedIndex();
 
     /**
-     * Returns true if a valid entry exists at the specified index, and false otherwise.
+     * Returns true if an entry this reader can read exists at the specified index, and false otherwise; only a
+     * durable entry if {@linkplain #durableOnly() durable only}.
      *
      * @param index zero-based entry index
      * @return true if an entry is available at the given index, and false otherwise
-     * @throws IllegalStateException if queue or this index reader is closed
+     * @throws IllegalStateException if queue or this index reader is closed, or if durable only and the queue does
+     *                               not sync
      */
     boolean hasEntry(long index);
 
     /**
-     * Returns the number of entries in the queue, or zero if the queue is empty.
+     * Returns the number of entries this reader can read, or zero if there are none; the durable entries if
+     * {@linkplain #durableOnly() durable only}.
      * <p>
      * Note that consecutive calls may return different results if entries are appended in the background.  Note also
      * that this is not an instant operation and the method should not be called from a latency sensitive context.
      *
-     * @return the current number of entries in the queue
+     * @return the current number of entries this reader can read
      * @see #lastIndex()
-     * @throws IllegalStateException if queue or this index reader is closed
+     * @throws IllegalStateException if queue or this index reader is closed, or if durable only and the queue does
+     *                               not sync
      */
     default long size() {
         return 1 + lastIndex();//works also with NULL
     }
 
     /**
-     * Returns true if the queue is empty, and false otherwise.
+     * Returns true if there is no entry this reader can read, and false otherwise; no durable entry if
+     * {@linkplain #durableOnly() durable only}.
      *
-     * @return true if the queue contains no entries, and false otherwise
-     * @throws IllegalStateException if queue or this index reader is closed
+     * @return true if there is no entry this reader can read, and false otherwise
+     * @throws IllegalStateException if queue or this index reader is closed, or if durable only and the queue does
+     *                               not sync
      */
     default boolean isEmpty() {
         return !hasEntry(Index.FIRST);
@@ -90,7 +127,7 @@ public interface IndexReader extends Closeable {
 
     /**
      * Returns the durability status of the queue: its durable index and sync state. Allocation-free; the status is
-     * usable as long as the queue is open, also after this reader is closed.
+     * thread-safe, unlike this reader, and usable as long as the queue is open, also after this reader is closed.
      *
      * @return the durability status of the queue
      */

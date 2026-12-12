@@ -29,7 +29,6 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.idle.IdleMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
-import org.tools4j.mmap.queue.api.DurabilityStatus;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
@@ -53,7 +52,7 @@ import java.util.stream.Stream;
  * <p>
  * Each appender thread appends one entry or a batch of entries of {@value #ENTRY_LENGTH} bytes and then waits until
  * they are durable, either through {@code sync(..)}, which waits with a back-off, or by requesting the sync and busy
- * spinning on the {@linkplain DurabilityStatus#durableIndex() durable index}. Scenarios: the syncer runtime idling
+ * spinning on {@link Appender#isSynced()}. Scenarios: the syncer runtime idling
  * with back-off (the default) and busy spinning, one or two appenders, single entries and batches. The queue syncs
  * on request only and lives in the module's build directory rather than a temporary directory, which is tmpfs on
  * some Linux distributions, where syncing is meaningless.
@@ -154,10 +153,9 @@ class SyncLatencyPerf {
         }
         final long start = System.nanoTime();
         if (spin) {
-            final DurabilityStatus status = appender.durability();
             appender.requestSync();
             final long deadline = start + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
-            while (status.durableIndex() < last) {
+            while (!appender.isSynced()) {
                 if (System.nanoTime() - deadline > 0) {
                     throw new IllegalStateException("Not durable within " + TIMEOUT_SECONDS + " s");
                 }

@@ -25,19 +25,21 @@ package org.tools4j.mmap.queue.api;
 
 /**
  * The durability status of the entries of a queue: how far they are synced to disk, and whether syncing works. The
- * read-only part of {@link Durability}, obtained also from the queue elements, from {@code durability()} of
- * {@link Appender}, {@link Poller}, {@link EntryIterator}, {@link IndexReader} and {@link EntryReader}, so that parts of
- * a program given only those can read it.
+ * read-only part of {@link Durability}, also implemented by the queue elements {@link Appender}, {@link Poller},
+ * {@link EntryIterator}, {@link IndexReader} and {@link EntryReader}, so that parts of a program given only those can
+ * read it.
  * <p>
- * Thread-safe, and allocation-free, also for busy spinning on the {@linkplain #durableIndex() durable index}; usable
- * as long as the queue is open, also after the queue element it was obtained from is closed.
+ * Allocation-free, also for busy spinning on the {@linkplain #durableIndex() durable index}. The status returned by
+ * {@code durability()} of the queue or of a queue element is thread-safe and usable as long as the queue is open, also
+ * after the queue element it was obtained from is closed. A queue element itself follows its own contract: used by one
+ * thread at a time, and throwing once it is closed.
  */
 public interface DurabilityStatus {
     /**
      * Returns the durable index: the entries up to it are synced to disk.
      *
      * @return the durable index, {@link Index#NULL} if no entry is durable or the queue does not sync
-     * @throws IllegalStateException if the queue is closed
+     * @throws IllegalStateException if the queue is closed, or the queue element called is closed
      */
     long durableIndex();
 
@@ -47,7 +49,7 @@ public interface DurabilityStatus {
      * @return {@link SyncState#OFF OFF} if the queue does not sync, {@link SyncState#FAILED FAILED} if a sync failed,
      *         {@link SyncState#ABORTED ABORTED} if syncing of this queue instance was aborted after another error, and
      *         {@link SyncState#OK OK} otherwise
-     * @throws IllegalStateException if the queue is closed
+     * @throws IllegalStateException if the queue is closed, or the queue element called is closed
      */
     SyncState syncState();
 }

@@ -39,6 +39,7 @@ import static org.tools4j.mmap.queue.impl.ReaderConfigDefaults.POLLER_CONFIG_DEF
 
 public class ReaderConfiguratorImpl implements ReaderConfigurator {
     private final ReaderConfig defaults;
+    private Boolean durableOnly;
     private MappingStrategyConfig headerMappingStrategy;
     private MappingStrategyConfig payloadMappingStrategy;
     private int maxOpenHeaderFiles;
@@ -67,10 +68,25 @@ public class ReaderConfiguratorImpl implements ReaderConfigurator {
 
     @Override
     public ReaderConfigurator reset() {
+        durableOnly = null;
         headerMappingStrategy = null;
         payloadMappingStrategy = null;
         maxOpenHeaderFiles = 0;
         maxOpenPayloadFiles = 0;
+        return this;
+    }
+
+    @Override
+    public boolean durableOnly() {
+        if (durableOnly == null) {
+            durableOnly = defaults.durableOnly();
+        }
+        return durableOnly;
+    }
+
+    @Override
+    public ReaderConfigurator durableOnly(final boolean durableOnly) {
+        this.durableOnly = durableOnly;
         return this;
     }
 
@@ -200,6 +216,7 @@ public class ReaderConfiguratorImpl implements ReaderConfigurator {
     public String toString() {
         return "ReaderConfiguratorImpl" +
                 ":defaults=" + defaults.getClass().getSimpleName() +
+                "|durableOnly=" + durableOnly +
                 "|headerMappingStrategy=" + headerMappingStrategy +
                 "|payloadMappingStrategy=" + payloadMappingStrategy +
                 "|maxOpenHeaderFiles=" + maxOpenHeaderFiles +

@@ -33,6 +33,7 @@ import org.tools4j.mmap.queue.api.DurabilityStatus;
 import org.tools4j.mmap.queue.api.EntryHandler;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.Poller;
+import org.tools4j.mmap.queue.api.SyncState;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.queue.impl.Exceptions.invalidIndexException;
@@ -44,7 +45,7 @@ final class PollerImpl implements Poller, Describable {
     private final String queueName;
     private final ReaderMappings mappings;
     private final Runnable onClose;
-    private final DurabilityStatus durability;
+    private final DurableLimit durableLimit;
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
     private long nextIndex;
@@ -57,14 +58,14 @@ final class PollerImpl implements Poller, Describable {
     private final EntryHeaderFlyweight entryHeader = new EntryHeaderFlyweight();
 
     PollerImpl(final String queueName, final ReaderMappings mappings, final Runnable onClose,
-               final DurabilityStatus durability,
+               final DurableLimit durableLimit,
                final LifecycleListener lifecycleListener,
                final ErrorListener errorListener) {
         try {
             this.queueName = requireNonNull(queueName);
             this.mappings = requireNonNull(mappings);
             this.onClose = requireNonNull(onClose);
-            this.durability = requireNonNull(durability);
+            this.durableLimit = requireNonNull(durableLimit);
             this.lifecycleListener = requireNonNull(lifecycleListener);
             this.errorListener = requireNonNull(errorListener);
             this.nextIndex = Index.FIRST;
@@ -180,7 +181,7 @@ final class PollerImpl implements Poller, Describable {
             return opened ? PENDING_NEXT : PENDING_OPEN;
         }
         opened = true;
-        final long header = headerMapping.buffer().getLongAcquire(0);
+        final long header = durableLimit.covers(index) ? headerMapping.buffer().getLongAcquire(0) : NULL_HEADER;
         if (header == NULL_HEADER) {
             final long next = nextIndex;
             if (next > Index.MAX && inc > 0) {
@@ -200,8 +201,25 @@ final class PollerImpl implements Poller, Describable {
     }
 
     @Override
+    public boolean durableOnly() {
+        return durableLimit.durableOnly();
+    }
+
+    @Override
+    public long durableIndex() {
+        checkNotClosed();
+        return durableLimit.durability().durableIndex();
+    }
+
+    @Override
+    public SyncState syncState() {
+        checkNotClosed();
+        return durableLimit.durability().syncState();
+    }
+
+    @Override
     public DurabilityStatus durability() {
-        return durability;
+        return durableLimit.durability();
     }
 
     @Override

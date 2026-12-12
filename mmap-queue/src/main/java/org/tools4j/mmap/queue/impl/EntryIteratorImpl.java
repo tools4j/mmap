@@ -34,6 +34,7 @@ import org.tools4j.mmap.queue.api.EntryIterator;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.IterableContext;
 import org.tools4j.mmap.queue.api.IterationMode;
+import org.tools4j.mmap.queue.api.SyncState;
 
 import java.util.Iterator;
 import java.util.NoSuchElementException;
@@ -48,18 +49,18 @@ final class EntryIteratorImpl implements EntryIterator, Describable {
     private final String queueName;
     private final ReaderMappings mappings;
     private final Runnable onClose;
-    private final DurabilityStatus durability;
+    private final DurableLimit durableLimit;
     private final LifecycleListener lifecycleListener;
     private final IterableContextImpl context;
 
     EntryIteratorImpl(final String queueName, final ReaderMappings mappings, final Runnable onClose,
-                      final DurabilityStatus durability,
+                      final DurableLimit durableLimit,
                       final LifecycleListener lifecycleListener) {
         try {
             this.queueName = requireNonNull(queueName);
             this.mappings = requireNonNull(mappings);
             this.onClose = requireNonNull(onClose);
-            this.durability = requireNonNull(durability);
+            this.durableLimit = requireNonNull(durableLimit);
             this.lifecycleListener = requireNonNull(lifecycleListener);
             this.context = new IterableContextImpl(this);
         } catch (final Throwable t) {
@@ -91,8 +92,25 @@ final class EntryIteratorImpl implements EntryIterator, Describable {
     }
 
     @Override
+    public boolean durableOnly() {
+        return durableLimit.durableOnly();
+    }
+
+    @Override
+    public long durableIndex() {
+        checkNotClosed();
+        return durableLimit.durability().durableIndex();
+    }
+
+    @Override
+    public SyncState syncState() {
+        checkNotClosed();
+        return durableLimit.durability().syncState();
+    }
+
+    @Override
     public DurabilityStatus durability() {
-        return durability;
+        return durableLimit.durability();
     }
 
     @Override
@@ -161,8 +179,14 @@ final class EntryIteratorImpl implements EntryIterator, Describable {
                 throw invalidIndexException(iterator.iteratorName(), index);
             }
             final DynamicMapping header = mappings.header();
-            final long lastIndex = header != null ?
-                    Headers.binarySearchLastIndex(header, Math.max(maxIndex, Index.FIRST)) : Index.NULL;
+            final long lastIndex;
+            if (header == null) {
+                lastIndex = Index.NULL;
+            } else if (iterator.durableLimit.durableOnly()) {
+                lastIndex = iterator.durableLimit.durableIndex();
+            } else {
+                lastIndex = Headers.binarySearchLastIndex(header, Math.max(maxIndex, Index.FIRST));
+            }
             return lastIndex != Index.NULL ? (index == Index.LAST ? lastIndex : lastIndex + 1) : Index.FIRST;
         }
 
@@ -224,7 +248,8 @@ final class EntryIteratorImpl implements EntryIterator, Describable {
                 return true;
             }
             final DynamicMapping header = mappings.header();
-            hdr = header != null ? Headers.moveAndGetHeader(header, next) : NULL_HEADER;
+            hdr = header != null && iterator.durableLimit.covers(next) ? Headers.moveAndGetHeader(header, next) :
+                    NULL_HEADER;
             if (hdr != NULL_HEADER) {
                 updateMaxIndex(next);
                 nextHeader = hdr;

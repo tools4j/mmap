@@ -44,6 +44,7 @@ import org.tools4j.mmap.queue.config.IndexReaderConfig;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.ReaderConfig;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -86,28 +87,35 @@ public final class QueueImpl implements Queue, Describable {
         final Supplier<QueueConfig> effectiveConfigSupplier = this::effectiveConfig;
         this.durability = new DurabilityImpl(files, openMode.accessMode(), config.durabilityConfig(),
                 effectiveConfigSupplier, lifecycleListener, errorListener);
-        this.pollerFactory = factory((pollerConfig, onClose) -> new PollerImpl(
-                queueNameIfNotClosed(),
-                ReaderMappings.create(files, openMode, effectiveConfigSupplier, pollerConfig),
-                onClose,
-                durability,
-                lifecycleListener,
-                errorListener
-        ));
-        this.entryReaderFactory = factory((readerConfig, onClose) -> new EntryReaderImpl(
-                queueNameIfNotClosed(),
-                ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
-                onClose,
-                durability,
-                lifecycleListener
-        ));
-        this.entryIteratorFactory = factory((readerConfig, onClose) -> new EntryIteratorImpl(
-                queueNameIfNotClosed(),
-                ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
-                onClose,
-                durability,
-                lifecycleListener
-        ));
+        //NOTE: the durable limit is created before the mappings, so that a durable-only reader rejected leaks none
+        this.pollerFactory = factory((pollerConfig, onClose) -> {
+            final DurableLimit durableLimit = durableLimit(pollerConfig);
+            return new PollerImpl(
+                    queueNameIfNotClosed(),
+                    ReaderMappings.create(files, openMode, effectiveConfigSupplier, pollerConfig),
+                    onClose,
+                    durableLimit,
+                    lifecycleListener,
+                    errorListener);
+        });
+        this.entryReaderFactory = factory((readerConfig, onClose) -> {
+            final DurableLimit durableLimit = durableLimit(readerConfig);
+            return new EntryReaderImpl(
+                    queueNameIfNotClosed(),
+                    ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
+                    onClose,
+                    durableLimit,
+                    lifecycleListener);
+        });
+        this.entryIteratorFactory = factory((readerConfig, onClose) -> {
+            final DurableLimit durableLimit = durableLimit(readerConfig);
+            return new EntryIteratorImpl(
+                    queueNameIfNotClosed(),
+                    ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
+                    onClose,
+                    durableLimit,
+                    lifecycleListener);
+        });
         this.indexReaderFactory = factory((indReaderConfig, onClose) -> new IndexReaderImpl(
                 queueNameIfNotClosed(),
                 ReaderMappings.create(files, openMode, effectiveConfigSupplier, indReaderConfig),
@@ -207,6 +215,22 @@ public final class QueueImpl implements Queue, Describable {
     @Override
     public Durability durability() {
         return durability;
+    }
+
+    /**
+     * Returns the durable limit of a new reader, allocated once per reader; rejects a durable-only reader if the queue
+     * exists and does not sync, else a reader of a queue that does not exist yet fails once it reads past the limit
+     */
+    private DurableLimit durableLimit(final ReaderConfig readerConfig) {
+        final boolean durableOnly = readerConfig.durableOnly();
+        if (durableOnly) {
+            final QueueConfig current = effectiveConfig();
+            if (current != null && current.syncMode() != SyncMode.ON) {
+                throw new IllegalStateException("Durable-only reader for queue " + queueNameIfNotClosed() +
+                        ", which does not sync");
+            }
+        }
+        return new DurableLimit(durability, durableOnly);
     }
 
     private QueueConfig effectiveConfig() {

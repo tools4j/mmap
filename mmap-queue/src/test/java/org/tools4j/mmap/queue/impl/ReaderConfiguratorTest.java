@@ -35,8 +35,10 @@ import org.tools4j.mmap.queue.config.ReaderConfigurator;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.tools4j.mmap.queue.impl.AppenderConfiguratorTest.STRATEGY_A;
 import static org.tools4j.mmap.queue.impl.AppenderConfiguratorTest.STRATEGY_B;
 import static org.tools4j.mmap.queue.impl.AppenderConfiguratorTest.assertMappingStrategy;
@@ -53,18 +55,21 @@ class ReaderConfiguratorTest {
     enum Kind {
         POLLER(ReaderConfig::configurePoller, ReaderConfig::getDefaultPollerConfig, POLLER_CONFIG_DEFAULTS,
                 new ReaderConfigImpl(
+                        QueueConfigurations.defaultPollerDurableOnly(),
                         QueueConfigurations.defaultPollerHeaderMappingStrategy(),
                         QueueConfigurations.defaultPollerPayloadMappingStrategy(),
                         QueueConfigurations.defaultMaxOpenPollerHeaderFiles(),
                         QueueConfigurations.defaultMaxOpenPollerPayloadFiles())),
         ENTRY_READER(ReaderConfig::configureEntryReader, ReaderConfig::getDefaultEntryReaderConfig,
                 ENTRY_READER_CONFIG_DEFAULTS, new ReaderConfigImpl(
+                        QueueConfigurations.defaultEntryReaderDurableOnly(),
                         QueueConfigurations.defaultEntryReaderHeaderMappingStrategy(),
                         QueueConfigurations.defaultEntryReaderPayloadMappingStrategy(),
                         QueueConfigurations.defaultMaxOpenEntryReaderHeaderFiles(),
                         QueueConfigurations.defaultMaxOpenEntryReaderPayloadFiles())),
         ENTRY_ITERATOR(ReaderConfig::configureEntryIterator, ReaderConfig::getDefaultEntryIteratorConfig,
                 ENTRY_ITERATOR_CONFIG_DEFAULTS, new ReaderConfigImpl(
+                        QueueConfigurations.defaultEntryIteratorDurableOnly(),
                         QueueConfigurations.defaultEntryIteratorHeaderMappingStrategy(),
                         QueueConfigurations.defaultEntryIteratorPayloadMappingStrategy(),
                         QueueConfigurations.defaultMaxOpenEntryIteratorHeaderFiles(),
@@ -86,9 +91,14 @@ class ReaderConfiguratorTest {
         }
     }
 
-    /** Defaults returning the "unset" sentinel for every value, which is invalid */
+    /** Defaults returning the "unset" sentinel for every value but the durable-only flag, which is invalid */
     private static ReaderConfig unsetDefaults() {
         return new ReaderConfig() {
+            @Override
+            public boolean durableOnly() {
+                return false;
+            }
+
             @Override
             public MappingStrategyConfig headerMappingStrategy() {
                 return null;
@@ -117,7 +127,7 @@ class ReaderConfiguratorTest {
     }
 
     private static ReaderConfig customDefaults() {
-        return new ReaderConfigImpl(STRATEGY_A, STRATEGY_B, 5, 6);
+        return new ReaderConfigImpl(true, STRATEGY_A, STRATEGY_B, 5, 6);
     }
 
     @ParameterizedTest
@@ -138,7 +148,7 @@ class ReaderConfiguratorTest {
         assertThrows(IllegalStateException.class, config::toImmutableReaderConfig);
 
         config.mappingStrategy(STRATEGY_A).maxOpenHeaderFiles(1).maxOpenPayloadFiles(2);
-        assertEquals(new ReaderConfigImpl(STRATEGY_A, STRATEGY_A, 1, 2), config.toImmutableReaderConfig());
+        assertEquals(new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_A, 1, 2), config.toImmutableReaderConfig());
     }
 
     @Test
@@ -150,11 +160,12 @@ class ReaderConfiguratorTest {
     @EnumSource(Kind.class)
     void explicitValuesOverrideDefaultsUntilReset(final Kind kind) {
         final ReaderConfigurator config = kind.configurator.get()
+                .durableOnly(true)
                 .headerMappingStrategy(STRATEGY_B)
                 .payloadMappingStrategy(STRATEGY_A)
                 .maxOpenHeaderFiles(7)
                 .maxOpenPayloadFiles(8);
-        assertEquals(new ReaderConfigImpl(STRATEGY_B, STRATEGY_A, 7, 8), config.toImmutableReaderConfig());
+        assertEquals(new ReaderConfigImpl(true, STRATEGY_B, STRATEGY_A, 7, 8), config.toImmutableReaderConfig());
         config.reset();
         assertEquals(kind.expected, config.toImmutableReaderConfig());
     }
@@ -168,6 +179,27 @@ class ReaderConfiguratorTest {
         assertEquals(6, config.maxOpenPayloadFiles());
         assertThrows(IllegalArgumentException.class, () -> config.maxOpenHeaderFiles(-1));
         assertThrows(IllegalArgumentException.class, () -> config.maxOpenPayloadFiles(-1));
+    }
+
+    @Test
+    void durableOnlyPropertiesAreReadPerReaderKind() {
+        try {
+            System.setProperty(QueueConfigurations.POLLER_DURABLE_ONLY_PROPERTY, "true");
+            assertTrue(POLLER_CONFIG_DEFAULTS.durableOnly());
+            assertFalse(ENTRY_READER_CONFIG_DEFAULTS.durableOnly());
+            assertFalse(ENTRY_ITERATOR_CONFIG_DEFAULTS.durableOnly());
+            System.setProperty(QueueConfigurations.ENTRY_READER_DURABLE_ONLY_PROPERTY, "true");
+            assertTrue(ENTRY_READER_CONFIG_DEFAULTS.durableOnly());
+            assertFalse(ENTRY_ITERATOR_CONFIG_DEFAULTS.durableOnly());
+            System.setProperty(QueueConfigurations.ENTRY_ITERATOR_DURABLE_ONLY_PROPERTY, "true");
+            assertTrue(ENTRY_ITERATOR_CONFIG_DEFAULTS.durableOnly());
+            assertTrue(ReaderConfig.configureEntryIterator().durableOnly());
+            assertFalse(ReaderConfig.configureEntryIterator().durableOnly(false).durableOnly());
+        } finally {
+            System.clearProperty(QueueConfigurations.POLLER_DURABLE_ONLY_PROPERTY);
+            System.clearProperty(QueueConfigurations.ENTRY_READER_DURABLE_ONLY_PROPERTY);
+            System.clearProperty(QueueConfigurations.ENTRY_ITERATOR_DURABLE_ONLY_PROPERTY);
+        }
     }
 
     @Test
@@ -206,8 +238,8 @@ class ReaderConfiguratorTest {
         config.mappingStrategy(STRATEGY_B).maxOpenHeaderFiles(9);
         assertEquals(customDefaults(), immutable);
         assertSame(immutable, immutable.toImmutableReaderConfig());
-        assertThrows(NullPointerException.class, () -> new ReaderConfigImpl(null, STRATEGY_A, 1, 1));
-        assertThrows(NullPointerException.class, () -> new ReaderConfigImpl(STRATEGY_A, null, 1, 1));
+        assertThrows(NullPointerException.class, () -> new ReaderConfigImpl(false, null, STRATEGY_A, 1, 1));
+        assertThrows(NullPointerException.class, () -> new ReaderConfigImpl(false, STRATEGY_A, null, 1, 1));
         assertThrows(NullPointerException.class, () -> ReaderConfigurator.configure(null));
     }
 }

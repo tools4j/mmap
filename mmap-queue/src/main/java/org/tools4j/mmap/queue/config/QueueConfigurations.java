@@ -334,6 +334,37 @@ public enum QueueConfigurations {
     public static final int MAX_OPEN_ENTRY_ITERATOR_PAYLOAD_FILES_DEFAULT = MAX_OPEN_FILES_DEFAULT;
 
     /**
+     * Name of the system property to override the default {@linkplain ReaderConfig#durableOnly() durable-only flag}
+     * of pollers.
+     */
+    public static final String POLLER_DURABLE_ONLY_PROPERTY = "mmap.queue.pollerDurableOnly";
+    /**
+     * The default {@linkplain ReaderConfig#durableOnly() durable-only flag} of pollers, used if system property
+     * {@value #POLLER_DURABLE_ONLY_PROPERTY} is not set.
+     */
+    public static final boolean POLLER_DURABLE_ONLY_DEFAULT = false;
+    /**
+     * Name of the system property to override the default {@linkplain ReaderConfig#durableOnly() durable-only flag}
+     * of entry readers.
+     */
+    public static final String ENTRY_READER_DURABLE_ONLY_PROPERTY = "mmap.queue.entryReaderDurableOnly";
+    /**
+     * The default {@linkplain ReaderConfig#durableOnly() durable-only flag} of entry readers, used if system property
+     * {@value #ENTRY_READER_DURABLE_ONLY_PROPERTY} is not set.
+     */
+    public static final boolean ENTRY_READER_DURABLE_ONLY_DEFAULT = false;
+    /**
+     * Name of the system property to override the default {@linkplain ReaderConfig#durableOnly() durable-only flag}
+     * of entry iterators.
+     */
+    public static final String ENTRY_ITERATOR_DURABLE_ONLY_PROPERTY = "mmap.queue.entryIteratorDurableOnly";
+    /**
+     * The default {@linkplain ReaderConfig#durableOnly() durable-only flag} of entry iterators, used if system property
+     * {@value #ENTRY_ITERATOR_DURABLE_ONLY_PROPERTY} is not set.
+     */
+    public static final boolean ENTRY_ITERATOR_DURABLE_ONLY_DEFAULT = false;
+
+    /**
      * Name of the system property to override the default
      * {@linkplain IndexReaderConfig#maxOpenHeaderFiles() maximum number of open header files} of index readers.
      */
@@ -919,6 +950,36 @@ public enum QueueConfigurations {
      */
     public static int defaultMaxOpenEntryIteratorPayloadFiles() {
         return intProperty(MAX_OPEN_ENTRY_ITERATOR_PAYLOAD_FILES_PROPERTY, MappingValidations::validateMaxOpenFiles, MAX_OPEN_ENTRY_ITERATOR_PAYLOAD_FILES_DEFAULT);
+    }
+
+    /**
+     * Returns the default {@linkplain ReaderConfig#durableOnly() durable-only flag} of pollers.
+     *
+     * @return the value of system property {@value #POLLER_DURABLE_ONLY_PROPERTY} if set, and
+     *         {@link #POLLER_DURABLE_ONLY_DEFAULT} otherwise
+     */
+    public static boolean defaultPollerDurableOnly() {
+        return booleanProperty(POLLER_DURABLE_ONLY_PROPERTY, POLLER_DURABLE_ONLY_DEFAULT);
+    }
+
+    /**
+     * Returns the default {@linkplain ReaderConfig#durableOnly() durable-only flag} of entry readers.
+     *
+     * @return the value of system property {@value #ENTRY_READER_DURABLE_ONLY_PROPERTY} if set, and
+     *         {@link #ENTRY_READER_DURABLE_ONLY_DEFAULT} otherwise
+     */
+    public static boolean defaultEntryReaderDurableOnly() {
+        return booleanProperty(ENTRY_READER_DURABLE_ONLY_PROPERTY, ENTRY_READER_DURABLE_ONLY_DEFAULT);
+    }
+
+    /**
+     * Returns the default {@linkplain ReaderConfig#durableOnly() durable-only flag} of entry iterators.
+     *
+     * @return the value of system property {@value #ENTRY_ITERATOR_DURABLE_ONLY_PROPERTY} if set, and
+     *         {@link #ENTRY_ITERATOR_DURABLE_ONLY_DEFAULT} otherwise
+     */
+    public static boolean defaultEntryIteratorDurableOnly() {
+        return booleanProperty(ENTRY_ITERATOR_DURABLE_ONLY_PROPERTY, ENTRY_ITERATOR_DURABLE_ONLY_DEFAULT);
     }
 
     // INDEX_READER
