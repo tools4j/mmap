@@ -84,6 +84,8 @@ class QueueSyncerTest {
     private static final int STEPS_BEHIND = (int) (QueueSyncer.BEHIND_NANOS / STEP_NANOS);
     private static final String FALLS_BEHIND = "Syncing falls behind";
     private static final String LAGS_BEHIND = "Syncing lags behind";
+    private static final String STALLED = "Syncing stalled";
+    private static final long MAX_SYNC_ROUND_TIME_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
     private static final long MAX_SYNC_LAG_NANOS = TimeUnit.SECONDS.toNanos(2);
     private static final int STEPS_TO_MAX_LAG = (int) (MAX_SYNC_LAG_NANOS / STEP_NANOS);
     /** The entries synced per second, one round per step */
@@ -91,6 +93,8 @@ class QueueSyncerTest {
     private static final String CAUGHT_UP = "Syncing caught up: all committed entries are synced";
     private final List<String> warnings = new ArrayList<>();
     private long nanos;
+    /** The time each reading of the clock of a stalling syncer advances it, so that a round takes this long */
+    private long tickNanos;
     private final ErrorListener warningRecorder = new ErrorListener() {
         @Override
         public void onWarning(final Describable source, final CharSequence message) {
@@ -107,12 +111,17 @@ class QueueSyncerTest {
     }
 
     private QueueSyncer laggingSyncer(final long maxSyncLagNanos) {
-        return new QueueSyncer(new QueueFiles(dir()), CONFIG, maxSyncLagNanos, warningRecorder, ROUND_LIMIT,
+        return new QueueSyncer(new QueueFiles(dir()), CONFIG, maxSyncLagNanos, 0, warningRecorder, ROUND_LIMIT,
                 () -> nanos);
     }
 
+    private QueueSyncer stallingSyncer(final long maxSyncRoundTimeNanos) {
+        return new QueueSyncer(new QueueFiles(dir()), CONFIG, 0, maxSyncRoundTimeNanos, warningRecorder,
+                ROUND_LIMIT, () -> nanos += tickNanos);
+    }
+
     private QueueSyncer syncer(final QueueConfig config, final long roundLimit) {
-        return new QueueSyncer(new QueueFiles(dir()), config, 0, warningRecorder, roundLimit, () -> nanos);
+        return new QueueSyncer(new QueueFiles(dir()), config, 0, 0, warningRecorder, roundLimit, () -> nanos);
     }
 
     @Test
@@ -187,8 +196,8 @@ class QueueSyncerTest {
             busy(appender, syncer, 1, ENTRIES_PER_ROUND + 1);
             //40 entries appended and 30 synced per second, 16 bytes each, 55 entries not synced
             assertEquals(List.of("Syncing falls behind: for 5 s, entries were appended at about 640 bytes/s and " +
-                    "synced at about 480 bytes/s, about 880 bytes are not synced; the disk syncs slower than entries " +
-                    "are appended"), warnings);
+                    "synced at about 480 bytes/s; 55 entries (about 880 bytes) are not synced; the disk syncs slower " +
+                    "than entries are appended"), warnings);
             busy(appender, syncer, 2 * STEPS_BEHIND, ENTRIES_PER_ROUND + 1);
             assertEquals(1, warnings.size(), "warned once while behind");
             catchUp(syncer);
@@ -287,7 +296,7 @@ class QueueSyncerTest {
             assertEquals(List.of(), warnings, "not longer than the max sync lag");
             busy(appender, syncer, 1, 0);
             //90 entries of 16 bytes, 30 synced per second
-            assertEquals(List.of("Syncing lags behind: the backlog of 2 s ago, about 1440 bytes, is not synced yet; " +
+            assertEquals(List.of("Syncing lags behind: the backlog of 2 s ago, 90 entries (about 1440 bytes), is not synced yet; " +
                     "at about 480 bytes/s it takes about 3 s, longer than the max sync lag of 2 s; the disk syncs the " +
                     "appended entries too slowly"), warnings);
             busy(appender, syncer, ENTRIES_PER_SECOND / ENTRIES_PER_ROUND - STEPS_TO_MAX_LAG - 3, 0);
@@ -403,7 +412,68 @@ class QueueSyncerTest {
     /** Returns the warnings without the details of falling behind */
     private List<String> kinds() {
         return warnings.stream().map(warning -> warning.startsWith(FALLS_BEHIND) ? FALLS_BEHIND :
-                warning.startsWith(LAGS_BEHIND) ? LAGS_BEHIND : warning).toList();
+                warning.startsWith(LAGS_BEHIND) ? LAGS_BEHIND :
+                        warning.startsWith(STALLED) ? STALLED : warning).toList();
+    }
+
+    @Test
+    void warnsWhenARoundTakesLongerThanTheMaxSyncRoundTimeAndWhenCaughtUp() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = stallingSyncer(MAX_SYNC_ROUND_TIME_NANOS)) {
+            append(appender, 2);
+            tickNanos = MAX_SYNC_ROUND_TIME_NANOS;
+            assertFalse(syncer.sync());
+            assertEquals(List.of(), warnings, "not longer than the max sync round time");
+            append(appender, 2);
+            tickNanos = TimeUnit.MILLISECONDS.toNanos(300);
+            assertFalse(syncer.sync());
+            //2 entries of 16 bytes
+            assertEquals(List.of("Syncing stalled: a sync round of 2 entries (about 32 bytes) took 300 ms, longer " +
+                    "than the max sync round time of 200 ms; the disk or file system stalled or syncs slowly"),
+                    warnings);
+            append(appender, 1);
+            tickNanos = 0;
+            assertFalse(syncer.sync());
+            assertEquals(List.of(STALLED, CAUGHT_UP), kinds());
+        }
+    }
+
+    @Test
+    void warnsOfStalledRoundsAtMostOncePerQuietPeriodCountingTheTimesNotWarned() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = stallingSyncer(MAX_SYNC_ROUND_TIME_NANOS)) {
+            stallAndRecover(appender, syncer);
+            stallAndRecover(appender, syncer);
+            assertEquals(List.of(STALLED, CAUGHT_UP), kinds(), "not warned within the quiet period");
+            nanos += QueueSyncer.WARNING_QUIET_PERIOD_NANOS;
+            stallAndRecover(appender, syncer);
+            assertEquals(List.of(STALLED, CAUGHT_UP, STALLED, CAUGHT_UP), kinds());
+            assertEquals("Syncing stalled: a sync round of 1 entry took 1 s, longer than the max sync round time of " +
+                    "200 ms; the disk or file system stalled or syncs slowly (stalled 1 more time since the last " +
+                    "warning)", warnings.get(2), "without bytes per entry, unknown in rounds of one entry");
+        }
+    }
+
+    @Test
+    void doesNotWarnOfStalledRoundsWithoutMaxSyncRoundTime() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = stallingSyncer(0)) {
+            stallAndRecover(appender, syncer);
+            assertEquals(List.of(), warnings);
+        }
+    }
+
+    /** Syncs a round taking 1 s, longer than the max sync round time, then one taking no time */
+    private void stallAndRecover(final Appender appender, final QueueSyncer syncer) {
+        append(appender, 1);
+        tickNanos = TimeUnit.SECONDS.toNanos(1);
+        assertFalse(syncer.sync());
+        append(appender, 1);
+        tickNanos = 0;
+        assertFalse(syncer.sync());
     }
 
     @Test

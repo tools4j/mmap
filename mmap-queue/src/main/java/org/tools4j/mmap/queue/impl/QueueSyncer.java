@@ -71,7 +71,9 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConf
  * averages over the rounds of the busy period, and the backlog grew meanwhile. At most one such warning per quiet
  * period, the next one counting the times it fell behind without a warning in between. It also warns when syncing lags
  * behind while busy: when the entries committed at the start of a batch are not synced after the max sync lag, stating
- * the time they take, projected from the progress of the batch so far; at most once per quiet period likewise.
+ * the time they take, projected from the progress of the batch so far; at most once per quiet period likewise. And
+ * it warns when a single round stalled, taking longer than the max sync round time, after the round; also at most
+ * once per quiet period.
  * <p>
  * Allocates mappings when it first syncs the header and the payload of an appender, and when a round reaches a rolled
  * file, which is opened then, and nothing in other rounds; the warning message is built in a string builder allocated
@@ -102,19 +104,23 @@ final class QueueSyncer implements Closeable, Describable {
      * @param config        the configuration of the queue, with its layout and the lifecycle listener of the sync file
      * @param maxSyncLagNanos the max sync lag, see {@link org.tools4j.mmap.queue.config.DurabilityConfig#maxSyncLagNanos()},
      *                        zero to not warn of lagging behind
+     * @param maxSyncRoundTimeNanos the max sync round time, see
+     *                              {@link org.tools4j.mmap.queue.config.DurabilityConfig#maxSyncRoundTimeNanos()}, zero
+     *                              to not warn of stalled rounds
      * @param errorListener the listener warned when syncing falls or lags behind, also the error listener of the sync
      *                      file
      */
     QueueSyncer(final QueueFiles files, final QueueConfig config, final long maxSyncLagNanos,
-                final ErrorListener errorListener) {
-        this(files, config, maxSyncLagNanos, errorListener, ROUND_LIMIT, System::nanoTime);
+                final long maxSyncRoundTimeNanos, final ErrorListener errorListener) {
+        this(files, config, maxSyncLagNanos, maxSyncRoundTimeNanos, errorListener, ROUND_LIMIT, System::nanoTime);
     }
 
     QueueSyncer(final QueueFiles files, final QueueConfig config, final long maxSyncLagNanos,
-                final ErrorListener errorListener, final long roundLimit, final LongSupplier nanoClock) {
+                final long maxSyncRoundTimeNanos, final ErrorListener errorListener, final long roundLimit,
+                final LongSupplier nanoClock) {
         this.files = requireNonNull(files);
         this.round = new Round(roundLimit);
-        this.backlog = new Backlog(this, errorListener, nanoClock, maxSyncLagNanos);
+        this.backlog = new Backlog(this, errorListener, nanoClock, maxSyncLagNanos, maxSyncRoundTimeNanos);
         this.mappings = new SyncMappings(files, config);
         this.syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE, config.lifecycleListener(),
                 errorListener);
@@ -174,6 +180,7 @@ final class QueueSyncer implements Closeable, Describable {
         }
         syncFile.publish(scanned.lastIndex());
         durableIndex = scanned.lastIndex();
+        backlog.roundSynced(scanned);
         return scanned.capped();
     }
 
@@ -448,6 +455,9 @@ final class QueueSyncer implements Closeable, Describable {
      * after the max sync lag means lagging behind, checked in each round, also in the one ending the busy period. The
      * warning states the time the batch takes, projected from its progress: the elapsed time multiplied by the
      * entries of the batch over those synced so far.
+     * <p>
+     * Stalling: a round taking longer than the max sync round time, from its scan to publishing the durable index,
+     * checked after the round, as the round blocks the syncer while it runs.
      */
     private static final class Backlog {
         private static final long NONE = -1;
@@ -455,13 +465,16 @@ final class QueueSyncer implements Closeable, Describable {
         private final ErrorListener errorListener;
         private final LongSupplier nanoClock;
         private final long maxSyncLagNanos;
+        private final long maxSyncRoundTimeNanos;
         private final StringBuilder warning = new StringBuilder(256);
         private final Sample previous = new Sample();
         private final Batch batch = new Batch();
         private final Rates rates = new Rates();
         private final Alert fallingBehind;
         private final Alert laggingBehind;
+        private final Alert stalling;
         private long bytesPerEntry;
+        private long roundStartNanos;
         private long fasterSinceNanos = NONE;
         private long backlogWhenFaster;
         private boolean busyWarned;
@@ -469,19 +482,25 @@ final class QueueSyncer implements Closeable, Describable {
         Backlog(final Describable source,
                 final ErrorListener errorListener,
                 final LongSupplier nanoClock,
-                final long maxSyncLagNanos) {
+                final long maxSyncLagNanos,
+                final long maxSyncRoundTimeNanos) {
             this.source = source;
             this.errorListener = requireNonNull(errorListener);
             this.nanoClock = requireNonNull(nanoClock);
             this.maxSyncLagNanos = maxSyncLagNanos;
+            this.maxSyncRoundTimeNanos = maxSyncRoundTimeNanos;
             final long now = nanoClock.getAsLong();
             this.fallingBehind = new Alert(now);
             this.laggingBehind = new Alert(now);
+            this.stalling = new Alert(now);
         }
 
-        /** Counts a scanned round: capped, it updates the busy period, else it ends the busy period */
+        /**
+         * Counts a scanned round, starting its time: capped, it updates the busy period, else it ends the busy period
+         */
         void roundScanned(final Round scanned) {
             final long now = nanoClock.getAsLong();
+            roundStartNanos = now;
             final long durable = scanned.firstIndex() - 1;
             final long committed = scanned.lastCommittedIndex();
             if (!scanned.capped()) {
@@ -511,6 +530,29 @@ final class QueueSyncer implements Closeable, Describable {
                 appendingFaster(now, committed - durable);
             } else {
                 endFaster();
+            }
+        }
+
+        /** Checks the time of a synced round, from its scan to publishing the durable index, warning if it stalled */
+        void roundSynced(final Round synced) {
+            if (maxSyncRoundTimeNanos == 0) {
+                return;
+            }
+            final long now = nanoClock.getAsLong();
+            final long roundNanos = now - roundStartNanos;
+            if (roundNanos <= maxSyncRoundTimeNanos) {
+                stalling.ended();
+                return;
+            }
+            final int timesNotWarned = stalling.dueWarning(now);
+            if (timesNotWarned != Alert.NOT_DUE) {
+                final long bytes = synced.bytesPerEntry();
+                if (bytes > 0) {
+                    bytesPerEntry = bytes;
+                }
+                errorListener.onWarning(source, stalledMessage(roundNanos,
+                        synced.lastIndex() - synced.firstIndex() + 1, timesNotWarned));
+                busyWarned = true;
             }
         }
 
@@ -568,13 +610,13 @@ final class QueueSyncer implements Closeable, Describable {
             warning.append("Syncing falls behind: for ");
             appendDuration(behindNanos);
             warning.append(", entries were appended at about ");
-            appendAmount(rates.appendRate());
-            warning.append("/s and synced at about ");
-            appendAmount(rates.syncRate());
-            warning.append("/s, about ");
-            appendAmount(backlog);
+            appendRate(rates.appendRate());
+            warning.append(" and synced at about ");
+            appendRate(rates.syncRate());
+            warning.append("; ");
+            appendEntries(backlog);
             warning.append(" are not synced; the disk syncs slower than entries are appended");
-            appendTimesNotWarned("fell", timesNotWarned);
+            appendTimesNotWarned("fell behind", timesNotWarned);
             return warning;
         }
 
@@ -585,22 +627,35 @@ final class QueueSyncer implements Closeable, Describable {
             warning.setLength(0);
             warning.append("Syncing lags behind: the backlog of ");
             appendDuration(elapsedNanos);
-            warning.append(" ago, about ");
-            appendAmount(batch.entries());
+            warning.append(" ago, ");
+            appendEntries(batch.entries());
             warning.append(", is not synced yet; at about ");
-            appendAmount(syncRate);
-            warning.append("/s it takes about ");
+            appendRate(syncRate);
+            warning.append(" it takes about ");
             appendDuration(projectedNanos);
             warning.append(", longer than the max sync lag of ");
             appendDuration(maxSyncLagNanos);
             warning.append("; the disk syncs the appended entries too slowly");
-            appendTimesNotWarned("lagged", timesNotWarned);
+            appendTimesNotWarned("lagged behind", timesNotWarned);
+            return warning;
+        }
+
+        private CharSequence stalledMessage(final long roundNanos, final long entries, final int timesNotWarned) {
+            warning.setLength(0);
+            warning.append("Syncing stalled: a sync round of ");
+            appendEntries(entries);
+            warning.append(" took ");
+            appendDuration(roundNanos);
+            warning.append(", longer than the max sync round time of ");
+            appendDuration(maxSyncRoundTimeNanos);
+            warning.append("; the disk or file system stalled or syncs slowly");
+            appendTimesNotWarned("stalled", timesNotWarned);
             return warning;
         }
 
         private void appendTimesNotWarned(final String verb, final int timesNotWarned) {
             if (timesNotWarned > 0) {
-                warning.append(" (").append(verb).append(" behind ").append(timesNotWarned)
+                warning.append(" (").append(verb).append(' ').append(timesNotWarned)
                         .append(timesNotWarned == 1 ? " more time" : " more times")
                         .append(" since the last warning)");
             }
@@ -615,13 +670,30 @@ final class QueueSyncer implements Closeable, Describable {
             }
         }
 
-        /** Appends the given number of entries in bytes, or as entries if the bytes per entry are unknown */
-        private void appendAmount(final long entries) {
+        /**
+         * Appends the given number of entries, followed by their approximate size in parentheses if the bytes per entry
+         * are known
+         */
+        private void appendEntries(final long entries) {
+            warning.append(entries).append(entries == 1 ? " entry" : " entries");
+            if (bytesPerEntry > 0) {
+                warning.append(" (about ");
+                appendBytes(entries * bytesPerEntry);
+                warning.append(')');
+            }
+        }
+
+        /** Appends the given entries per second in bytes per second, or in entries if the bytes per entry are unknown */
+        private void appendRate(final long entriesPerSecond) {
             if (bytesPerEntry == 0) {
-                warning.append(entries).append(entries == 1 ? " entry" : " entries");
+                warning.append(entriesPerSecond).append(entriesPerSecond == 1 ? " entry/s" : " entries/s");
                 return;
             }
-            final long bytes = entries * bytesPerEntry;
+            appendBytes(entriesPerSecond * bytesPerEntry);
+            warning.append("/s");
+        }
+
+        private void appendBytes(final long bytes) {
             if (bytes >= 10L << 30) {
                 warning.append(bytes >> 30).append(" GB");
             } else if (bytes >= 10L << 20) {

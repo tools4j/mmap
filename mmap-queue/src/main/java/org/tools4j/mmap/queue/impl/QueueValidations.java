@@ -50,6 +50,13 @@ public enum QueueValidations {
         }
     }
 
+    public static void validateMaxSyncRoundTime(final long maxSyncRoundTimeNanos) {
+        if (maxSyncRoundTimeNanos < 0) {
+            throw new IllegalArgumentException("Max sync round time must not be negative but was " +
+                    maxSyncRoundTimeNanos + " nanoseconds");
+        }
+    }
+
     public static void validatePayloadOverlapSize(final int payloadOverlapSize) {
         if (payloadOverlapSize <= 0 || payloadOverlapSize % PAYLOAD_OVERLAP_SIZE_GRANULARITY != 0) {
             throw new IllegalArgumentException("Payload overlap size must be a positive multiple of " +

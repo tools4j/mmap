@@ -64,6 +64,17 @@ public interface DurabilityConfig {
     long maxSyncLagNanos();
 
     /**
+     * Returns the max sync round time: a single sync round taking longer stalled, which is reported to the error
+     * listener of the queue as a warning, at most once per minute, after the round. A round syncs the entries appended
+     * since the previous one, at most 64 MB of payload, which a disk usually syncs in milliseconds; rounds taking
+     * longer point to a disk or file system that stalls, or that is slow, while lagging behind is reported for the
+     * {@linkplain #maxSyncLagNanos() max sync lag}.
+     *
+     * @return the max sync round time in nanoseconds, or zero to not warn of stalled rounds
+     */
+    long maxSyncRoundTimeNanos();
+
+    /**
      * Returns the close timeout: the time closing the queue waits for the final sync of the entries appended through
      * it. The final sync runs during the first four fifths of the timeout, then it is abandoned after the current
      * round; timeouts are reported to the error listener of the queue, as entries may not be durable then.

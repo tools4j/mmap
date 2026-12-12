@@ -36,11 +36,13 @@ import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNano
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxSyncLagNanos;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxSyncRoundTimeNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncCloseTimeoutNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncIntervalNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncerRuntimeSupplier;
 import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxSyncLag;
+import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxSyncRoundTime;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateSyncInterval;
 
 public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
@@ -48,6 +50,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     private long syncIntervalNanos;
     private Supplier<? extends AsyncRuntime> syncerRuntimeSupplier;
     private long maxSyncLagNanos;
+    private long maxSyncRoundTimeNanos;
     private long closeTimeoutNanos;
 
     public DurabilityConfiguratorImpl() {
@@ -64,6 +67,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
         syncIntervalNanos = -1;
         syncerRuntimeSupplier = null;
         maxSyncLagNanos = -1;
+        maxSyncRoundTimeNanos = -1;
         closeTimeoutNanos = 0;
         return this;
     }
@@ -141,6 +145,25 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     }
 
     @Override
+    public long maxSyncRoundTimeNanos() {
+        if (maxSyncRoundTimeNanos < 0) {
+            maxSyncRoundTimeNanos = defaults.maxSyncRoundTimeNanos();
+        }
+        if (maxSyncRoundTimeNanos < 0) {
+            maxSyncRoundTimeNanos = defaultMaxSyncRoundTimeNanos();
+        }
+        return maxSyncRoundTimeNanos;
+    }
+
+    @Override
+    public DurabilityConfigurator maxSyncRoundTime(final long maxSyncRoundTime, final TimeUnit unit) {
+        final long nanos = unit.toNanos(maxSyncRoundTime);
+        validateMaxSyncRoundTime(nanos);
+        this.maxSyncRoundTimeNanos = nanos;
+        return this;
+    }
+
+    @Override
     public long closeTimeoutNanos() {
         if (closeTimeoutNanos <= 0) {
             closeTimeoutNanos = defaults.closeTimeoutNanos();
@@ -170,6 +193,8 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
                 ":syncInterval=" + (syncIntervalNanos < 0 ? "unset" : formatDurationNanos(syncIntervalNanos)) +
                 "|syncerRuntimeSupplier=" + syncerRuntimeSupplier +
                 "|maxSyncLag=" + (maxSyncLagNanos < 0 ? "unset" : formatDurationNanos(maxSyncLagNanos)) +
+                "|maxSyncRoundTime=" + (maxSyncRoundTimeNanos < 0 ? "unset" :
+                formatDurationNanos(maxSyncRoundTimeNanos)) +
                 "|closeTimeout=" + (closeTimeoutNanos <= 0 ? "unset" : formatDurationNanos(closeTimeoutNanos)) +
                 "|defaults=" + defaults;
     }

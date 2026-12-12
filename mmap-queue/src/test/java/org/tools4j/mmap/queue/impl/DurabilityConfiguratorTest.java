@@ -53,6 +53,7 @@ class DurabilityConfiguratorTest {
     void clearProperties() {
         System.clearProperty(QueueConfigurations.SYNC_INTERVAL_PROPERTY);
         System.clearProperty(QueueConfigurations.MAX_SYNC_LAG_PROPERTY);
+        System.clearProperty(QueueConfigurations.MAX_SYNC_ROUND_TIME_PROPERTY);
         System.clearProperty(QueueConfigurations.SYNC_CLOSE_TIMEOUT_PROPERTY);
         System.clearProperty(QueueConfigurations.SYNCER_RUNTIME_SHARING_POLICY_PROPERTY);
     }
@@ -76,6 +77,11 @@ class DurabilityConfiguratorTest {
             }
 
             @Override
+            public long maxSyncRoundTimeNanos() {
+                return -1;
+            }
+
+            @Override
             public long closeTimeoutNanos() {
                 return 0;
             }
@@ -88,7 +94,7 @@ class DurabilityConfiguratorTest {
     }
 
     private static DurabilityConfig customDefaults() {
-        return new DurabilityConfigImpl(5_000_000, RUNTIME_A, 7_000_000_000L, 3_000_000_000L);
+        return new DurabilityConfigImpl(5_000_000, RUNTIME_A, 7_000_000_000L, 300_000_000L, 3_000_000_000L);
     }
 
     @Test
@@ -97,6 +103,7 @@ class DurabilityConfiguratorTest {
         assertEquals(QueueConfigurations.SYNC_INTERVAL_DEFAULT, config.syncIntervalNanos());
         assertSame(SyncerRuntimes.syncerRuntimeSupplier(SharingPolicy.SHARED), config.syncerRuntimeSupplier());
         assertEquals(QueueConfigurations.MAX_SYNC_LAG_DEFAULT, config.maxSyncLagNanos());
+        assertEquals(QueueConfigurations.MAX_SYNC_ROUND_TIME_DEFAULT, config.maxSyncRoundTimeNanos());
         assertEquals(QueueConfigurations.SYNC_CLOSE_TIMEOUT_DEFAULT, config.closeTimeoutNanos());
         assertEquals(new DurabilityConfigImpl(), DurabilityConfig.configure().toImmutableDurabilityConfig());
         assertSame(DURABILITY_CONFIG_DEFAULTS, DurabilityConfig.getDefault());
@@ -115,6 +122,10 @@ class DurabilityConfiguratorTest {
         assertEquals(90_000_000_000L, DURABILITY_CONFIG_DEFAULTS.maxSyncLagNanos());
         System.setProperty(QueueConfigurations.MAX_SYNC_LAG_PROPERTY, "-1s");
         assertThrows(IllegalArgumentException.class, DURABILITY_CONFIG_DEFAULTS::maxSyncLagNanos);
+        System.setProperty(QueueConfigurations.MAX_SYNC_ROUND_TIME_PROPERTY, "1s");
+        assertEquals(1_000_000_000L, DURABILITY_CONFIG_DEFAULTS.maxSyncRoundTimeNanos());
+        System.setProperty(QueueConfigurations.MAX_SYNC_ROUND_TIME_PROPERTY, "-1ms");
+        assertThrows(IllegalArgumentException.class, DURABILITY_CONFIG_DEFAULTS::maxSyncRoundTimeNanos);
         System.setProperty(QueueConfigurations.SYNC_INTERVAL_PROPERTY, "-1ms");
         assertThrows(IllegalArgumentException.class, DURABILITY_CONFIG_DEFAULTS::syncIntervalNanos);
         System.setProperty(QueueConfigurations.SYNC_CLOSE_TIMEOUT_PROPERTY, "0");
@@ -133,8 +144,9 @@ class DurabilityConfiguratorTest {
                 .syncInterval(2, TimeUnit.MILLISECONDS)
                 .syncerRuntimeSupplier(RUNTIME_B)
                 .maxSyncLag(8, TimeUnit.SECONDS)
+                .maxSyncRoundTime(500, TimeUnit.MILLISECONDS)
                 .closeTimeout(4, TimeUnit.SECONDS);
-        assertEquals(new DurabilityConfigImpl(2_000_000, RUNTIME_B, 8_000_000_000L, 4_000_000_000L),
+        assertEquals(new DurabilityConfigImpl(2_000_000, RUNTIME_B, 8_000_000_000L, 500_000_000L, 4_000_000_000L),
                 config.toImmutableDurabilityConfig());
         config.reset();
         assertEquals(customDefaults(), config.toImmutableDurabilityConfig());
@@ -154,7 +166,17 @@ class DurabilityConfiguratorTest {
         assertThrows(IllegalArgumentException.class, () -> config.maxSyncLag(-1, TimeUnit.SECONDS));
         assertEquals(7_000_000_000L, config.maxSyncLagNanos());
         assertEquals(0, config.maxSyncLag(0, TimeUnit.SECONDS).toImmutableDurabilityConfig().maxSyncLagNanos());
-        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, -1, 1));
+        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, -1, 0, 1));
+    }
+
+    @Test
+    void zeroMaxSyncRoundTimeDoesNotWarnAndNegativeIsRejected() {
+        final DurabilityConfigurator config = DurabilityConfigurator.configure(customDefaults());
+        assertThrows(IllegalArgumentException.class, () -> config.maxSyncRoundTime(-1, TimeUnit.MILLISECONDS));
+        assertEquals(300_000_000L, config.maxSyncRoundTimeNanos());
+        assertEquals(0, config.maxSyncRoundTime(0, TimeUnit.SECONDS).toImmutableDurabilityConfig()
+                .maxSyncRoundTimeNanos());
+        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, 0, -1, 1));
     }
 
     @Test
@@ -163,7 +185,7 @@ class DurabilityConfiguratorTest {
         assertThrows(IllegalArgumentException.class, () -> config.closeTimeout(0, TimeUnit.SECONDS));
         assertThrows(IllegalArgumentException.class, () -> config.closeTimeout(-1, TimeUnit.SECONDS));
         assertEquals(3_000_000_000L, config.closeTimeoutNanos());
-        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, 0, 0, 0));
     }
 
     @Test
