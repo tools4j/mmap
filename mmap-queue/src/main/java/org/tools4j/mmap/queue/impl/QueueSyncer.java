@@ -137,6 +137,29 @@ final class QueueSyncer implements Closeable, Describable {
     }
 
     /**
+     * Returns the last index this syncer synced or found durable; after a round that was not capped, the last entry
+     * that was committed when the round scanned the headers.
+     *
+     * @return the last synced index, {@link Index#NULL} if none
+     */
+    long syncedIndex() {
+        return durableIndex;
+    }
+
+    /**
+     * Returns true if an entry after the given index is committed, reading its header with volatile semantics, so that
+     * an entry committed before a requester read the requested index is seen after the requested index was lowered.
+     *
+     * @param index the index after which an entry is looked for
+     * @return true if the entry after the given index is committed
+     */
+    boolean committedAfter(final long index) {
+        final DynamicMutableMapping header = mappings.header();
+        return header != null && header.moveToExisting(Headers.headerPositionForIndex(index + 1), Headers.HEADER_LENGTH)
+                && header.buffer().getLongVolatile(0) != NULL_HEADER;
+    }
+
+    /**
      * Runs a sync round towards the last committed entry, as far as the round limit allows, and publishes the new
      * {@linkplain #durableIndex() durable index}.
      *

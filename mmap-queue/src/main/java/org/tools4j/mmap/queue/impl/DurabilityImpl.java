@@ -181,6 +181,7 @@ final class DurabilityImpl implements Durability, Describable {
         long durable;
         while ((durable = file.visibleIndex()) < index && System.nanoTime() - start < maxWaitNanos) {
             idleCount = idler.idle(idleCount);
+            raiseRequestedIndex(index);
             validateNotClosed();
             validateNotFailedOrAborted(file);
         }
@@ -241,8 +242,10 @@ final class DurabilityImpl implements Durability, Describable {
     }
 
     private void raiseRequestedIndex(final long index) {
-        //NOTE: opaque suffices, the CAS checks the value read
-        long current = requested.getOpaque(REQUESTED_INDEX);
+        //NOTE: volatile, as the syncer lowers a requested index beyond the committed entries: the entry to sync was
+        //      committed before this read, so if it reads a requested index not below the given one and the syncer
+        //      lowers it afterwards, the syncer sees the entry, see SyncTask.lowerRequestBeyondCommitted()
+        long current = requested.get(REQUESTED_INDEX);
         while (current < index) {
             final long witness = requested.compareAndExchange(REQUESTED_INDEX, current, index);
             if (witness == current) {
@@ -448,7 +451,29 @@ final class DurabilityImpl implements Durability, Describable {
         private int round() {
             lastRoundNanos = System.nanoTime();
             capped = syncer().sync();
+            if (!capped) {
+                lowerRequestBeyondCommitted();
+            }
             return capped ? 1 : 0;
+        }
+
+        /**
+         * Lowers a requested index beyond the end of a round that was not capped, the last committed entry when the
+         * round scanned, to that end, so that a request of an index not appended yet does not keep a round due after
+         * every append until the index is reached.
+         * <p>
+         * A requester whose index was not beyond the requested index before it was lowered did not raise it, but
+         * committed its entry before reading the requested index: lowering it before reading the next header, both
+         * with volatile semantics, sees that entry then, and the requested index is raised to the entry after the end,
+         * so that the next round syncs all entries committed by then, the lost request among them.
+         */
+        private void lowerRequestBeyondCommitted() {
+            final long end = syncer.syncedIndex();
+            final long current = requestedIndex();
+            if (current > end && requested.compareAndSet(REQUESTED_INDEX, current, end)
+                    && syncer.committedAfter(end)) {
+                raiseRequestedIndex(end + 1);
+            }
         }
 
         /**

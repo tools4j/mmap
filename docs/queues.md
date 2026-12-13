@@ -149,7 +149,10 @@ A syncer syncs the entries in rounds, in the background: each round syncs all en
 one, by all appenders of all processes, payloads first, then headers, and then raises the durable index. Requests of
 several threads and processes are served together by the next round, so a round costs about the same whether it syncs
 one entry or many. The durable index is shared by all instances of the queue, also in other processes, and only ever
-raised. An index not appended yet can be requested too: it is synced once it is appended.
+raised. An index not appended yet can be requested too, but only covers the entries appended until a round finds no more
+entries: later entries need a new request, so that a request far ahead does not keep every append synced right away.
+`Durability.sync(..)` requests its index again while it waits, syncing every entry right away as it is appended until
+the index is durable or the time elapsed; to sync only the entries appended so far, pass an index already appended.
 
 A queue instance that can append syncs on request by default, and also at an interval if one is configured
 (`DurabilityConfigurator.syncInterval(..)`, or system property `mmap.queue.syncInterval`, e.g. `10ms`; default `0`,

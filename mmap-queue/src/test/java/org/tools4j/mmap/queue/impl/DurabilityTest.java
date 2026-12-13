@@ -204,12 +204,14 @@ class DurabilityTest {
 
     @Test
     void requestRaisesRequestedIndexToTheHighestOfAllRequests() throws InterruptedException {
-        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING)) {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST);
+             final Appender appender = queue.createAppender()) {
             final DurabilityImpl durability = (DurabilityImpl) queue.durability();//safe: QueueImpl's durability
             assertEquals(Index.NULL, durability.requestedIndex());
+            append(appender, 1000);//committed, so that the syncer does not lower the requests
             makeDurable(1);
             assertEquals(1, durability.requestSync(5));
-            assertEquals(1, durability.requestSync(3));
+            assertTrue(durability.requestSync(3) >= 1);
             assertEquals(5, durability.requestedIndex());
             final Thread[] threads = new Thread[4];
             for (int t = 0; t < threads.length; t++) {
@@ -225,6 +227,96 @@ class DurabilityTest {
                 thread.join();
             }
             assertEquals(999, durability.requestedIndex());
+        }
+    }
+
+    @Test
+    void requestBeyondTheCommittedEntriesIsLoweredToTheLastOne() throws InterruptedException {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST);
+             final Appender appender = queue.createAppender()) {
+            final DurabilityImpl durability = (DurabilityImpl) queue.durability();//safe: QueueImpl's durability
+            final long last = append(appender, 3);
+            durability.requestSync(1000);
+            awaitDurable(durability, last);
+            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (durability.requestedIndex() != last && System.nanoTime() < deadline) {
+                //noinspection BusyWait
+                Thread.sleep(50);
+            }
+            assertEquals(last, durability.requestedIndex());
+            final long next = append(appender, 2);
+            Thread.sleep(100);
+            assertEquals(last, durability.durableIndex(), "appended after the request was lowered");
+            assertEquals(next, durability.sync(next, 10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void syncOfAnIndexNotAppendedYetSyncsTheEntriesAsTheyAreAppended() throws InterruptedException {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST);
+             final Appender appender = queue.createAppender()) {
+            final Durability durability = queue.durability();
+            final long last = append(appender, 3);
+            assertEquals(last, durability.sync(last, 10, TimeUnit.SECONDS));
+            final CountDownLatch waiting = new CountDownLatch(1);
+            final Thread appending = new Thread(() -> {
+                try (final Appender other = queue.createAppender()) {
+                    waiting.await();
+                    for (int i = 0; i < 10; i++) {
+                        other.append(ENTRY);
+                        Thread.sleep(5);
+                    }
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            appending.start();
+            waiting.countDown();
+            assertEquals(last + 10, durability.sync(last + 10, 10, TimeUnit.SECONDS));
+            appending.join();
+        }
+    }
+
+    @Test
+    void loweringARequestBeyondTheCommittedEntriesLosesNoRequestOfAnAppender() throws InterruptedException {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST)) {
+            final Durability durability = queue.durability();
+            final AtomicBoolean done = new AtomicBoolean();
+            final List<Throwable> failures = new CopyOnWriteArrayList<>();
+            final Thread requesting = new Thread(() -> {
+                while (!done.get()) {
+                    durability.requestSync(Long.MAX_VALUE);
+                    Thread.onSpinWait();
+                }
+            });
+            final Thread[] appending = new Thread[2];
+            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            for (int t = 0; t < appending.length; t++) {
+                appending[t] = new Thread(() -> {
+                    try (final Appender appender = queue.createAppender()) {
+                        for (int i = 0; i < 100; i++) {
+                            appender.append(ENTRY);
+                            appender.requestSync();
+                            while (!appender.isSynced() && System.nanoTime() < deadline) {
+                                Thread.onSpinWait();
+                            }
+                            assertTrue(appender.isSynced(), "request of entry " + appender.lastAppendedIndex());
+                        }
+                    } catch (final Throwable e) {
+                        failures.add(e);
+                    }
+                });
+            }
+            requesting.start();
+            for (final Thread thread : appending) {
+                thread.start();
+            }
+            for (final Thread thread : appending) {
+                thread.join();
+            }
+            done.set(true);
+            requesting.join();
+            assertEquals(List.of(), failures);
         }
     }
 

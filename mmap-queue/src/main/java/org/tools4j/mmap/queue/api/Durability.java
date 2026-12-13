@@ -64,6 +64,9 @@ public interface Durability extends DurabilityStatus {
      * Requests the entries up to the given index to be synced, and returns right away. Requests of several threads
      * are served together by the next sync round. The first request starts syncing unless it was started before,
      * which allocates, see {@link #startSyncing()}.
+     * <p>
+     * An index not appended yet covers the entries committed until the next sync round finds no more entries;
+     * entries appended after that need a new request.
      *
      * @param index the index up to which the entries are to be synced
      * @return the durable index, which may be lower than the given index
@@ -78,6 +81,10 @@ public interface Durability extends DurabilityStatus {
      * elapsed. The calling thread waits with a back-off of spinning, yielding and parking, unlike the spinning waits
      * elsewhere in the library, since syncing takes milliseconds; callers spinning themselves use
      * {@link #requestSync(long)} and {@link #durableIndex()}. Starts syncing like {@link #requestSync(long)}.
+     * <p>
+     * An index not appended yet is requested again while waiting, so that the entries are synced as they are appended:
+     * until it is durable or the time elapsed, every entry appended to the queue is synced right away, typically in
+     * rounds of one entry each. To sync only the entries appended so far, pass an index already appended.
      *
      * @param index   the index up to which the entries are to be synced
      * @param maxWait the maximum time to wait
