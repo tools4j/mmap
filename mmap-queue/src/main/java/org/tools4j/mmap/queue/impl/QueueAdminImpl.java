@@ -28,7 +28,6 @@ import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.concurrent.AtomicIdBitSet;
 import org.tools4j.mmap.core.internal.Closeables;
-import org.tools4j.mmap.core.internal.FileChannelLock;
 import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
@@ -90,14 +89,14 @@ public final class QueueAdminImpl implements QueueAdmin {
     public QueueAdminImpl(final File directory) {
         this.directory = requireNonNull(directory);
         this.files = new QueueFiles(directory);
-        if (QueueMetaFile.read(files.metaFile(), true) == null) {
+        if (QueueMetaFile.read(files, true) == null) {
             throw queueDoesNotExist();
         }
     }
 
     @Override
     public QueueLayoutConfig layout() {
-        final QueueLayoutConfig layout = QueueMetaFile.read(files.metaFile());
+        final QueueLayoutConfig layout = QueueMetaFile.read(files);
         if (layout == null) {
             throw queueDoesNotExist();
         }
@@ -329,14 +328,15 @@ public final class QueueAdminImpl implements QueueAdmin {
      * each step being repeatable: deletes the queue files but the meta and ID pool files while the copy is in the
      * copying directory, then renames it to the copied directory, moves the copied files from there into the queue
      * directory, named after the queue, and finally rewrites the meta file with the layout of the copy, clearing the
-     * flag.
+     * flag. The lock files of the queue are kept, as the open lock is held, and those of the copy deleted with it.
      */
     private void completeCompaction(final ExclusiveAccess access) {
         final File copying = compactionDirectory(COPYING);
         final File copied = compactionDirectory(COPIED);
         if (copying.isDirectory()) {
             for (final File file : files.listFiles()) {
-                if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile())) {
+                if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile()) &&
+                        !QueueFiles.isLockFile(file)) {
                     delete(file);
                 }
             }
@@ -347,7 +347,8 @@ public final class QueueAdminImpl implements QueueAdmin {
                     "its copy is missing: " + copied);
         }
         final QueueFiles copy = new QueueFiles(copying);
-        final QueueLayoutConfigImpl layout = QueueMetaFile.read(new File(copied, copy.metaFile().getName()));
+        final QueueLayoutConfigImpl layout = QueueMetaFile.read(new File(copied, copy.metaFile().getName()),
+                new File(copied, copy.openLockFile().getName()), false);
         if (layout == null) {
             throw new IllegalStateException("Compaction of queue " + files.queueName() + " cannot be completed, " +
                     "the meta file of its copy is missing in " + copied);
@@ -355,7 +356,8 @@ public final class QueueAdminImpl implements QueueAdmin {
         final String copyPrefix = copy.queueName() + "_";
         for (final File file : queueFiles(copied)) {
             final String name = file.getName();
-            if (!name.equals(copy.metaFile().getName()) && !name.equals(copy.idPoolFile().getName())) {
+            if (!name.equals(copy.metaFile().getName()) && !name.equals(copy.idPoolFile().getName()) &&
+                    !QueueFiles.isLockFile(file)) {
                 assert name.startsWith(copyPrefix) : name;
                 move(file, new File(directory, files.queueName() + "_" + name.substring(copyPrefix.length())));
             }
@@ -557,12 +559,12 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     /**
-     * Exclusive access to the queue while open: the exclusive lock of the meta file, so that opening the queue waits,
-     * and all appender IDs, so that no appender can be created; closing releases all IDs.
+     * Exclusive access to the queue while open: the open lock held exclusively, so that opening the queue waits, and
+     * all appender IDs, so that no appender can be created; closing releases all IDs and the open lock.
      */
     private final class ExclusiveAccess implements AutoCloseable {
+        final QueueOpenLock openLock;
         final RandomAccessFile metaFile;
-        final FileChannelLock metaLock;
         final AppenderIdPool idPool;
         QueueLayoutConfigImpl layout;
         boolean compacting;
@@ -572,16 +574,14 @@ public final class QueueAdminImpl implements QueueAdmin {
             if (!file.isFile()) {
                 throw queueDoesNotExist();
             }
+            this.openLock = QueueOpenLock.lockExclusively(files.openLockFile());
             try {
                 this.metaFile = new RandomAccessFile(file, "rw");
             } catch (final IOException e) {
-                throw new IllegalStateException("Opening queue meta file " + file + " failed: " + e, e);
-            }
-            try {
-                this.metaLock = lockExclusively(metaFile.getChannel(), file);
-            } catch (final Throwable t) {
-                Closeables.closeOnFailure(metaFile, t);
-                throw t;
+                final IllegalStateException failure = new IllegalStateException("Opening queue meta file " + file +
+                        " failed: " + e, e);
+                Closeables.closeOnFailure(openLock, failure);
+                throw failure;
             }
             try {
                 this.layout = readLayout(metaFile.getChannel(), file);
@@ -598,22 +598,6 @@ public final class QueueAdminImpl implements QueueAdmin {
                 unlockOnFailure(t);
                 throw t;
             }
-        }
-
-        private FileChannelLock lockExclusively(final FileChannel channel, final File file) {
-            final FileChannelLock lock;
-            try {
-                lock = FileChannelLock.create(channel);
-            } catch (final IOException e) {
-                throw new IllegalStateException("Locking queue meta file " + file + " failed: " + e, e);
-            }
-            try {
-                lock.lock();
-            } catch (final Throwable t) {
-                Closeables.closeOnFailure(lock, t);
-                throw t;
-            }
-            return lock;
         }
 
         private QueueLayoutConfigImpl readLayout(final FileChannel channel, final File file) {
@@ -638,9 +622,8 @@ public final class QueueAdminImpl implements QueueAdmin {
         }
 
         private void unlockOnFailure(final Throwable failure) {
-            metaLock.unlock();
-            Closeables.closeOnFailure(metaLock, failure);
             Closeables.closeOnFailure(metaFile, failure);
+            Closeables.closeOnFailure(openLock, failure);
         }
 
         void writeLayout(final QueueLayoutConfig newLayout) {
@@ -679,13 +662,15 @@ public final class QueueAdminImpl implements QueueAdmin {
                 idPool.release(id);
             }
             idPool.close();
-            metaLock.unlock();
             try {
-                metaLock.close();
                 metaFile.close();
             } catch (final IOException e) {
-                throw new IllegalStateException("Closing queue meta file " + files.metaFile() + " failed: " + e, e);
+                final IllegalStateException failure = new IllegalStateException("Closing queue meta file " +
+                        files.metaFile() + " failed: " + e, e);
+                Closeables.closeOnFailure(openLock, failure);
+                throw failure;
             }
+            openLock.close();
         }
     }
 

@@ -169,16 +169,16 @@ public final class QueueImpl implements Queue, Describable {
     }
 
     private QueueLayoutConfig readLayout(final ReadOnlyOpenMode openMode) {
-        final File metaFile = files.metaFile();
         return switch (openMode) {
             case READ_ONLY -> {
-                final QueueLayoutConfig existing = QueueMetaFile.read(metaFile);
+                final QueueLayoutConfig existing = QueueMetaFile.read(files);
                 if (existing == null) {
-                    throw new IllegalArgumentException("Queue does not exist: " + metaFile.getParentFile());
+                    throw new IllegalArgumentException("Queue does not exist: " +
+                            files.metaFile().getParentFile());
                 }
                 yield existing;
             }
-            case READ_ONLY_LAZY -> QueueMetaFile.read(metaFile);
+            case READ_ONLY_LAZY -> QueueMetaFile.read(files);
         };
     }
 
@@ -199,7 +199,7 @@ public final class QueueImpl implements Queue, Describable {
      * allocates, once per appender.
      */
     private QueueLayoutConfig currentLayout() {
-        final QueueLayoutConfig layout = QueueMetaFile.read(files.metaFile());
+        final QueueLayoutConfig layout = QueueMetaFile.read(files);
         if (layout == null) {
             throw new IllegalStateException("Queue meta file of queue " + files.queueName() + " is missing: " +
                     files.metaFile());
@@ -239,7 +239,7 @@ public final class QueueImpl implements Queue, Describable {
     }
 
     private QueueConfig effectiveConfigIfQueueExists() {
-        final QueueLayoutConfig layout = QueueMetaFile.read(files.metaFile());
+        final QueueLayoutConfig layout = QueueMetaFile.read(files);
         if (layout == null) {
             return null;
         }

@@ -23,7 +23,6 @@
  */
 package org.tools4j.mmap.queue.impl;
 
-import org.tools4j.mmap.core.internal.FileChannelLock;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.api.ReadWriteOpenMode;
 import org.tools4j.mmap.queue.config.ChecksumMode;
@@ -60,9 +59,10 @@ import java.nio.charset.StandardCharsets;
  * index-to-header-position bijection defined in {@link Headers}. Version 1 had no payload overlap, and is not
  * supported.
  * <p>
- * The meta file is written under an exclusive file lock, and read under a shared file lock. The magic number is
- * written last, so that a meta file without magic number is incomplete, for instance because its creator crashed, and
- * is treated as if the queue did not exist, unless it is longer than a meta file, which makes it a foreign file.
+ * The meta file holds data only: it is written while the {@linkplain QueueOpenLock open lock} of the queue is held
+ * exclusively, and read while it is held shared. The magic number is written last, so that a meta file without magic
+ * number is incomplete, for instance because its creator crashed, and is treated as if the queue did not exist, unless
+ * it is longer than a meta file, which makes it a foreign file.
  * <p>
  * The compacting flag is not part of the layout: it is set while a compaction replaces the queue files, so that the
  * queue cannot be opened, also by library versions not knowing the flag, until the compaction is complete.
@@ -95,39 +95,50 @@ enum QueueMetaFile {
     private static final int COMPACTING_FLAG = 1 << 31;
 
     /**
-     * Reads the queue layout from the given meta file, if it exists and is complete.
+     * Reads the queue layout from the meta file of the given queue files, if it exists and is complete.
      *
-     * @param file the meta file
-     * @return the queue layout, or null if the file does not exist or is incomplete
+     * @param files the queue files
+     * @return the queue layout, or null if the meta file does not exist or is incomplete
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
      *                               queue is being compacted
      */
-    static QueueLayoutConfigImpl read(final File file) {
-        return read(file, false);
+    static QueueLayoutConfigImpl read(final QueueFiles files) {
+        return read(files, false);
     }
 
     /**
-     * Reads the queue layout from the given meta file, if it exists and is complete, also while the queue is being
-     * compacted.
+     * Reads the queue layout from the meta file of the given queue files, if it exists and is complete, also while
+     * the queue is being compacted.
      *
-     * @param file       the meta file
+     * @param files      the queue files
      * @param compacting true to read the layout also if the queue is being compacted
-     * @return the queue layout, or null if the file does not exist or is incomplete
+     * @return the queue layout, or null if the meta file does not exist or is incomplete
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
      *                               queue is being compacted and compacting is false
      */
-    static QueueLayoutConfigImpl read(final File file, final boolean compacting) {
+    static QueueLayoutConfigImpl read(final QueueFiles files, final boolean compacting) {
+        return read(files.metaFile(), files.openLockFile(), compacting);
+    }
+
+    /**
+     * Reads the queue layout from the given meta file, if it exists and is complete, holding the given open lock file
+     * shared while reading.
+     *
+     * @param file         the meta file
+     * @param openLockFile the open lock file of the queue
+     * @param compacting   true to read the layout also if the queue is being compacted
+     * @return the queue layout, or null if the meta file does not exist or is incomplete
+     * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, the
+     *                               queue is being compacted and compacting is false, or the open lock file is
+     *                               missing
+     */
+    static QueueLayoutConfigImpl read(final File file, final File openLockFile, final boolean compacting) {
         if (!file.isFile()) {
             return null;
         }
-        try (final RandomAccessFile raf = new RandomAccessFile(file, "r");
-             final FileChannelLock lock = FileChannelLock.create(raf.getChannel())) {
-            lock.lockShared();
-            try {
-                return read(file, raf.getChannel(), compacting);
-            } finally {
-                lock.unlock();
-            }
+        try (final QueueOpenLock ignored = QueueOpenLock.lockShared(openLockFile);
+             final RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            return read(file, raf.getChannel(), compacting);
         } catch (final IOException e) {
             throw new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
         }
@@ -137,8 +148,8 @@ enum QueueMetaFile {
      * Opens the meta file for writing as defined by the open mode, and returns the existing or newly written queue
      * layout.
      *
-     * @param files           the queue files, the other files than the meta file deleted under the meta file lock if
-     *                        the queue is recreated
+     * @param files           the queue files, all but the meta and lock files deleted under the open lock if the
+     *                        queue is recreated
      * @param openMode        the open mode
      * @param layoutToCreate  the queue layout to write if the queue is created
      * @return the existing queue layout, or a snapshot of the given one if the queue was created
@@ -152,14 +163,9 @@ enum QueueMetaFile {
         if (openMode == OpenMode.READ_WRITE && !file.isFile()) {
             throw new IllegalArgumentException("Queue does not exist: " + file.getParentFile());
         }
-        try (final RandomAccessFile raf = new RandomAccessFile(file, "rw");
-             final FileChannelLock lock = FileChannelLock.create(raf.getChannel())) {
-            lock.lock();
-            try {
-                return openLocked(files, raf.getChannel(), openMode, layoutToCreate);
-            } finally {
-                lock.unlock();
-            }
+        try (final QueueOpenLock ignored = QueueOpenLock.lockExclusively(files.openLockFile());
+             final RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
+            return openLocked(files, raf.getChannel(), openMode, layoutToCreate);
         } catch (final IOException e) {
             throw new IllegalStateException("Opening queue meta file " + file + " failed: " + e, e);
         }
@@ -190,7 +196,7 @@ enum QueueMetaFile {
             }
             case RECREATE -> {
                 channel.truncate(0);
-                files.deleteAllButMetaFile();
+                files.deleteAllButMetaAndLockFiles();
             }
             default -> throw new IllegalArgumentException("Unsupported open mode: " + openMode);
         }
@@ -203,7 +209,7 @@ enum QueueMetaFile {
     }
 
     /**
-     * Reads the queue layout from the given channel of the meta file, which the caller has locked.
+     * Reads the queue layout from the given channel of the meta file, while the caller holds the open lock.
      *
      * @param file    the meta file, used in exceptions
      * @param channel the channel of the meta file
@@ -217,8 +223,8 @@ enum QueueMetaFile {
     }
 
     /**
-     * Reads the queue layout from the given channel of the meta file, which the caller has locked, also while the
-     * queue is being compacted.
+     * Reads the queue layout from the given channel of the meta file, while the caller holds the open lock, also while
+     * the queue is being compacted.
      *
      * @param file       the meta file, used in exceptions
      * @param channel    the channel of the meta file
@@ -303,9 +309,9 @@ enum QueueMetaFile {
     }
 
     /**
-     * Rewrites the flags of the given layout to the given channel of an existing meta file, which the caller has
-     * locked exclusively, and forces them to disk: the flags are a 4-byte aligned value written in one piece, and all
-     * other values of the layout are unchanged.
+     * Rewrites the flags of the given layout to the given channel of an existing meta file, while the caller holds
+     * the open lock exclusively, and forces them to disk: the flags are a 4-byte aligned value written in one piece,
+     * and all other values of the layout are unchanged.
      *
      * @param channel the channel of the meta file
      * @param layout  the layout with the flags to write
@@ -321,8 +327,8 @@ enum QueueMetaFile {
     }
 
     /**
-     * Returns whether the compacting flag is set in the given channel of an existing meta file, which the caller has
-     * locked.
+     * Returns whether the compacting flag is set in the given channel of an existing meta file, while the caller
+     * holds the open lock.
      *
      * @param channel the channel of the meta file
      * @return true if the queue is being compacted
@@ -338,7 +344,7 @@ enum QueueMetaFile {
     }
 
     /**
-     * Rewrites the given layout to the given channel of an existing meta file, which the caller has locked
+     * Rewrites the given layout to the given channel of an existing meta file, while the caller holds the open lock
      * exclusively, with or without the compacting flag, and forces it to disk: the flags and layout values are written
      * in one piece, the magic number and format version are unchanged.
      *

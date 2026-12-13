@@ -456,7 +456,8 @@ class QueueAdminTest {
             QueueMetaFile.rewrite(meta.getChannel(), admin.layout(), true);
             if (interruption.compareTo(Interruption.FILES_DELETED) >= 0) {
                 for (final File file : files.listFiles()) {
-                    if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile())) {
+                    if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile()) &&
+                            !QueueFiles.isLockFile(file)) {
                         Files.delete(file.toPath());
                     }
                 }
