@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -45,19 +46,33 @@ class QueueFilesTest {
     Path tempDir;
 
     @Test
-    void deleteAllButMetaFileKeepsMetaFileAndNonQueueFiles() throws IOException {
+    void deleteAllButMetaAndLockFilesKeepsMetaFileLockFilesAndNonQueueFiles() throws IOException {
         final File dir = tempDir.resolve("queue").toFile();
         assertTrue(dir.mkdir());
         final QueueFiles files = new QueueFiles(dir);
         final File other = new File(dir, "other.txt");
-        for (final File file : new File[] {files.metaFile(), files.headerFile(), files.idPoolFile(),
-                files.payloadFile(0), files.payloadFile(7), other}) {
+        for (final File file : new File[] {files.metaFile(), files.openLockFile(), files.headerFile(),
+                files.idPoolFile(), files.payloadFile(0), files.payloadFile(7), other}) {
             assertTrue(file.createNewFile(), file.toString());
         }
 
-        files.deleteAllButMetaFile();
+        files.deleteAllButMetaAndLockFiles();
 
-        assertEquals(Set.of(files.metaFile().getName(), other.getName()), names(dir.listFiles()));
+        assertEquals(Set.of(files.metaFile().getName(), files.openLockFile().getName(), other.getName()),
+                names(dir.listFiles()));
+    }
+
+    @Test
+    void isLockFileByNameOnly() {
+        final QueueFiles files = new QueueFiles(tempDir.resolve("queue").toFile());
+        final QueueFiles copy = new QueueFiles(tempDir.resolve("queue.compacting").toFile());
+        assertTrue(QueueFiles.isLockFile(files.openLockFile()));
+        assertTrue(QueueFiles.isLockFile(copy.openLockFile()));
+        assertTrue(QueueFiles.isLockFile(new File(tempDir.toFile(), copy.openLockFile().getName())));
+        for (final File file : new File[] {files.metaFile(), files.headerFile(), files.idPoolFile(),
+                files.syncFile(), files.payloadFile(0)}) {
+            assertFalse(QueueFiles.isLockFile(file), file.toString());
+        }
     }
 
     private static Set<String> names(final File[] files) {

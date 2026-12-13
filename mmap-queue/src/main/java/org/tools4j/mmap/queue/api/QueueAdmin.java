@@ -41,10 +41,10 @@ import java.util.function.Predicate;
  * Operations reading the queue need no exclusive access, and run also while appenders are running: readers see
  * complete entries only, so they see the entries appended so far.
  * <h3 id="exclusive-access">Exclusive access</h3>
- * Operations changing the queue have exclusive access while they run: they hold the lock of the queue's meta file, so
- * that opening the queue waits until they are done, and they claim all appender IDs, so that no appender can be
- * created, releasing them when done. They fail if an appender holds an ID: close all appenders of the queue first, or
- * <a href="#appender-ids">release the IDs</a> of crashed appenders.
+ * Operations changing the queue have exclusive access while they run: they hold the queue's open lock, the lock of its
+ * {@code _olock.mmq} file, so that opening the queue waits until they are done, and they claim all appender IDs, so
+ * that no appender can be created, releasing them when done. They fail if an appender holds an ID: close all appenders
+ * of the queue first, or <a href="#appender-ids">release the IDs</a> of crashed appenders.
  * <h3>Thread safety</h3>
  * A queue admin is thread-safe: it holds no state but the queue directory, and its operations running in several
  * threads exclude each other as they exclude other processes.
@@ -147,7 +147,7 @@ public interface QueueAdmin {
      *
      * @return the number of entries checksummed, zero if checksums were on already
      * @throws IllegalArgumentException if the queue no longer exists
-     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or an
+     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or an
      *                                  entry has an invalid length
      */
     long enableChecksums();
@@ -158,7 +158,7 @@ public interface QueueAdmin {
      * ignored from then on. Does nothing if checksums are off already.
      *
      * @throws IllegalArgumentException if the queue no longer exists
-     * @throws IllegalStateException    if appender IDs are held, or the queue's meta file cannot be locked in time
+     * @throws IllegalStateException    if appender IDs are held, or the queue's open lock cannot be taken in time
      */
     void disableChecksums();
 
@@ -169,7 +169,7 @@ public interface QueueAdmin {
      * @param directory the directory of the copy, which must not contain a queue
      * @return the number of entries copied
      * @throws IllegalArgumentException if the queue no longer exists, or the directory contains a queue
-     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or an
+     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or an
      *                                  entry is corrupt
      */
     long copyTo(File directory);
@@ -223,7 +223,7 @@ public interface QueueAdmin {
      *
      * @return the number of entries of the compacted queue
      * @throws IllegalArgumentException if the queue no longer exists
-     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or an
+     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or an
      *                                  entry is corrupt
      */
     long compact();
@@ -241,7 +241,7 @@ public interface QueueAdmin {
      * @param removedEntries receives the index of each removed entry, in index order
      * @return the number of entries of the compacted queue
      * @throws IllegalArgumentException if the queue no longer exists, or the layout is invalid
-     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or an
+     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or an
      *                                  entry kept is corrupt or too long
      */
     long compact(QueueLayoutConfig layout, Predicate<? super Entry> filter, LongConsumer removedEntries);
@@ -257,7 +257,7 @@ public interface QueueAdmin {
      * @param indices the indices of the entries to remove, each in {@code [0, size())}, in any order
      * @return the number of entries removed
      * @throws IllegalArgumentException if the queue no longer exists, or an index is invalid, removing none
-     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or an
+     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or an
      *                                  entry is corrupt
      */
     long deleteEntries(long... indices);
@@ -272,7 +272,7 @@ public interface QueueAdmin {
      * @param size the number of entries to keep
      * @return the number of entries removed, zero if the queue has no more than {@code size} entries
      * @throws IllegalArgumentException if the queue no longer exists, or the size is negative
-     * @throws IllegalStateException    if appender IDs are held, or the queue's meta file cannot be locked in time
+     * @throws IllegalStateException    if appender IDs are held, or the queue's open lock cannot be taken in time
      */
     long truncate(long size);
 
@@ -286,7 +286,7 @@ public interface QueueAdmin {
      *
      * @return the files deleted, empty if there were none
      * @throws IllegalArgumentException if the queue no longer exists
-     * @throws IllegalStateException    if appender IDs are held, the queue's meta file cannot be locked in time, or a
+     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or a
      *                                  file cannot be deleted
      */
     File[] deleteUnusedFiles();

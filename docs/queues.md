@@ -261,10 +261,10 @@ admin.validateChecksums(index -> System.out.println("invalid entry: " + index));
 admin.enableChecksums();//or disableChecksums()
 ```
 `layout()`, `size()` and `validateChecksums(..)` only read the queue, also while appenders are running. The operations
-changing the queue do so with exclusive access: they lock the queue's meta file, so that opening the queue waits until
-they are done, and claim all appender IDs, so that they fail if an appender is open. An appender that crashed keeps its
-ID: `releaseAllAppenderIds()` or `releaseAppenderIds(ids)` release such IDs, but only once the appenders holding them
-are known to be no longer running, as two appenders with the same ID corrupt the queue.
+changing the queue do so with exclusive access: they hold the queue's open lock (`<name>_olock.mmq`), so that opening
+the queue waits until they are done, and claim all appender IDs, so that they fail if an appender is open. An appender
+that crashed keeps its ID: `releaseAllAppenderIds()` or `releaseAppenderIds(ids)` release such IDs, but only once the
+appenders holding them are known to be no longer running, as two appenders with the same ID corrupt the queue.
 
 ### Validating and switching checksums
 `validateChecksums(..)` reports each entry whose stored and computed checksums differ. It only reads the queue, also

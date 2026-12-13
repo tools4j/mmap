@@ -59,7 +59,7 @@ import static java.util.Objects.requireNonNull;
  * </pre>
  * The visible durable index is on its own cache line, as readers poll it while the syncer writes the other values.
  * <p>
- * The file is {@linkplain #create(File) created} zero-filled with the queue, under the meta file's lock, before the meta
+ * The file is {@linkplain #create(File) created} zero-filled with the queue, under the open lock, before the meta
  * file is complete. An instance is the file {@linkplain #open(File, AccessMode, LifecycleListener, ErrorListener) opened} through a fixed mapping it owns,
  * read-only or for writing; its methods are thread-safe, as the values are read with acquire semantics and raised with
  * compare-and-set.

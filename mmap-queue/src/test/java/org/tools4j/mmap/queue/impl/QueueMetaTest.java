@@ -106,7 +106,7 @@ class QueueMetaTest {
     @Test
     void metaFileRoundTripsCreatorSettings() {
         Queue.open(queueDir(), OpenMode.CREATE, CREATOR_CONFIG).close();
-        assertEquals(layout(CREATOR_CONFIG), QueueMetaFile.read(metaFile()));
+        assertEquals(layout(CREATOR_CONFIG), QueueMetaFile.read(new QueueFiles(queueDir())));
         assertNull(QueueLayoutConfigs.diff(CREATOR_CONFIG, CREATOR_CONFIG));
     }
 
@@ -145,7 +145,7 @@ class QueueMetaTest {
         final QueueConfig singleAppenderConfig = QueueConfig.configure().maxAppenders(1).toImmutableQueueConfig();
         try (final Queue single = Queue.open(dir, OpenMode.CREATE, singleAppenderConfig);
              final Queue multi = Queue.open(dir, OpenMode.READ_WRITE)) {
-            assertEquals(layout(QueueConfig.getDefault()), QueueMetaFile.read(metaFile()));
+            assertEquals(layout(QueueConfig.getDefault()), QueueMetaFile.read(new QueueFiles(queueDir())));
             single.createAppender();
             assertThrows(IllegalStateException.class, single::createAppender);
             multi.createAppender();
@@ -193,7 +193,8 @@ class QueueMetaTest {
         final File dir = queueDir();
         appendEntries(dir, OpenMode.CREATE, CREATOR_CONFIG, 0, 1);
         appendEntries(dir, OpenMode.RECREATE, QueueConfig.getDefault(), 1, 2);
-        assertEquals(layout(QueueConfig.getDefault()), QueueMetaFile.read(metaFile()));
+        assertEquals(layout(QueueConfig.getDefault()), QueueMetaFile.read(new QueueFiles(queueDir())));
+        assertTrue(new QueueFiles(dir).openLockFile().isFile(), "open lock file kept");
         try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
             assertEquals(expectedEntries(1, 2), pollAll(queue.createPoller()));
         }
@@ -204,11 +205,11 @@ class QueueMetaTest {
         final File dir = queueDir();
         Queue.open(dir, OpenMode.CREATE, CREATOR_CONFIG).close();
         writeMetaBytes(0, new byte[8]);
-        assertNull(QueueMetaFile.read(metaFile()));
+        assertNull(QueueMetaFile.read(new QueueFiles(queueDir())));
         assertThrows(IllegalArgumentException.class, () -> Queue.open(dir, OpenMode.READ_ONLY));
         assertThrows(IllegalArgumentException.class, () -> Queue.open(dir, OpenMode.READ_WRITE));
         Queue.open(dir, OpenMode.OPEN_OR_CREATE).close();
-        assertEquals(layout(QueueConfig.getDefault()), QueueMetaFile.read(metaFile()));
+        assertEquals(layout(QueueConfig.getDefault()), QueueMetaFile.read(new QueueFiles(queueDir())));
     }
 
     @ParameterizedTest
@@ -315,7 +316,7 @@ class QueueMetaTest {
     void invalidPayloadOverlapSizeIsRejected() throws IOException {
         Queue.open(queueDir(), OpenMode.CREATE).close();
         writeMetaBytes(56, new byte[Integer.BYTES]);
-        assertThrows(IllegalArgumentException.class, () -> QueueMetaFile.read(metaFile()));
+        assertThrows(IllegalArgumentException.class, () -> QueueMetaFile.read(new QueueFiles(queueDir())));
     }
 
     @ParameterizedTest(name = "length={0}")
@@ -326,7 +327,7 @@ class QueueMetaTest {
             file.setLength(length);
         }
         final IllegalStateException exception = assertThrows(IllegalStateException.class,
-                () -> QueueMetaFile.read(metaFile()));
+                () -> QueueMetaFile.read(new QueueFiles(queueDir())));
         assertTrue(exception.getMessage().contains("Invalid queue meta file of length " + length),
                 exception.getMessage());
     }
@@ -347,7 +348,7 @@ class QueueMetaTest {
         Queue.open(queueDir(), OpenMode.CREATE).close();
         writeMetaBytes(QueueMetaFile.LENGTH, new byte[1]);
         final IllegalStateException exception = assertThrows(IllegalStateException.class,
-                () -> QueueMetaFile.read(metaFile()));
+                () -> QueueMetaFile.read(new QueueFiles(queueDir())));
         assertTrue(exception.getMessage().contains("Invalid queue meta file of length " + (QueueMetaFile.LENGTH + 1)),
                 exception.getMessage());
     }
@@ -367,14 +368,44 @@ class QueueMetaTest {
             assertTrue(dir.mkdir());
             final QueueFiles files = new QueueFiles(dir);
             assertEquals(layout, QueueMetaFile.open(files, OpenMode.CREATE, layout));
-            assertEquals(layout, QueueMetaFile.read(files.metaFile()), "flags=" + flags);
+            assertEquals(layout, QueueMetaFile.read(files), "flags=" + flags);
         }
     }
 
     @Test
+    void creatingQueueCreatesEmptyOpenLockFile() {
+        Queue.open(queueDir(), OpenMode.CREATE).close();
+        final File openLockFile = new QueueFiles(queueDir()).openLockFile();
+        assertTrue(openLockFile.isFile());
+        assertEquals(0, openLockFile.length());
+    }
+
+    @Test
+    void readingNeedsReadAccessToOpenLockFileOnly() {
+        final File dir = queueDir();
+        appendEntries(dir, OpenMode.CREATE, CREATOR_CONFIG, 0, 2);
+        final File openLockFile = new QueueFiles(dir).openLockFile();
+        assertTrue(openLockFile.setWritable(false));
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
+            assertEquals(expectedEntries(0, 2), pollAll(queue.createPoller()));
+        } finally {
+            assertTrue(openLockFile.setWritable(true));
+        }
+    }
+
+    @Test
+    void missingOpenLockFileOfExistingQueueIsRejected() throws IOException {
+        final File dir = queueDir();
+        Queue.open(dir, OpenMode.CREATE).close();
+        Files.delete(new QueueFiles(dir).openLockFile().toPath());
+        final IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> Queue.open(dir, OpenMode.READ_ONLY));
+        assertTrue(exception.getMessage().startsWith("Queue open lock file is missing"), exception.getMessage());
+    }
+
+    @Test
     void readingMissingMetaFileReturnsNull() {
-        assertNull(QueueMetaFile.read(tempDir.resolve("missing.mmq").toFile()));
-        assertNull(QueueMetaFile.read(tempDir.toFile()));
+        assertNull(QueueMetaFile.read(new QueueFiles(tempDir.resolve("missing").toFile())));
     }
 
     private File queueDir() {
@@ -386,7 +417,7 @@ class QueueMetaTest {
     }
 
     private QueueLayoutConfig storedLayout() {
-        final QueueLayoutConfig layout = QueueMetaFile.read(metaFile());
+        final QueueLayoutConfig layout = QueueMetaFile.read(new QueueFiles(queueDir()));
         assertNotNull(layout);
         return layout;
     }

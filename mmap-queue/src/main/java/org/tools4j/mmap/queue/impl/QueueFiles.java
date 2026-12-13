@@ -35,8 +35,16 @@ import static java.util.Objects.requireNonNull;
  */
 final class QueueFiles {
     public static final String FILE_ENDING = ".mmq";
+    private static final String OPEN_LOCK_FILE_SUFFIX = "_olock" + FILE_ENDING;
+    private static final String META_FILE_SUFFIX = "_met" + FILE_ENDING;
+    private static final String HEADER_FILE_SUFFIX = "_hdr" + FILE_ENDING;
+    private static final String ID_POOL_FILE_SUFFIX = "_ids" + FILE_ENDING;
+    private static final String SYNC_FILE_SUFFIX = "_syn" + FILE_ENDING;
+    /** Followed by the appender ID and the file ending */
+    private static final String PAYLOAD_FILE_INFIX = "_dat_";
 
     private final File queueFile;
+    private final File openLockFile;
     private final File metaFile;
     private final File headerFile;
     private final File firstRollingHeaderFile;
@@ -52,19 +60,41 @@ final class QueueFiles {
 
     public QueueFiles(final File queueFile) {
         this.queueFile = requireNonNull(queueFile);
-        this.metaFile = new File(queueFile, queueFile.getName() + "_met.mmq");
-        this.headerFile = new File(queueFile, queueFile.getName() + "_hdr.mmq");
+        this.openLockFile = new File(queueFile, queueFile.getName() + OPEN_LOCK_FILE_SUFFIX);
+        this.metaFile = new File(queueFile, queueFile.getName() + META_FILE_SUFFIX);
+        this.headerFile = new File(queueFile, queueFile.getName() + HEADER_FILE_SUFFIX);
         this.firstRollingHeaderFile = RollingFiles.fileForIndex(headerFile, 0);
-        this.idPoolFile = new File(queueFile, queueFile.getName() + "_ids.mmq");
-        this.syncFile = new File(queueFile, queueFile.getName() + "_syn.mmq");
+        this.idPoolFile = new File(queueFile, queueFile.getName() + ID_POOL_FILE_SUFFIX);
+        this.syncFile = new File(queueFile, queueFile.getName() + SYNC_FILE_SUFFIX);
         this.payloadFiles = new File[Headers.MAX_APPENDERS];
         this.firstRollingPayloadFiles = new File[Headers.MAX_APPENDERS];
-        this.payloadFileFactory = appenderId -> new File(queueFile, queueFile.getName() + "_dat_" + appenderId + ".mmq");
+        this.payloadFileFactory = appenderId -> new File(queueFile, queueFile.getName() + PAYLOAD_FILE_INFIX +
+                appenderId + FILE_ENDING);
         this.firstRollingPayloadFileFactory = appenderId -> RollingFiles.fileForIndex(payloadFile(appenderId), 0);
     }
 
     public String queueName() {
         return queueFile.getName();
+    }
+
+    /**
+     * Returns the open lock file, an empty file for the {@linkplain QueueOpenLock open lock} only.
+     *
+     * @return the open lock file
+     */
+    public File openLockFile() {
+        return openLockFile;
+    }
+
+    /**
+     * Returns whether the given file is a lock file of a queue, by its name only, so that it also identifies the lock
+     * files of a queue copied into another directory under another name.
+     *
+     * @param file the file
+     * @return true for a lock file
+     */
+    public static boolean isLockFile(final File file) {
+        return file.getName().endsWith(OPEN_LOCK_FILE_SUFFIX);
     }
 
     public File metaFile() {
@@ -126,10 +156,13 @@ final class QueueFiles {
         return queueFile.listFiles((dir, name) -> name != null && name.endsWith(FILE_ENDING));
     }
 
-    /** Deletes all queue files other than the meta file, to recreate the queue while holding the meta file lock */
-    public void deleteAllButMetaFile() {
+    /**
+     * Deletes all queue files other than the meta file and the lock files, to recreate the queue while holding the
+     * open lock
+     */
+    public void deleteAllButMetaAndLockFiles() {
         for (final File file : listFiles()) {
-            if (!file.equals(metaFile)) {
+            if (!file.equals(metaFile) && !isLockFile(file)) {
                 final boolean deleted = file.delete();
                 assert deleted : queueName();
             }
