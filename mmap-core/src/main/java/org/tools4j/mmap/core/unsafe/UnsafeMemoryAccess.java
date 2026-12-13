@@ -257,6 +257,36 @@ public enum UnsafeMemoryAccess implements MemoryAccess {
     }
 
     @Override
+    public byte getByteOpaque(final long address) {
+        return UNSAFE.getByteOpaque(null, address);
+    }
+
+    @Override
+    public byte getByteOpaque(final Object base, final long offset) {
+        return UNSAFE.getByteOpaque(base, offset);
+    }
+
+    @Override
+    public byte getByteOpaque(final byte[] base, final long offset) {
+        return UNSAFE.getByteOpaque(base, offset);
+    }
+
+    @Override
+    public byte getByteAcquire(final long address) {
+        return UNSAFE.getByteAcquire(null, address);
+    }
+
+    @Override
+    public byte getByteAcquire(final Object base, final long offset) {
+        return UNSAFE.getByteAcquire(base, offset);
+    }
+
+    @Override
+    public byte getByteAcquire(final byte[] base, final long offset) {
+        return UNSAFE.getByteAcquire(base, offset);
+    }
+
+    @Override
     public byte getByteVolatile(final long address) {
         return UNSAFE.getByteVolatile(null, address);
     }
@@ -269,6 +299,36 @@ public enum UnsafeMemoryAccess implements MemoryAccess {
     @Override
     public byte getByteVolatile(final byte[] base, final long offset) {
         return UNSAFE.getByteVolatile(base, offset);
+    }
+
+    @Override
+    public void putByteOpaque(final long address, final byte value) {
+        UNSAFE.putByteOpaque(null, address, value);
+    }
+
+    @Override
+    public void putByteOpaque(final Object base, final long offset, final byte value) {
+        UNSAFE.putByteOpaque(base, offset, value);
+    }
+
+    @Override
+    public void putByteOpaque(final byte[] base, final long offset, final byte value) {
+        UNSAFE.putByteOpaque(base, offset, value);
+    }
+
+    @Override
+    public void putByteRelease(final long address, final byte value) {
+        UNSAFE.putByteRelease(null, address, value);
+    }
+
+    @Override
+    public void putByteRelease(final Object base, final long offset, final byte value) {
+        UNSAFE.putByteRelease(base, offset, value);
+    }
+
+    @Override
+    public void putByteRelease(final byte[] base, final long offset, final byte value) {
+        UNSAFE.putByteRelease(base, offset, value);
     }
 
     @Override
@@ -287,6 +347,26 @@ public enum UnsafeMemoryAccess implements MemoryAccess {
     }
 
     @Override
+    public short getShortOpaque(final long address) {
+        return UNSAFE.getShortOpaque(null, address);
+    }
+
+    @Override
+    public short getShortOpaque(final Object base, final long offset) {
+        return UNSAFE.getShortOpaque(base, offset);
+    }
+
+    @Override
+    public short getShortAcquire(final long address) {
+        return UNSAFE.getShortAcquire(null, address);
+    }
+
+    @Override
+    public short getShortAcquire(final Object base, final long offset) {
+        return UNSAFE.getShortAcquire(base, offset);
+    }
+
+    @Override
     public short getShortVolatile(final long address) {
         return UNSAFE.getShortVolatile(null, address);
     }
@@ -294,6 +374,26 @@ public enum UnsafeMemoryAccess implements MemoryAccess {
     @Override
     public short getShortVolatile(final Object base, final long offset) {
         return UNSAFE.getShortVolatile(base, offset);
+    }
+
+    @Override
+    public void putShortOpaque(final long address, final short value) {
+        UNSAFE.putShortOpaque(null, address, value);
+    }
+
+    @Override
+    public void putShortOpaque(final Object base, final long offset, final short value) {
+        UNSAFE.putShortOpaque(base, offset, value);
+    }
+
+    @Override
+    public void putShortRelease(final long address, final short value) {
+        UNSAFE.putShortRelease(null, address, value);
+    }
+
+    @Override
+    public void putShortRelease(final Object base, final long offset, final short value) {
+        UNSAFE.putShortRelease(base, offset, value);
     }
 
     @Override
@@ -307,6 +407,26 @@ public enum UnsafeMemoryAccess implements MemoryAccess {
     }
 
     @Override
+    public char getCharOpaque(final long address) {
+        return UNSAFE.getCharOpaque(null, address);
+    }
+
+    @Override
+    public char getCharOpaque(final Object base, final long offset) {
+        return UNSAFE.getCharOpaque(base, offset);
+    }
+
+    @Override
+    public char getCharAcquire(final long address) {
+        return UNSAFE.getCharAcquire(null, address);
+    }
+
+    @Override
+    public char getCharAcquire(final Object base, final long offset) {
+        return UNSAFE.getCharAcquire(base, offset);
+    }
+
+    @Override
     public char getCharVolatile(final long address) {
         return UNSAFE.getCharVolatile(null, address);
     }
@@ -314,6 +434,26 @@ public enum UnsafeMemoryAccess implements MemoryAccess {
     @Override
     public char getCharVolatile(final Object base, final long offset) {
         return UNSAFE.getCharVolatile(base, offset);
+    }
+
+    @Override
+    public void putCharOpaque(final long address, final char value) {
+        UNSAFE.putCharOpaque(null, address, value);
+    }
+
+    @Override
+    public void putCharOpaque(final Object base, final long offset, final char value) {
+        UNSAFE.putCharOpaque(base, offset, value);
+    }
+
+    @Override
+    public void putCharRelease(final long address, final char value) {
+        UNSAFE.putCharRelease(null, address, value);
+    }
+
+    @Override
+    public void putCharRelease(final Object base, final long offset, final char value) {
+        UNSAFE.putCharRelease(base, offset, value);
     }
 
     @Override
@@ -407,6 +547,28 @@ public enum UnsafeMemoryAccess implements MemoryAccess {
     }
 
     @Override
+    public int compareAndExchangeIntAcquire(final long address, final int expected, final int update) {
+        return UNSAFE.compareAndExchangeIntAcquire(null, address, expected, update);
+    }
+
+    @Override
+    public int compareAndExchangeIntAcquire(final Object base, final long offset,
+                                            final int expected, final int update) {
+        return UNSAFE.compareAndExchangeIntAcquire(base, offset, expected, update);
+    }
+
+    @Override
+    public int compareAndExchangeIntRelease(final long address, final int expected, final int update) {
+        return UNSAFE.compareAndExchangeIntRelease(null, address, expected, update);
+    }
+
+    @Override
+    public int compareAndExchangeIntRelease(final Object base, final long offset,
+                                            final int expected, final int update) {
+        return UNSAFE.compareAndExchangeIntRelease(base, offset, expected, update);
+    }
+
+    @Override
     public int getAndAddInt(final long address, final int delta) {
         return UNSAFE.getAndAddInt(null, address, delta);
     }
@@ -424,6 +586,96 @@ public enum UnsafeMemoryAccess implements MemoryAccess {
     @Override
     public int getAndSetInt(final Object base, final long offset, final int value) {
         return UNSAFE.getAndSetInt(base, offset, value);
+    }
+
+    @Override
+    public int getAndBitwiseOrInt(final long address, final int mask) {
+        return UNSAFE.getAndBitwiseOrInt(null, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseOrInt(final Object base, final long offset, final int mask) {
+        return UNSAFE.getAndBitwiseOrInt(base, offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntAcquire(final long address, final int mask) {
+        return UNSAFE.getAndBitwiseOrIntAcquire(null, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntAcquire(final Object base, final long offset, final int mask) {
+        return UNSAFE.getAndBitwiseOrIntAcquire(base, offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntRelease(final long address, final int mask) {
+        return UNSAFE.getAndBitwiseOrIntRelease(null, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntRelease(final Object base, final long offset, final int mask) {
+        return UNSAFE.getAndBitwiseOrIntRelease(base, offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndInt(final long address, final int mask) {
+        return UNSAFE.getAndBitwiseAndInt(null, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndInt(final Object base, final long offset, final int mask) {
+        return UNSAFE.getAndBitwiseAndInt(base, offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntAcquire(final long address, final int mask) {
+        return UNSAFE.getAndBitwiseAndIntAcquire(null, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntAcquire(final Object base, final long offset, final int mask) {
+        return UNSAFE.getAndBitwiseAndIntAcquire(base, offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntRelease(final long address, final int mask) {
+        return UNSAFE.getAndBitwiseAndIntRelease(null, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntRelease(final Object base, final long offset, final int mask) {
+        return UNSAFE.getAndBitwiseAndIntRelease(base, offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorInt(final long address, final int mask) {
+        return UNSAFE.getAndBitwiseXorInt(null, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorInt(final Object base, final long offset, final int mask) {
+        return UNSAFE.getAndBitwiseXorInt(base, offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntAcquire(final long address, final int mask) {
+        return UNSAFE.getAndBitwiseXorIntAcquire(null, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntAcquire(final Object base, final long offset, final int mask) {
+        return UNSAFE.getAndBitwiseXorIntAcquire(base, offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntRelease(final long address, final int mask) {
+        return UNSAFE.getAndBitwiseXorIntRelease(null, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntRelease(final Object base, final long offset, final int mask) {
+        return UNSAFE.getAndBitwiseXorIntRelease(base, offset, mask);
     }
 
     @Override
@@ -507,6 +759,28 @@ public enum UnsafeMemoryAccess implements MemoryAccess {
     }
 
     @Override
+    public long compareAndExchangeLongAcquire(final long address, final long expected, final long update) {
+        return UNSAFE.compareAndExchangeLongAcquire(null, address, expected, update);
+    }
+
+    @Override
+    public long compareAndExchangeLongAcquire(final Object base, final long offset,
+                                              final long expected, final long update) {
+        return UNSAFE.compareAndExchangeLongAcquire(base, offset, expected, update);
+    }
+
+    @Override
+    public long compareAndExchangeLongRelease(final long address, final long expected, final long update) {
+        return UNSAFE.compareAndExchangeLongRelease(null, address, expected, update);
+    }
+
+    @Override
+    public long compareAndExchangeLongRelease(final Object base, final long offset,
+                                              final long expected, final long update) {
+        return UNSAFE.compareAndExchangeLongRelease(base, offset, expected, update);
+    }
+
+    @Override
     public long getAndAddLong(final long address, final long delta) {
         return UNSAFE.getAndAddLong(null, address, delta);
     }
@@ -524,6 +798,96 @@ public enum UnsafeMemoryAccess implements MemoryAccess {
     @Override
     public long getAndSetLong(final Object base, final long offset, final long value) {
         return UNSAFE.getAndSetLong(base, offset, value);
+    }
+
+    @Override
+    public long getAndBitwiseOrLong(final long address, final long mask) {
+        return UNSAFE.getAndBitwiseOrLong(null, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseOrLong(final Object base, final long offset, final long mask) {
+        return UNSAFE.getAndBitwiseOrLong(base, offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongAcquire(final long address, final long mask) {
+        return UNSAFE.getAndBitwiseOrLongAcquire(null, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongAcquire(final Object base, final long offset, final long mask) {
+        return UNSAFE.getAndBitwiseOrLongAcquire(base, offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongRelease(final long address, final long mask) {
+        return UNSAFE.getAndBitwiseOrLongRelease(null, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongRelease(final Object base, final long offset, final long mask) {
+        return UNSAFE.getAndBitwiseOrLongRelease(base, offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLong(final long address, final long mask) {
+        return UNSAFE.getAndBitwiseAndLong(null, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLong(final Object base, final long offset, final long mask) {
+        return UNSAFE.getAndBitwiseAndLong(base, offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongAcquire(final long address, final long mask) {
+        return UNSAFE.getAndBitwiseAndLongAcquire(null, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongAcquire(final Object base, final long offset, final long mask) {
+        return UNSAFE.getAndBitwiseAndLongAcquire(base, offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongRelease(final long address, final long mask) {
+        return UNSAFE.getAndBitwiseAndLongRelease(null, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongRelease(final Object base, final long offset, final long mask) {
+        return UNSAFE.getAndBitwiseAndLongRelease(base, offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLong(final long address, final long mask) {
+        return UNSAFE.getAndBitwiseXorLong(null, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLong(final Object base, final long offset, final long mask) {
+        return UNSAFE.getAndBitwiseXorLong(base, offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongAcquire(final long address, final long mask) {
+        return UNSAFE.getAndBitwiseXorLongAcquire(null, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongAcquire(final Object base, final long offset, final long mask) {
+        return UNSAFE.getAndBitwiseXorLongAcquire(base, offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongRelease(final long address, final long mask) {
+        return UNSAFE.getAndBitwiseXorLongRelease(null, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongRelease(final Object base, final long offset, final long mask) {
+        return UNSAFE.getAndBitwiseXorLongRelease(base, offset, mask);
     }
 
     @Override

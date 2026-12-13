@@ -11,8 +11,9 @@ Package `org.tools4j.mmap.core.buffer` of `mmap-core`, with `MemoryBuffers` as t
 * flyweights wrapping direct memory, byte buffers and arrays, and buffers of fixed or expandable capacity, on the heap
   or direct
 * little endian unless another byte order is given, all accesses bounds checked
-* ordered and atomic accesses (`putLongRelease`, `getLongAcquire`, `compareAndSetLong`, ...) on direct memory and on
-  heap memory backed by a `long[]`, as allocated by `MemoryBuffers.allocate(..)`, at naturally aligned positions
+* ordered and atomic accesses (`putLongRelease`, `getLongAcquire`, `compareAndSetLong`, `getAndBitwiseOrLong`, ...) on
+  direct memory and on heap memory backed by a `long[]`, as allocated by `MemoryBuffers.allocate(..)`, at naturally
+  aligned positions
 * memory access through `jdk.internal.misc.Unsafe` by default, or through the Foreign Function and Memory API on
   Java 22 or later with `-Dmmap.core.memoryAccess=FFM` (plus `--enable-native-access=ALL-UNNAMED` to avoid a warning,
   and `--add-opens=java.base/java.nio=ALL-UNNAMED` to access byte buffers without allocating, see
@@ -56,11 +57,13 @@ and the JDK's `ByteBuffer`, as of Agrona 2.7.1, Chronicle Bytes 2026.4 and Netty
 | Alignment | ✅<br>direct, also expandable and kept when growing<p><sub>(8 bytes by default, or any multiple of 8)</sub> |  ☑️<br>direct only<br><br><br><p><sub>(expandable ones are not aligned)</sub> | – | ☑️<br>pooled&nbsp;direct&nbsp;only<br>also&nbsp;when&nbsp;growing<br><br><p><sub>(opt-in, not with the default allocator)</sub> | ☑️<br>direct only<br><br><br><p><sub>via `alignedSlice(..)`</sub> |
 | Byte&nbsp;order | little endian,<br>any per call | native,<br>any per call | native | big endian,<br><sub>or `…LE` methods</sub> | big endian,<br>any per buffer |
 | Ordered&nbsp;int/long | ✅<br>opaque, acquire/release, volatile | ✅<br>opaque, acquire/release, volatile | ☑️<br><br>ordered write,<br>volatile | – | – |
-| Atomic&nbsp;int/long | ✅<br>CAS, compare-and-exchange, get-and-add/set | ✅<br>CAS, compare-and-exchange, get-and-add/set | ✅<br>CAS, add-and-get, test-and-set<br>&nbsp; | – | – |
-| Volatile&nbsp;byte/short/char | ✅ | ✅ | ✅<br><sub>(byte/short)</sub> | – | – |
+| Atomic&nbsp;int/long | ✅<br>CAS, compare-and-exchange<sup>1</sup>, get-and-add/set, get-and-bitwise-or/and/xor<sup>1</sup> | ✅<br>CAS, compare-and-exchange, get-and-add/set | ✅<br>CAS, add-and-get, test-and-set<br>&nbsp; | – | – |
+| Ordered&nbsp;byte/short/char | ✅<br>opaque, acquire/release, volatile | ☑️<br>volatile | ☑️<br>volatile<br><sub>(byte/short)</sub> | – | – |
 | Ordered&nbsp;on&nbsp;heap | <sub>`long[]`<br>(aligned)</sub> | <sub>`byte[]`<br>(unaligned)</sub> | <sub>`byte[]`<br>(unaligned)</sub> | – | – |
 | Memory&nbsp;freed&nbsp;by | garbage collector | garbage collector | reference counting | reference counting | garbage collector |
 | Access&nbsp;through | Unsafe or FFM | Unsafe | Unsafe | var handles<br><sub>(Java 24+ default)</sub><br>or Unsafe | JDK |
+
+<sup>1</sup> also with acquire or release semantics
 
 ### Safety & Exceptions
 | On misuse | mmap-core<br>`MemoryBuffer` | Agrona<br>`UnsafeBuffer` | Chronicle<br>`Bytes` | Netty<br>`ByteBuf` | JDK<br>`ByteBuffer` |

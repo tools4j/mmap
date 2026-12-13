@@ -29,10 +29,11 @@ import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import static java.util.Objects.requireNonNull;
 
 /**
- * Lock-free bit set of IDs in a {@link MutableMemoryBuffer}, acquiring the lowest free ID with compare-and-set. The
- * buffer can be a mapped file shared across processes, as used by the appender ID pool of a queue, or memory
- * {@linkplain #allocate(int) allocated} for use within this process. Bit sets with different max IDs may share a
- * buffer, each acquiring only IDs below its own max.
+ * Lock-free bit set of IDs in a {@link MutableMemoryBuffer}, acquiring the lowest free ID with an atomic bitwise OR
+ * and releasing an ID with an atomic bitwise AND: changes of other IDs in the same word make no operation retry, and
+ * acquiring retries only if another thread took the same ID first. The buffer can be a mapped file shared across
+ * processes, as used by the appender ID pool of a queue, or memory {@linkplain #allocate(int) allocated} for use
+ * within this process. Bit sets with different max IDs may share a buffer, each acquiring only IDs below its own max.
  */
 public final class AtomicIdBitSet {
     /** Returned by {@link #acquire()} if no ID is free */
@@ -104,14 +105,12 @@ public final class AtomicIdBitSet {
     public int acquire() {
         for (int index = 0; index <= lastWordIndex; index += Long.BYTES) {
             final long idMask = index == lastWordIndex ? lastWordMask : -1L;
-            long idBitSet;
             long idBit;
-            do {
-                idBitSet = buffer.getLongAcquire(index);
-                idBit = Long.lowestOneBit(~idBitSet & idMask);
-            } while (idBit != 0 && !buffer.compareAndSetLong(index, idBitSet, idBitSet | idBit));
-            if (idBit != 0) {
-                return index / Long.BYTES * Long.SIZE + Long.numberOfTrailingZeros(idBit);
+            while ((idBit = Long.lowestOneBit(~buffer.getLongAcquire(index) & idMask)) != 0) {
+                final boolean acquired = (buffer.getAndBitwiseOrLong(index, idBit) & idBit) == 0;
+                if (acquired) {
+                    return index / Long.BYTES * Long.SIZE + Long.numberOfTrailingZeros(idBit);
+                }
             }
         }
         return NO_ID;
@@ -129,14 +128,8 @@ public final class AtomicIdBitSet {
             throw new IllegalArgumentException("Invalid ID: " + id);
         }
         final int index = (id / Long.SIZE) * Long.BYTES;
-        final long mask = ~(1L << id);
-        long curBitSet;
-        long newBitSet;
-        do {
-            curBitSet = buffer.getLongAcquire(index);
-            newBitSet = curBitSet & mask;
-        } while (curBitSet != newBitSet && !buffer.compareAndSetLong(index, curBitSet, newBitSet));
-        return curBitSet != newBitSet;
+        final long idBit = 1L << id;
+        return (buffer.getAndBitwiseAndLong(index, ~idBit) & idBit) != 0;
     }
 
     /**

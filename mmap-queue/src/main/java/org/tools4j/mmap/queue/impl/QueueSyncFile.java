@@ -206,17 +206,7 @@ final class QueueSyncFile implements Closeable {
      * @throws IllegalStateException if the file was opened read-only
      */
     void markFailed() {
-        //TODO use an atomic or (getAndBitwiseOr) once MutableMemoryBuffer supports it
-        final MutableMemoryBuffer writable = writableBuffer();
-        //NOTE: opaque suffices, the CAS checks the value read
-        int flags = writable.getIntOpaque(FLAGS_OFFSET);
-        while ((flags & FAILED_FLAG) == 0) {
-            final int witness = writable.compareAndExchangeInt(FLAGS_OFFSET, flags, flags | FAILED_FLAG);
-            if (witness == flags) {
-                return;
-            }
-            flags = witness;
-        }
+        writableBuffer().getAndBitwiseOrInt(FLAGS_OFFSET, FAILED_FLAG);
     }
 
     /**

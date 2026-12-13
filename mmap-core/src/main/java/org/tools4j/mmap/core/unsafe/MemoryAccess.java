@@ -408,6 +408,66 @@ public interface MemoryAccess {
     void putLong(Object base, long offset, long value);
 
     /**
+     * Reads a byte in native byte order with opaque access.
+     *
+     * @param address the address
+     * @return the value
+     */
+    byte getByteOpaque(long address);
+
+    /**
+     * Reads a byte in native byte order with opaque access.
+     *
+     * @param base   the byte array, as returned by {@link #heapBase(byte[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(byte[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @return the value
+     */
+    byte getByteOpaque(byte[] base, long offset);
+
+    /**
+     * Reads a byte in native byte order with opaque access.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @return the value
+     */
+    byte getByteOpaque(Object base, long offset);
+
+    /**
+     * Reads a byte in native byte order with acquire access.
+     *
+     * @param address the address
+     * @return the value
+     */
+    byte getByteAcquire(long address);
+
+    /**
+     * Reads a byte in native byte order with acquire access.
+     *
+     * @param base   the byte array, as returned by {@link #heapBase(byte[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(byte[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @return the value
+     */
+    byte getByteAcquire(byte[] base, long offset);
+
+    /**
+     * Reads a byte in native byte order with acquire access.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @return the value
+     */
+    byte getByteAcquire(Object base, long offset);
+
+    /**
      * Reads a byte in native byte order with volatile access.
      *
      * @param address the address
@@ -436,6 +496,66 @@ public interface MemoryAccess {
      * @return the value
      */
     byte getByteVolatile(Object base, long offset);
+
+    /**
+     * Writes a byte in native byte order with opaque access.
+     *
+     * @param address the address
+     * @param value   the value
+     */
+    void putByteOpaque(long address, byte value);
+
+    /**
+     * Writes a byte in native byte order with opaque access.
+     *
+     * @param base   the byte array, as returned by {@link #heapBase(byte[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(byte[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param value  the value
+     */
+    void putByteOpaque(byte[] base, long offset, byte value);
+
+    /**
+     * Writes a byte in native byte order with opaque access.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param value  the value
+     */
+    void putByteOpaque(Object base, long offset, byte value);
+
+    /**
+     * Writes a byte in native byte order with release access.
+     *
+     * @param address the address
+     * @param value   the value
+     */
+    void putByteRelease(long address, byte value);
+
+    /**
+     * Writes a byte in native byte order with release access.
+     *
+     * @param base   the byte array, as returned by {@link #heapBase(byte[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(byte[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param value  the value
+     */
+    void putByteRelease(byte[] base, long offset, byte value);
+
+    /**
+     * Writes a byte in native byte order with release access.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param value  the value
+     */
+    void putByteRelease(Object base, long offset, byte value);
 
     /**
      * Writes a byte in native byte order with volatile access.
@@ -468,6 +588,44 @@ public interface MemoryAccess {
     void putByteVolatile(Object base, long offset, byte value);
 
     /**
+     * Reads a short in native byte order with opaque access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @return the value
+     */
+    short getShortOpaque(long address);
+
+    /**
+     * Reads a short in native byte order with opaque access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @return the value
+     */
+    short getShortOpaque(Object base, long offset);
+
+    /**
+     * Reads a short in native byte order with acquire access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @return the value
+     */
+    short getShortAcquire(long address);
+
+    /**
+     * Reads a short in native byte order with acquire access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @return the value
+     */
+    short getShortAcquire(Object base, long offset);
+
+    /**
      * Reads a short in native byte order with volatile access, at a naturally aligned address.
      *
      * @param address the address
@@ -485,6 +643,44 @@ public interface MemoryAccess {
      * @return the value
      */
     short getShortVolatile(Object base, long offset);
+
+    /**
+     * Writes a short in native byte order with opaque access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param value   the value
+     */
+    void putShortOpaque(long address, short value);
+
+    /**
+     * Writes a short in native byte order with opaque access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param value  the value
+     */
+    void putShortOpaque(Object base, long offset, short value);
+
+    /**
+     * Writes a short in native byte order with release access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param value   the value
+     */
+    void putShortRelease(long address, short value);
+
+    /**
+     * Writes a short in native byte order with release access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param value  the value
+     */
+    void putShortRelease(Object base, long offset, short value);
 
     /**
      * Writes a short in native byte order with volatile access, at a naturally aligned address.
@@ -506,6 +702,44 @@ public interface MemoryAccess {
     void putShortVolatile(Object base, long offset, short value);
 
     /**
+     * Reads a char in native byte order with opaque access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @return the value
+     */
+    char getCharOpaque(long address);
+
+    /**
+     * Reads a char in native byte order with opaque access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @return the value
+     */
+    char getCharOpaque(Object base, long offset);
+
+    /**
+     * Reads a char in native byte order with acquire access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @return the value
+     */
+    char getCharAcquire(long address);
+
+    /**
+     * Reads a char in native byte order with acquire access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @return the value
+     */
+    char getCharAcquire(Object base, long offset);
+
+    /**
      * Reads a char in native byte order with volatile access, at a naturally aligned address.
      *
      * @param address the address
@@ -523,6 +757,44 @@ public interface MemoryAccess {
      * @return the value
      */
     char getCharVolatile(Object base, long offset);
+
+    /**
+     * Writes a char in native byte order with opaque access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param value   the value
+     */
+    void putCharOpaque(long address, char value);
+
+    /**
+     * Writes a char in native byte order with opaque access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param value  the value
+     */
+    void putCharOpaque(Object base, long offset, char value);
+
+    /**
+     * Writes a char in native byte order with release access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param value   the value
+     */
+    void putCharRelease(long address, char value);
+
+    /**
+     * Writes a char in native byte order with release access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param value  the value
+     */
+    void putCharRelease(Object base, long offset, char value);
 
     /**
      * Writes a char in native byte order with volatile access, at a naturally aligned address.
@@ -708,6 +980,56 @@ public interface MemoryAccess {
     int compareAndExchangeInt(Object base, long offset, int expected, int update);
 
     /**
+     * Atomically sets an int in native byte order if it is the expected value, reading with acquire and writing with
+     * plain access, at a naturally aligned address, returning the value found.
+     *
+     * @param address  the address
+     * @param expected the expected value
+     * @param update   the new value
+     * @return the value found
+     */
+    int compareAndExchangeIntAcquire(long address, int expected, int update);
+
+    /**
+     * Atomically sets an int in native byte order if it is the expected value, reading with acquire and writing with
+     * plain access, at a naturally aligned address, returning the value found.
+     *
+     * @param base     the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *                 not a {@code byte[]}
+     * @param offset   the offset as returned by {@link #heapOffset(long[], int)} or
+     *                 {@link #heapOffset(ByteBuffer, int)}
+     * @param expected the expected value
+     * @param update   the new value
+     * @return the value found
+     */
+    int compareAndExchangeIntAcquire(Object base, long offset, int expected, int update);
+
+    /**
+     * Atomically sets an int in native byte order if it is the expected value, reading with plain and writing with
+     * release access, at a naturally aligned address, returning the value found.
+     *
+     * @param address  the address
+     * @param expected the expected value
+     * @param update   the new value
+     * @return the value found
+     */
+    int compareAndExchangeIntRelease(long address, int expected, int update);
+
+    /**
+     * Atomically sets an int in native byte order if it is the expected value, reading with plain and writing with
+     * release access, at a naturally aligned address, returning the value found.
+     *
+     * @param base     the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *                 not a {@code byte[]}
+     * @param offset   the offset as returned by {@link #heapOffset(long[], int)} or
+     *                 {@link #heapOffset(ByteBuffer, int)}
+     * @param expected the expected value
+     * @param update   the new value
+     * @return the value found
+     */
+    int compareAndExchangeIntRelease(Object base, long offset, int expected, int update);
+
+    /**
      * Atomically adds to an int in native byte order, with volatile access, at a naturally aligned address.
      *
      * @param address the address
@@ -748,6 +1070,213 @@ public interface MemoryAccess {
      * @return the value before writing
      */
     int getAndSetInt(Object base, long offset, int value);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise OR with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseOrInt(long address, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise OR with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseOrInt(Object base, long offset, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise OR with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseOrIntAcquire(long address, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise OR with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseOrIntAcquire(Object base, long offset, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise OR with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseOrIntRelease(long address, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise OR with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseOrIntRelease(Object base, long offset, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise AND with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseAndInt(long address, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise AND with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseAndInt(Object base, long offset, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise AND with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseAndIntAcquire(long address, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise AND with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseAndIntAcquire(Object base, long offset, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise AND with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseAndIntRelease(long address, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise AND with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseAndIntRelease(Object base, long offset, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise XOR with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseXorInt(long address, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise XOR with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseXorInt(Object base, long offset, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise XOR with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseXorIntAcquire(long address, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise XOR with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseXorIntAcquire(Object base, long offset, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise XOR with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseXorIntRelease(long address, int mask);
+
+    /**
+     * Atomically sets an int in native byte order to its bitwise XOR with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    int getAndBitwiseXorIntRelease(Object base, long offset, int mask);
 
     /**
      * Reads a long in native byte order with opaque access, at a naturally aligned address.
@@ -914,6 +1443,56 @@ public interface MemoryAccess {
     long compareAndExchangeLong(Object base, long offset, long expected, long update);
 
     /**
+     * Atomically sets a long in native byte order if it is the expected value, reading with acquire and writing with
+     * plain access, at a naturally aligned address, returning the value found.
+     *
+     * @param address  the address
+     * @param expected the expected value
+     * @param update   the new value
+     * @return the value found
+     */
+    long compareAndExchangeLongAcquire(long address, long expected, long update);
+
+    /**
+     * Atomically sets a long in native byte order if it is the expected value, reading with acquire and writing with
+     * plain access, at a naturally aligned address, returning the value found.
+     *
+     * @param base     the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *                 not a {@code byte[]}
+     * @param offset   the offset as returned by {@link #heapOffset(long[], int)} or
+     *                 {@link #heapOffset(ByteBuffer, int)}
+     * @param expected the expected value
+     * @param update   the new value
+     * @return the value found
+     */
+    long compareAndExchangeLongAcquire(Object base, long offset, long expected, long update);
+
+    /**
+     * Atomically sets a long in native byte order if it is the expected value, reading with plain and writing with
+     * release access, at a naturally aligned address, returning the value found.
+     *
+     * @param address  the address
+     * @param expected the expected value
+     * @param update   the new value
+     * @return the value found
+     */
+    long compareAndExchangeLongRelease(long address, long expected, long update);
+
+    /**
+     * Atomically sets a long in native byte order if it is the expected value, reading with plain and writing with
+     * release access, at a naturally aligned address, returning the value found.
+     *
+     * @param base     the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *                 not a {@code byte[]}
+     * @param offset   the offset as returned by {@link #heapOffset(long[], int)} or
+     *                 {@link #heapOffset(ByteBuffer, int)}
+     * @param expected the expected value
+     * @param update   the new value
+     * @return the value found
+     */
+    long compareAndExchangeLongRelease(Object base, long offset, long expected, long update);
+
+    /**
      * Atomically adds to a long in native byte order, with volatile access, at a naturally aligned address.
      *
      * @param address the address
@@ -954,6 +1533,213 @@ public interface MemoryAccess {
      * @return the value before writing
      */
     long getAndSetLong(Object base, long offset, long value);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise OR with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseOrLong(long address, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise OR with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseOrLong(Object base, long offset, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise OR with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseOrLongAcquire(long address, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise OR with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseOrLongAcquire(Object base, long offset, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise OR with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseOrLongRelease(long address, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise OR with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseOrLongRelease(Object base, long offset, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise AND with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseAndLong(long address, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise AND with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseAndLong(Object base, long offset, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise AND with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseAndLongAcquire(long address, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise AND with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseAndLongAcquire(Object base, long offset, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise AND with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseAndLongRelease(long address, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise AND with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseAndLongRelease(Object base, long offset, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise XOR with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseXorLong(long address, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise XOR with the mask, with volatile access, at a
+     * naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseXorLong(Object base, long offset, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise XOR with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseXorLongAcquire(long address, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise XOR with the mask, reading with acquire and writing
+     * with plain access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseXorLongAcquire(Object base, long offset, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise XOR with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param address the address
+     * @param mask    the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseXorLongRelease(long address, long mask);
+
+    /**
+     * Atomically sets a long in native byte order to its bitwise XOR with the mask, reading with plain and writing with
+     * release access, at a naturally aligned address.
+     *
+     * @param base   the heap base as returned by {@link #heapBase(long[])}, or by {@link #heapBase(ByteBuffer)} if
+     *               not a {@code byte[]}
+     * @param offset the offset as returned by {@link #heapOffset(long[], int)} or
+     *               {@link #heapOffset(ByteBuffer, int)}
+     * @param mask   the mask
+     * @return the value before the update
+     */
+    long getAndBitwiseXorLongRelease(Object base, long offset, long mask);
 
     /**
      * Copies bytes, also between direct and heap memory, and also between overlapping ranges.

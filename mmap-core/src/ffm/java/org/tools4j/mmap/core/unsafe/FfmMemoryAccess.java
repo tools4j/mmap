@@ -345,6 +345,36 @@ public enum FfmMemoryAccess implements MemoryAccess, Describable {
     }
 
     @Override
+    public byte getByteOpaque(final long address) {
+        return (byte) BYTE.getOpaque(ALL, address);
+    }
+
+    @Override
+    public byte getByteOpaque(final Object base, final long offset) {
+        return (byte) BYTE.getOpaque(segment(base), offset);
+    }
+
+    @Override
+    public byte getByteOpaque(final byte[] base, final long offset) {
+        return (byte) BYTES.getOpaque(base, (int) offset);
+    }
+
+    @Override
+    public byte getByteAcquire(final long address) {
+        return (byte) BYTE.getAcquire(ALL, address);
+    }
+
+    @Override
+    public byte getByteAcquire(final Object base, final long offset) {
+        return (byte) BYTE.getAcquire(segment(base), offset);
+    }
+
+    @Override
+    public byte getByteAcquire(final byte[] base, final long offset) {
+        return (byte) BYTES.getAcquire(base, (int) offset);
+    }
+
+    @Override
     public byte getByteVolatile(final long address) {
         return (byte) BYTE.getVolatile(ALL, address);
     }
@@ -357,6 +387,36 @@ public enum FfmMemoryAccess implements MemoryAccess, Describable {
     @Override
     public byte getByteVolatile(final byte[] base, final long offset) {
         return (byte) BYTES.getVolatile(base, (int) offset);
+    }
+
+    @Override
+    public void putByteOpaque(final long address, final byte value) {
+        BYTE.setOpaque(ALL, address, value);
+    }
+
+    @Override
+    public void putByteOpaque(final Object base, final long offset, final byte value) {
+        BYTE.setOpaque(segment(base), offset, value);
+    }
+
+    @Override
+    public void putByteOpaque(final byte[] base, final long offset, final byte value) {
+        BYTES.setOpaque(base, (int) offset, value);
+    }
+
+    @Override
+    public void putByteRelease(final long address, final byte value) {
+        BYTE.setRelease(ALL, address, value);
+    }
+
+    @Override
+    public void putByteRelease(final Object base, final long offset, final byte value) {
+        BYTE.setRelease(segment(base), offset, value);
+    }
+
+    @Override
+    public void putByteRelease(final byte[] base, final long offset, final byte value) {
+        BYTES.setRelease(base, (int) offset, value);
     }
 
     @Override
@@ -375,6 +435,26 @@ public enum FfmMemoryAccess implements MemoryAccess, Describable {
     }
 
     @Override
+    public short getShortOpaque(final long address) {
+        return (short) SHORT.getOpaque(ALL, address);
+    }
+
+    @Override
+    public short getShortOpaque(final Object base, final long offset) {
+        return (short) SHORT.getOpaque(segment(base), offset);
+    }
+
+    @Override
+    public short getShortAcquire(final long address) {
+        return (short) SHORT.getAcquire(ALL, address);
+    }
+
+    @Override
+    public short getShortAcquire(final Object base, final long offset) {
+        return (short) SHORT.getAcquire(segment(base), offset);
+    }
+
+    @Override
     public short getShortVolatile(final long address) {
         return (short) SHORT.getVolatile(ALL, address);
     }
@@ -382,6 +462,26 @@ public enum FfmMemoryAccess implements MemoryAccess, Describable {
     @Override
     public short getShortVolatile(final Object base, final long offset) {
         return (short) SHORT.getVolatile(segment(base), offset);
+    }
+
+    @Override
+    public void putShortOpaque(final long address, final short value) {
+        SHORT.setOpaque(ALL, address, value);
+    }
+
+    @Override
+    public void putShortOpaque(final Object base, final long offset, final short value) {
+        SHORT.setOpaque(segment(base), offset, value);
+    }
+
+    @Override
+    public void putShortRelease(final long address, final short value) {
+        SHORT.setRelease(ALL, address, value);
+    }
+
+    @Override
+    public void putShortRelease(final Object base, final long offset, final short value) {
+        SHORT.setRelease(segment(base), offset, value);
     }
 
     @Override
@@ -395,6 +495,26 @@ public enum FfmMemoryAccess implements MemoryAccess, Describable {
     }
 
     @Override
+    public char getCharOpaque(final long address) {
+        return (char) CHAR.getOpaque(ALL, address);
+    }
+
+    @Override
+    public char getCharOpaque(final Object base, final long offset) {
+        return (char) CHAR.getOpaque(segment(base), offset);
+    }
+
+    @Override
+    public char getCharAcquire(final long address) {
+        return (char) CHAR.getAcquire(ALL, address);
+    }
+
+    @Override
+    public char getCharAcquire(final Object base, final long offset) {
+        return (char) CHAR.getAcquire(segment(base), offset);
+    }
+
+    @Override
     public char getCharVolatile(final long address) {
         return (char) CHAR.getVolatile(ALL, address);
     }
@@ -402,6 +522,26 @@ public enum FfmMemoryAccess implements MemoryAccess, Describable {
     @Override
     public char getCharVolatile(final Object base, final long offset) {
         return (char) CHAR.getVolatile(segment(base), offset);
+    }
+
+    @Override
+    public void putCharOpaque(final long address, final char value) {
+        CHAR.setOpaque(ALL, address, value);
+    }
+
+    @Override
+    public void putCharOpaque(final Object base, final long offset, final char value) {
+        CHAR.setOpaque(segment(base), offset, value);
+    }
+
+    @Override
+    public void putCharRelease(final long address, final char value) {
+        CHAR.setRelease(ALL, address, value);
+    }
+
+    @Override
+    public void putCharRelease(final Object base, final long offset, final char value) {
+        CHAR.setRelease(segment(base), offset, value);
     }
 
     @Override
@@ -495,6 +635,28 @@ public enum FfmMemoryAccess implements MemoryAccess, Describable {
     }
 
     @Override
+    public int compareAndExchangeIntAcquire(final long address, final int expected, final int update) {
+        return (int) INT.compareAndExchangeAcquire(ALL, address, expected, update);
+    }
+
+    @Override
+    public int compareAndExchangeIntAcquire(final Object base, final long offset,
+                                            final int expected, final int update) {
+        return (int) INT.compareAndExchangeAcquire(segment(base), offset, expected, update);
+    }
+
+    @Override
+    public int compareAndExchangeIntRelease(final long address, final int expected, final int update) {
+        return (int) INT.compareAndExchangeRelease(ALL, address, expected, update);
+    }
+
+    @Override
+    public int compareAndExchangeIntRelease(final Object base, final long offset,
+                                            final int expected, final int update) {
+        return (int) INT.compareAndExchangeRelease(segment(base), offset, expected, update);
+    }
+
+    @Override
     public int getAndAddInt(final long address, final int delta) {
         return (int) INT.getAndAdd(ALL, address, delta);
     }
@@ -512,6 +674,96 @@ public enum FfmMemoryAccess implements MemoryAccess, Describable {
     @Override
     public int getAndSetInt(final Object base, final long offset, final int value) {
         return (int) INT.getAndSet(segment(base), offset, value);
+    }
+
+    @Override
+    public int getAndBitwiseOrInt(final long address, final int mask) {
+        return (int) INT.getAndBitwiseOr(ALL, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseOrInt(final Object base, final long offset, final int mask) {
+        return (int) INT.getAndBitwiseOr(segment(base), offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntAcquire(final long address, final int mask) {
+        return (int) INT.getAndBitwiseOrAcquire(ALL, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntAcquire(final Object base, final long offset, final int mask) {
+        return (int) INT.getAndBitwiseOrAcquire(segment(base), offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntRelease(final long address, final int mask) {
+        return (int) INT.getAndBitwiseOrRelease(ALL, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntRelease(final Object base, final long offset, final int mask) {
+        return (int) INT.getAndBitwiseOrRelease(segment(base), offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndInt(final long address, final int mask) {
+        return (int) INT.getAndBitwiseAnd(ALL, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndInt(final Object base, final long offset, final int mask) {
+        return (int) INT.getAndBitwiseAnd(segment(base), offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntAcquire(final long address, final int mask) {
+        return (int) INT.getAndBitwiseAndAcquire(ALL, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntAcquire(final Object base, final long offset, final int mask) {
+        return (int) INT.getAndBitwiseAndAcquire(segment(base), offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntRelease(final long address, final int mask) {
+        return (int) INT.getAndBitwiseAndRelease(ALL, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntRelease(final Object base, final long offset, final int mask) {
+        return (int) INT.getAndBitwiseAndRelease(segment(base), offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorInt(final long address, final int mask) {
+        return (int) INT.getAndBitwiseXor(ALL, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorInt(final Object base, final long offset, final int mask) {
+        return (int) INT.getAndBitwiseXor(segment(base), offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntAcquire(final long address, final int mask) {
+        return (int) INT.getAndBitwiseXorAcquire(ALL, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntAcquire(final Object base, final long offset, final int mask) {
+        return (int) INT.getAndBitwiseXorAcquire(segment(base), offset, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntRelease(final long address, final int mask) {
+        return (int) INT.getAndBitwiseXorRelease(ALL, address, mask);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntRelease(final Object base, final long offset, final int mask) {
+        return (int) INT.getAndBitwiseXorRelease(segment(base), offset, mask);
     }
 
     @Override
@@ -595,6 +847,28 @@ public enum FfmMemoryAccess implements MemoryAccess, Describable {
     }
 
     @Override
+    public long compareAndExchangeLongAcquire(final long address, final long expected, final long update) {
+        return (long) LONG.compareAndExchangeAcquire(ALL, address, expected, update);
+    }
+
+    @Override
+    public long compareAndExchangeLongAcquire(final Object base, final long offset,
+                                              final long expected, final long update) {
+        return (long) LONG.compareAndExchangeAcquire(segment(base), offset, expected, update);
+    }
+
+    @Override
+    public long compareAndExchangeLongRelease(final long address, final long expected, final long update) {
+        return (long) LONG.compareAndExchangeRelease(ALL, address, expected, update);
+    }
+
+    @Override
+    public long compareAndExchangeLongRelease(final Object base, final long offset,
+                                              final long expected, final long update) {
+        return (long) LONG.compareAndExchangeRelease(segment(base), offset, expected, update);
+    }
+
+    @Override
     public long getAndAddLong(final long address, final long delta) {
         return (long) LONG.getAndAdd(ALL, address, delta);
     }
@@ -612,6 +886,96 @@ public enum FfmMemoryAccess implements MemoryAccess, Describable {
     @Override
     public long getAndSetLong(final Object base, final long offset, final long value) {
         return (long) LONG.getAndSet(segment(base), offset, value);
+    }
+
+    @Override
+    public long getAndBitwiseOrLong(final long address, final long mask) {
+        return (long) LONG.getAndBitwiseOr(ALL, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseOrLong(final Object base, final long offset, final long mask) {
+        return (long) LONG.getAndBitwiseOr(segment(base), offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongAcquire(final long address, final long mask) {
+        return (long) LONG.getAndBitwiseOrAcquire(ALL, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongAcquire(final Object base, final long offset, final long mask) {
+        return (long) LONG.getAndBitwiseOrAcquire(segment(base), offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongRelease(final long address, final long mask) {
+        return (long) LONG.getAndBitwiseOrRelease(ALL, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongRelease(final Object base, final long offset, final long mask) {
+        return (long) LONG.getAndBitwiseOrRelease(segment(base), offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLong(final long address, final long mask) {
+        return (long) LONG.getAndBitwiseAnd(ALL, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLong(final Object base, final long offset, final long mask) {
+        return (long) LONG.getAndBitwiseAnd(segment(base), offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongAcquire(final long address, final long mask) {
+        return (long) LONG.getAndBitwiseAndAcquire(ALL, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongAcquire(final Object base, final long offset, final long mask) {
+        return (long) LONG.getAndBitwiseAndAcquire(segment(base), offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongRelease(final long address, final long mask) {
+        return (long) LONG.getAndBitwiseAndRelease(ALL, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongRelease(final Object base, final long offset, final long mask) {
+        return (long) LONG.getAndBitwiseAndRelease(segment(base), offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLong(final long address, final long mask) {
+        return (long) LONG.getAndBitwiseXor(ALL, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLong(final Object base, final long offset, final long mask) {
+        return (long) LONG.getAndBitwiseXor(segment(base), offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongAcquire(final long address, final long mask) {
+        return (long) LONG.getAndBitwiseXorAcquire(ALL, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongAcquire(final Object base, final long offset, final long mask) {
+        return (long) LONG.getAndBitwiseXorAcquire(segment(base), offset, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongRelease(final long address, final long mask) {
+        return (long) LONG.getAndBitwiseXorRelease(ALL, address, mask);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongRelease(final Object base, final long offset, final long mask) {
+        return (long) LONG.getAndBitwiseXorRelease(segment(base), offset, mask);
     }
 
     @Override

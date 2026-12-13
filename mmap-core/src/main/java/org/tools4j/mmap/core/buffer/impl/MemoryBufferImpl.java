@@ -938,7 +938,29 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
         putLong(index, Double.doubleToRawLongBits(value), byteOrder);
     }
 
-    //--- volatile access to small types ---
+    //--- ordered access to small types ---
+
+    @Override
+    public byte getByteOpaque(final int index) {
+        checkBounds(index, Byte.BYTES);
+        final Object base = heapBase;
+        final byte result = base == null ? ACCESS.getByteOpaque(addressOrOffset + index)
+                : base instanceof byte[] bytes ? ACCESS.getByteOpaque(bytes, addressOrOffset + index)
+                : ACCESS.getByteOpaque(base, addressOrOffset + index);
+        Reference.reachabilityFence(this);
+        return result;
+    }
+
+    @Override
+    public byte getByteAcquire(final int index) {
+        checkBounds(index, Byte.BYTES);
+        final Object base = heapBase;
+        final byte result = base == null ? ACCESS.getByteAcquire(addressOrOffset + index)
+                : base instanceof byte[] bytes ? ACCESS.getByteAcquire(bytes, addressOrOffset + index)
+                : ACCESS.getByteAcquire(base, addressOrOffset + index);
+        Reference.reachabilityFence(this);
+        return result;
+    }
 
     @Override
     public byte getByteVolatile(final int index) {
@@ -949,6 +971,40 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
                 : ACCESS.getByteVolatile(base, addressOrOffset + index);
         Reference.reachabilityFence(this);
         return result;
+    }
+
+    @Override
+    public void putByteOpaque(final int index, final byte value) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Byte.BYTES);
+        }
+        checkWriteBounds(index, Byte.BYTES);
+        final Object base = heapBase;
+        if (base == null) {
+            ACCESS.putByteOpaque(addressOrOffset + index, value);
+        } else if (base instanceof byte[] bytes) {
+            ACCESS.putByteOpaque(bytes, addressOrOffset + index, value);
+        } else {
+            ACCESS.putByteOpaque(base, addressOrOffset + index, value);
+        }
+        Reference.reachabilityFence(this);
+    }
+
+    @Override
+    public void putByteRelease(final int index, final byte value) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Byte.BYTES);
+        }
+        checkWriteBounds(index, Byte.BYTES);
+        final Object base = heapBase;
+        if (base == null) {
+            ACCESS.putByteRelease(addressOrOffset + index, value);
+        } else if (base instanceof byte[] bytes) {
+            ACCESS.putByteRelease(bytes, addressOrOffset + index, value);
+        } else {
+            ACCESS.putByteRelease(base, addressOrOffset + index, value);
+        }
+        Reference.reachabilityFence(this);
     }
 
     @Override
@@ -969,6 +1025,36 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
     }
 
     @Override
+    public short getShortOpaque(final int index) {
+        return getShortOpaque(index, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public short getShortOpaque(final int index, final ByteOrder byteOrder) {
+        checkOrderedBounds(index, Short.BYTES);
+        final Object base = heapBase;
+        final short result = base == null ? ACCESS.getShortOpaque(addressOrOffset + index) :
+                ACCESS.getShortOpaque(base, addressOrOffset + index);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public short getShortAcquire(final int index) {
+        return getShortAcquire(index, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public short getShortAcquire(final int index, final ByteOrder byteOrder) {
+        checkOrderedBounds(index, Short.BYTES);
+        final Object base = heapBase;
+        final short result = base == null ? ACCESS.getShortAcquire(addressOrOffset + index) :
+                ACCESS.getShortAcquire(base, addressOrOffset + index);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
     public short getShortVolatile(final int index) {
         return getShortVolatile(index, ByteOrder.LITTLE_ENDIAN);
     }
@@ -981,6 +1067,48 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
                 ACCESS.getShortVolatile(base, addressOrOffset + index);
         Reference.reachabilityFence(this);
         return reorder(result, byteOrder);
+    }
+
+    @Override
+    public void putShortOpaque(final int index, final short value) {
+        putShortOpaque(index, value, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public void putShortOpaque(final int index, final short value, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Short.BYTES);
+        }
+        checkOrderedWriteBounds(index, Short.BYTES);
+        final Object base = heapBase;
+        final short reordered = reorder(value, byteOrder);
+        if (base == null) {
+            ACCESS.putShortOpaque(addressOrOffset + index, reordered);
+        } else {
+            ACCESS.putShortOpaque(base, addressOrOffset + index, reordered);
+        }
+        Reference.reachabilityFence(this);
+    }
+
+    @Override
+    public void putShortRelease(final int index, final short value) {
+        putShortRelease(index, value, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public void putShortRelease(final int index, final short value, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Short.BYTES);
+        }
+        checkOrderedWriteBounds(index, Short.BYTES);
+        final Object base = heapBase;
+        final short reordered = reorder(value, byteOrder);
+        if (base == null) {
+            ACCESS.putShortRelease(addressOrOffset + index, reordered);
+        } else {
+            ACCESS.putShortRelease(base, addressOrOffset + index, reordered);
+        }
+        Reference.reachabilityFence(this);
     }
 
     @Override
@@ -1005,6 +1133,36 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
     }
 
     @Override
+    public char getCharOpaque(final int index) {
+        return getCharOpaque(index, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public char getCharOpaque(final int index, final ByteOrder byteOrder) {
+        checkOrderedBounds(index, Character.BYTES);
+        final Object base = heapBase;
+        final char result = base == null ? ACCESS.getCharOpaque(addressOrOffset + index) :
+                ACCESS.getCharOpaque(base, addressOrOffset + index);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public char getCharAcquire(final int index) {
+        return getCharAcquire(index, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public char getCharAcquire(final int index, final ByteOrder byteOrder) {
+        checkOrderedBounds(index, Character.BYTES);
+        final Object base = heapBase;
+        final char result = base == null ? ACCESS.getCharAcquire(addressOrOffset + index) :
+                ACCESS.getCharAcquire(base, addressOrOffset + index);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
     public char getCharVolatile(final int index) {
         return getCharVolatile(index, ByteOrder.LITTLE_ENDIAN);
     }
@@ -1017,6 +1175,48 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
                 ACCESS.getCharVolatile(base, addressOrOffset + index);
         Reference.reachabilityFence(this);
         return reorder(result, byteOrder);
+    }
+
+    @Override
+    public void putCharOpaque(final int index, final char value) {
+        putCharOpaque(index, value, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public void putCharOpaque(final int index, final char value, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Character.BYTES);
+        }
+        checkOrderedWriteBounds(index, Character.BYTES);
+        final Object base = heapBase;
+        final char reordered = reorder(value, byteOrder);
+        if (base == null) {
+            ACCESS.putCharOpaque(addressOrOffset + index, reordered);
+        } else {
+            ACCESS.putCharOpaque(base, addressOrOffset + index, reordered);
+        }
+        Reference.reachabilityFence(this);
+    }
+
+    @Override
+    public void putCharRelease(final int index, final char value) {
+        putCharRelease(index, value, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public void putCharRelease(final int index, final char value, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Character.BYTES);
+        }
+        checkOrderedWriteBounds(index, Character.BYTES);
+        final Object base = heapBase;
+        final char reordered = reorder(value, byteOrder);
+        if (base == null) {
+            ACCESS.putCharRelease(addressOrOffset + index, reordered);
+        } else {
+            ACCESS.putCharRelease(base, addressOrOffset + index, reordered);
+        }
+        Reference.reachabilityFence(this);
     }
 
     @Override
@@ -1193,6 +1393,50 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
     }
 
     @Override
+    public int compareAndExchangeIntAcquire(final int index, final int expectedValue, final int updateValue) {
+        return compareAndExchangeIntAcquire(index, expectedValue, updateValue, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int compareAndExchangeIntAcquire(final int index, final int expectedValue, final int updateValue,
+                                            final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int expected = reorder(expectedValue, byteOrder);
+        final int update = reorder(updateValue, byteOrder);
+        final int result = base == null
+                ? ACCESS.compareAndExchangeIntAcquire(addressOrOffset + index, expected, update)
+                : ACCESS.compareAndExchangeIntAcquire(base, addressOrOffset + index, expected, update);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public int compareAndExchangeIntRelease(final int index, final int expectedValue, final int updateValue) {
+        return compareAndExchangeIntRelease(index, expectedValue, updateValue, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int compareAndExchangeIntRelease(final int index, final int expectedValue, final int updateValue,
+                                            final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int expected = reorder(expectedValue, byteOrder);
+        final int update = reorder(updateValue, byteOrder);
+        final int result = base == null
+                ? ACCESS.compareAndExchangeIntRelease(addressOrOffset + index, expected, update)
+                : ACCESS.compareAndExchangeIntRelease(base, addressOrOffset + index, expected, update);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
     public int getAndAddInt(final int index, final int delta) {
         return getAndAddInt(index, delta, ByteOrder.LITTLE_ENDIAN);
     }
@@ -1236,6 +1480,177 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
         final int reordered = reorder(value, byteOrder);
         final int result = base == null ? ACCESS.getAndSetInt(addressOrOffset + index, reordered) :
                 ACCESS.getAndSetInt(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public int getAndBitwiseOrInt(final int index, final int mask) {
+        return getAndBitwiseOrInt(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int getAndBitwiseOrInt(final int index, final int mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int reordered = reorder(mask, byteOrder);
+        final int result = base == null ? ACCESS.getAndBitwiseOrInt(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseOrInt(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntAcquire(final int index, final int mask) {
+        return getAndBitwiseOrIntAcquire(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntAcquire(final int index, final int mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int reordered = reorder(mask, byteOrder);
+        final int result = base == null ? ACCESS.getAndBitwiseOrIntAcquire(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseOrIntAcquire(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntRelease(final int index, final int mask) {
+        return getAndBitwiseOrIntRelease(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int getAndBitwiseOrIntRelease(final int index, final int mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int reordered = reorder(mask, byteOrder);
+        final int result = base == null ? ACCESS.getAndBitwiseOrIntRelease(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseOrIntRelease(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public int getAndBitwiseAndInt(final int index, final int mask) {
+        return getAndBitwiseAndInt(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int getAndBitwiseAndInt(final int index, final int mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int reordered = reorder(mask, byteOrder);
+        final int result = base == null ? ACCESS.getAndBitwiseAndInt(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseAndInt(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntAcquire(final int index, final int mask) {
+        return getAndBitwiseAndIntAcquire(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntAcquire(final int index, final int mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int reordered = reorder(mask, byteOrder);
+        final int result = base == null ? ACCESS.getAndBitwiseAndIntAcquire(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseAndIntAcquire(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntRelease(final int index, final int mask) {
+        return getAndBitwiseAndIntRelease(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int getAndBitwiseAndIntRelease(final int index, final int mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int reordered = reorder(mask, byteOrder);
+        final int result = base == null ? ACCESS.getAndBitwiseAndIntRelease(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseAndIntRelease(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public int getAndBitwiseXorInt(final int index, final int mask) {
+        return getAndBitwiseXorInt(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int getAndBitwiseXorInt(final int index, final int mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int reordered = reorder(mask, byteOrder);
+        final int result = base == null ? ACCESS.getAndBitwiseXorInt(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseXorInt(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntAcquire(final int index, final int mask) {
+        return getAndBitwiseXorIntAcquire(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntAcquire(final int index, final int mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int reordered = reorder(mask, byteOrder);
+        final int result = base == null ? ACCESS.getAndBitwiseXorIntAcquire(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseXorIntAcquire(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntRelease(final int index, final int mask) {
+        return getAndBitwiseXorIntRelease(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public int getAndBitwiseXorIntRelease(final int index, final int mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Integer.BYTES);
+        }
+        checkOrderedWriteBounds(index, Integer.BYTES);
+        final Object base = heapBase;
+        final int reordered = reorder(mask, byteOrder);
+        final int result = base == null ? ACCESS.getAndBitwiseXorIntRelease(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseXorIntRelease(base, addressOrOffset + index, reordered);
         Reference.reachabilityFence(this);
         return reorder(result, byteOrder);
     }
@@ -1393,6 +1808,50 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
     }
 
     @Override
+    public long compareAndExchangeLongAcquire(final int index, final long expectedValue, final long updateValue) {
+        return compareAndExchangeLongAcquire(index, expectedValue, updateValue, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long compareAndExchangeLongAcquire(final int index, final long expectedValue, final long updateValue,
+                                              final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long expected = reorder(expectedValue, byteOrder);
+        final long update = reorder(updateValue, byteOrder);
+        final long result = base == null
+                ? ACCESS.compareAndExchangeLongAcquire(addressOrOffset + index, expected, update)
+                : ACCESS.compareAndExchangeLongAcquire(base, addressOrOffset + index, expected, update);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public long compareAndExchangeLongRelease(final int index, final long expectedValue, final long updateValue) {
+        return compareAndExchangeLongRelease(index, expectedValue, updateValue, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long compareAndExchangeLongRelease(final int index, final long expectedValue, final long updateValue,
+                                              final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long expected = reorder(expectedValue, byteOrder);
+        final long update = reorder(updateValue, byteOrder);
+        final long result = base == null
+                ? ACCESS.compareAndExchangeLongRelease(addressOrOffset + index, expected, update)
+                : ACCESS.compareAndExchangeLongRelease(base, addressOrOffset + index, expected, update);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
     public long getAndAddLong(final int index, final long delta) {
         return getAndAddLong(index, delta, ByteOrder.LITTLE_ENDIAN);
     }
@@ -1436,6 +1895,177 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
         final long reordered = reorder(value, byteOrder);
         final long result = base == null ? ACCESS.getAndSetLong(addressOrOffset + index, reordered) :
                 ACCESS.getAndSetLong(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public long getAndBitwiseOrLong(final int index, final long mask) {
+        return getAndBitwiseOrLong(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long getAndBitwiseOrLong(final int index, final long mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long reordered = reorder(mask, byteOrder);
+        final long result = base == null ? ACCESS.getAndBitwiseOrLong(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseOrLong(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongAcquire(final int index, final long mask) {
+        return getAndBitwiseOrLongAcquire(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongAcquire(final int index, final long mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long reordered = reorder(mask, byteOrder);
+        final long result = base == null ? ACCESS.getAndBitwiseOrLongAcquire(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseOrLongAcquire(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongRelease(final int index, final long mask) {
+        return getAndBitwiseOrLongRelease(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long getAndBitwiseOrLongRelease(final int index, final long mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long reordered = reorder(mask, byteOrder);
+        final long result = base == null ? ACCESS.getAndBitwiseOrLongRelease(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseOrLongRelease(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public long getAndBitwiseAndLong(final int index, final long mask) {
+        return getAndBitwiseAndLong(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long getAndBitwiseAndLong(final int index, final long mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long reordered = reorder(mask, byteOrder);
+        final long result = base == null ? ACCESS.getAndBitwiseAndLong(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseAndLong(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongAcquire(final int index, final long mask) {
+        return getAndBitwiseAndLongAcquire(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongAcquire(final int index, final long mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long reordered = reorder(mask, byteOrder);
+        final long result = base == null ? ACCESS.getAndBitwiseAndLongAcquire(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseAndLongAcquire(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongRelease(final int index, final long mask) {
+        return getAndBitwiseAndLongRelease(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long getAndBitwiseAndLongRelease(final int index, final long mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long reordered = reorder(mask, byteOrder);
+        final long result = base == null ? ACCESS.getAndBitwiseAndLongRelease(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseAndLongRelease(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public long getAndBitwiseXorLong(final int index, final long mask) {
+        return getAndBitwiseXorLong(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long getAndBitwiseXorLong(final int index, final long mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long reordered = reorder(mask, byteOrder);
+        final long result = base == null ? ACCESS.getAndBitwiseXorLong(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseXorLong(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongAcquire(final int index, final long mask) {
+        return getAndBitwiseXorLongAcquire(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongAcquire(final int index, final long mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long reordered = reorder(mask, byteOrder);
+        final long result = base == null ? ACCESS.getAndBitwiseXorLongAcquire(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseXorLongAcquire(base, addressOrOffset + index, reordered);
+        Reference.reachabilityFence(this);
+        return reorder(result, byteOrder);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongRelease(final int index, final long mask) {
+        return getAndBitwiseXorLongRelease(index, mask, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Override
+    public long getAndBitwiseXorLongRelease(final int index, final long mask, final ByteOrder byteOrder) {
+        if (binding == EXPANDABLE) {
+            expandFor(index, Long.BYTES);
+        }
+        checkOrderedWriteBounds(index, Long.BYTES);
+        final Object base = heapBase;
+        final long reordered = reorder(mask, byteOrder);
+        final long result = base == null ? ACCESS.getAndBitwiseXorLongRelease(addressOrOffset + index, reordered) :
+                ACCESS.getAndBitwiseXorLongRelease(base, addressOrOffset + index, reordered);
         Reference.reachabilityFence(this);
         return reorder(result, byteOrder);
     }

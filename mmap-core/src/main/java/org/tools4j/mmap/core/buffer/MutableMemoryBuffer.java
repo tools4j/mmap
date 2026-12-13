@@ -293,6 +293,60 @@ public interface MutableMemoryBuffer extends MemoryBuffer {
     int compareAndExchangeInt(int index, int expectedValue, int updateValue, ByteOrder byteOrder);
 
     /**
+     * Atomically sets the int at the given index to the update value if it equals the expected value, reading with
+     * acquire and writing with plain access, and returns the value found.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param expectedValue the value expected at the index
+     * @param updateValue the value to write if the expected value was found
+     * @return the value found, equal to the expected value if the value was updated
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int compareAndExchangeIntAcquire(int index, int expectedValue, int updateValue);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to the update value if it equals the
+     * expected value, reading with acquire and writing with plain access, and returns the value found.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param expectedValue the value expected at the index
+     * @param updateValue the value to write if the expected value was found
+     * @param byteOrder the byte order of the int in memory
+     * @return the value found, equal to the expected value if the value was updated
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int compareAndExchangeIntAcquire(int index, int expectedValue, int updateValue, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the int at the given index to the update value if it equals the expected value, reading with
+     * plain and writing with release access, and returns the value found.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param expectedValue the value expected at the index
+     * @param updateValue the value to write if the expected value was found
+     * @return the value found, equal to the expected value if the value was updated
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int compareAndExchangeIntRelease(int index, int expectedValue, int updateValue);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to the update value if it equals the
+     * expected value, reading with plain and writing with release access, and returns the value found.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param expectedValue the value expected at the index
+     * @param updateValue the value to write if the expected value was found
+     * @param byteOrder the byte order of the int in memory
+     * @return the value found, equal to the expected value if the value was updated
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int compareAndExchangeIntRelease(int index, int expectedValue, int updateValue, ByteOrder byteOrder);
+
+    /**
      * Atomically adds a delta to the int at the given index, with volatile access.
      *
      * @param index the index of the first byte, naturally aligned
@@ -337,6 +391,228 @@ public interface MutableMemoryBuffer extends MemoryBuffer {
      * @throws IllegalStateException if the address of the int is not naturally aligned
      */
     int getAndSetInt(int index, int value, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the int at the given index to its bitwise OR with the mask, with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseOrInt(int index, int mask);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to its bitwise OR with the mask,
+     * with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @param byteOrder the byte order of the int in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseOrInt(int index, int mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the int at the given index to its bitwise OR with the mask, reading with acquire and writing with
+     * plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseOrIntAcquire(int index, int mask);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to its bitwise OR with the mask,
+     * reading with acquire and writing with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @param byteOrder the byte order of the int in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseOrIntAcquire(int index, int mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the int at the given index to its bitwise OR with the mask, reading with plain and writing with
+     * release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseOrIntRelease(int index, int mask);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to its bitwise OR with the mask,
+     * reading with plain and writing with release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @param byteOrder the byte order of the int in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseOrIntRelease(int index, int mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the int at the given index to its bitwise AND with the mask, with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseAndInt(int index, int mask);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to its bitwise AND with the mask,
+     * with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @param byteOrder the byte order of the int in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseAndInt(int index, int mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the int at the given index to its bitwise AND with the mask, reading with acquire and writing
+     * with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseAndIntAcquire(int index, int mask);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to its bitwise AND with the mask,
+     * reading with acquire and writing with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @param byteOrder the byte order of the int in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseAndIntAcquire(int index, int mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the int at the given index to its bitwise AND with the mask, reading with plain and writing with
+     * release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseAndIntRelease(int index, int mask);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to its bitwise AND with the mask,
+     * reading with plain and writing with release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @param byteOrder the byte order of the int in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseAndIntRelease(int index, int mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the int at the given index to its bitwise XOR with the mask, with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseXorInt(int index, int mask);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to its bitwise XOR with the mask,
+     * with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @param byteOrder the byte order of the int in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseXorInt(int index, int mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the int at the given index to its bitwise XOR with the mask, reading with acquire and writing
+     * with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseXorIntAcquire(int index, int mask);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to its bitwise XOR with the mask,
+     * reading with acquire and writing with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @param byteOrder the byte order of the int in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseXorIntAcquire(int index, int mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the int at the given index to its bitwise XOR with the mask, reading with plain and writing with
+     * release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseXorIntRelease(int index, int mask);
+
+    /**
+     * Atomically sets the int at the given index in the given byte order to its bitwise XOR with the mask,
+     * reading with plain and writing with release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @param byteOrder the byte order of the int in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the int is not naturally aligned
+     */
+    int getAndBitwiseXorIntRelease(int index, int mask, ByteOrder byteOrder);
 
     /**
      * Writes a long at the given index with opaque access.
@@ -456,6 +732,60 @@ public interface MutableMemoryBuffer extends MemoryBuffer {
     long compareAndExchangeLong(int index, long expectedValue, long updateValue, ByteOrder byteOrder);
 
     /**
+     * Atomically sets the long at the given index to the update value if it equals the expected value, reading with
+     * acquire and writing with plain access, and returns the value found.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param expectedValue the value expected at the index
+     * @param updateValue the value to write if the expected value was found
+     * @return the value found, equal to the expected value if the value was updated
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long compareAndExchangeLongAcquire(int index, long expectedValue, long updateValue);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to the update value if it equals the
+     * expected value, reading with acquire and writing with plain access, and returns the value found.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param expectedValue the value expected at the index
+     * @param updateValue the value to write if the expected value was found
+     * @param byteOrder the byte order of the long in memory
+     * @return the value found, equal to the expected value if the value was updated
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long compareAndExchangeLongAcquire(int index, long expectedValue, long updateValue, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the long at the given index to the update value if it equals the expected value, reading with
+     * plain and writing with release access, and returns the value found.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param expectedValue the value expected at the index
+     * @param updateValue the value to write if the expected value was found
+     * @return the value found, equal to the expected value if the value was updated
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long compareAndExchangeLongRelease(int index, long expectedValue, long updateValue);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to the update value if it equals the
+     * expected value, reading with plain and writing with release access, and returns the value found.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param expectedValue the value expected at the index
+     * @param updateValue the value to write if the expected value was found
+     * @param byteOrder the byte order of the long in memory
+     * @return the value found, equal to the expected value if the value was updated
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long compareAndExchangeLongRelease(int index, long expectedValue, long updateValue, ByteOrder byteOrder);
+
+    /**
      * Atomically adds a delta to the long at the given index, with volatile access.
      *
      * @param index the index of the first byte, naturally aligned
@@ -502,12 +832,292 @@ public interface MutableMemoryBuffer extends MemoryBuffer {
     long getAndSetLong(int index, long value, ByteOrder byteOrder);
 
     /**
+     * Atomically sets the long at the given index to its bitwise OR with the mask, with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseOrLong(int index, long mask);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to its bitwise OR with the mask,
+     * with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @param byteOrder the byte order of the long in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseOrLong(int index, long mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the long at the given index to its bitwise OR with the mask, reading with acquire and writing
+     * with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseOrLongAcquire(int index, long mask);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to its bitwise OR with the mask,
+     * reading with acquire and writing with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @param byteOrder the byte order of the long in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseOrLongAcquire(int index, long mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the long at the given index to its bitwise OR with the mask, reading with plain and writing with
+     * release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseOrLongRelease(int index, long mask);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to its bitwise OR with the mask,
+     * reading with plain and writing with release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to OR with
+     * @param byteOrder the byte order of the long in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseOrLongRelease(int index, long mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the long at the given index to its bitwise AND with the mask, with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseAndLong(int index, long mask);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to its bitwise AND with the mask,
+     * with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @param byteOrder the byte order of the long in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseAndLong(int index, long mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the long at the given index to its bitwise AND with the mask, reading with acquire and writing
+     * with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseAndLongAcquire(int index, long mask);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to its bitwise AND with the mask,
+     * reading with acquire and writing with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @param byteOrder the byte order of the long in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseAndLongAcquire(int index, long mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the long at the given index to its bitwise AND with the mask, reading with plain and writing with
+     * release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseAndLongRelease(int index, long mask);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to its bitwise AND with the mask,
+     * reading with plain and writing with release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to AND with
+     * @param byteOrder the byte order of the long in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseAndLongRelease(int index, long mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the long at the given index to its bitwise XOR with the mask, with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseXorLong(int index, long mask);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to its bitwise XOR with the mask,
+     * with volatile access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @param byteOrder the byte order of the long in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseXorLong(int index, long mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the long at the given index to its bitwise XOR with the mask, reading with acquire and writing
+     * with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseXorLongAcquire(int index, long mask);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to its bitwise XOR with the mask,
+     * reading with acquire and writing with plain access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @param byteOrder the byte order of the long in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseXorLongAcquire(int index, long mask, ByteOrder byteOrder);
+
+    /**
+     * Atomically sets the long at the given index to its bitwise XOR with the mask, reading with plain and writing with
+     * release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseXorLongRelease(int index, long mask);
+
+    /**
+     * Atomically sets the long at the given index in the given byte order to its bitwise XOR with the mask,
+     * reading with plain and writing with release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param mask the mask to XOR with
+     * @param byteOrder the byte order of the long in memory
+     * @return the value before the update
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the long is not naturally aligned
+     */
+    long getAndBitwiseXorLongRelease(int index, long mask, ByteOrder byteOrder);
+
+    /**
+     * Writes a byte at the given index with opaque access.
+     *
+     * @param index the index of the byte
+     * @param value the byte to write
+     */
+    void putByteOpaque(int index, byte value);
+
+    /**
+     * Writes a byte at the given index with release access.
+     *
+     * @param index the index of the byte
+     * @param value the byte to write
+     */
+    void putByteRelease(int index, byte value);
+
+    /**
      * Writes a byte at the given index with volatile access.
      *
      * @param index the index of the byte
      * @param value the byte to write
      */
     void putByteVolatile(int index, byte value);
+
+    /**
+     * Writes a short at the given index with opaque access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param value the short to write
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the short is not naturally aligned
+     */
+    void putShortOpaque(int index, short value);
+
+    /**
+     * Writes a short at the given index in the given byte order, with opaque access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param value the short to write
+     * @param byteOrder the byte order of the short in memory
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the short is not naturally aligned
+     */
+    void putShortOpaque(int index, short value, ByteOrder byteOrder);
+
+    /**
+     * Writes a short at the given index with release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param value the short to write
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the short is not naturally aligned
+     */
+    void putShortRelease(int index, short value);
+
+    /**
+     * Writes a short at the given index in the given byte order, with release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param value the short to write
+     * @param byteOrder the byte order of the short in memory
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the short is not naturally aligned
+     */
+    void putShortRelease(int index, short value, ByteOrder byteOrder);
 
     /**
      * Writes a short at the given index with volatile access.
@@ -529,6 +1139,48 @@ public interface MutableMemoryBuffer extends MemoryBuffer {
      * @throws IllegalStateException if the address of the short is not naturally aligned
      */
     void putShortVolatile(int index, short value, ByteOrder byteOrder);
+
+    /**
+     * Writes a char at the given index with opaque access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param value the char to write
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the char is not naturally aligned
+     */
+    void putCharOpaque(int index, char value);
+
+    /**
+     * Writes a char at the given index in the given byte order, with opaque access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param value the char to write
+     * @param byteOrder the byte order of the char in memory
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the char is not naturally aligned
+     */
+    void putCharOpaque(int index, char value, ByteOrder byteOrder);
+
+    /**
+     * Writes a char at the given index with release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param value the char to write
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the char is not naturally aligned
+     */
+    void putCharRelease(int index, char value);
+
+    /**
+     * Writes a char at the given index in the given byte order, with release access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param value the char to write
+     * @param byteOrder the byte order of the char in memory
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the char is not naturally aligned
+     */
+    void putCharRelease(int index, char value, ByteOrder byteOrder);
 
     /**
      * Writes a char at the given index with volatile access.

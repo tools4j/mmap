@@ -252,6 +252,105 @@ class MemoryBufferImplTest {
 
     @ParameterizedTest
     @EnumSource(TestMemory.class)
+    void orderedAccessToSmallTypesWorksInEveryMode(final TestMemory memory) {
+        if (!memory.orderedAccess) {
+            return;
+        }
+        final MutableMemoryBuffer buffer = memory.create(CAPACITY);
+        buffer.putByteOpaque(3, (byte) 5);
+        assertEquals((byte) 5, buffer.getByteOpaque(3));
+        buffer.putByteRelease(3, (byte) 6);
+        assertEquals((byte) 6, buffer.getByteAcquire(3));
+        buffer.putShortOpaque(2, (short) 0x0102);
+        assertEquals((short) 0x0102, buffer.getShortOpaque(2));
+        buffer.putShortRelease(2, (short) 0x0304);
+        assertEquals((short) 0x0304, buffer.getShortAcquire(2));
+        buffer.putShortRelease(2, (short) 0x0102, BIG_ENDIAN);
+        assertEquals((short) 0x0201, buffer.getShortOpaque(2));
+        assertEquals((short) 0x0102, buffer.getShortAcquire(2, BIG_ENDIAN));
+        buffer.putCharOpaque(4, (char) 0x0102);
+        assertEquals((char) 0x0102, buffer.getCharOpaque(4));
+        buffer.putCharRelease(4, (char) 0x0304);
+        assertEquals((char) 0x0304, buffer.getCharAcquire(4));
+        buffer.putCharOpaque(4, (char) 0x0102, BIG_ENDIAN);
+        assertEquals((char) 0x0201, buffer.getCharAcquire(4));
+        assertEquals((char) 0x0102, buffer.getCharOpaque(4, BIG_ENDIAN));
+    }
+
+    @ParameterizedTest
+    @EnumSource(TestMemory.class)
+    void compareAndExchangeWithAcquireOrReleaseReturnsTheValueFound(final TestMemory memory) {
+        if (!memory.orderedAccess) {
+            return;
+        }
+        final MutableMemoryBuffer buffer = memory.create(CAPACITY);
+        buffer.putLong(8, 7);
+        assertEquals(7, buffer.compareAndExchangeLongAcquire(8, 7, 9));
+        assertEquals(9, buffer.compareAndExchangeLongAcquire(8, 7, 10));
+        assertEquals(9, buffer.compareAndExchangeLongRelease(8, 9, 11));
+        assertEquals(11, buffer.compareAndExchangeLongRelease(8, 9, 12));
+        assertEquals(11, buffer.getLong(8));
+        buffer.putLong(8, 1, BIG_ENDIAN);
+        assertEquals(1, buffer.compareAndExchangeLongAcquire(8, 1, 2, BIG_ENDIAN));
+        assertEquals(2, buffer.compareAndExchangeLongRelease(8, 2, 3, BIG_ENDIAN));
+        assertEquals(Long.reverseBytes(3), buffer.getLong(8));
+
+        buffer.putInt(4, 7);
+        assertEquals(7, buffer.compareAndExchangeIntAcquire(4, 7, 9));
+        assertEquals(9, buffer.compareAndExchangeIntAcquire(4, 7, 10));
+        assertEquals(9, buffer.compareAndExchangeIntRelease(4, 9, 11));
+        assertEquals(11, buffer.compareAndExchangeIntRelease(4, 9, 12));
+        assertEquals(11, buffer.getInt(4));
+        buffer.putInt(4, 1, BIG_ENDIAN);
+        assertEquals(1, buffer.compareAndExchangeIntAcquire(4, 1, 2, BIG_ENDIAN));
+        assertEquals(2, buffer.compareAndExchangeIntRelease(4, 2, 3, BIG_ENDIAN));
+        assertEquals(Integer.reverseBytes(3), buffer.getInt(4));
+    }
+
+    @ParameterizedTest
+    @EnumSource(TestMemory.class)
+    void bitwiseOperationsReturnThePreviousValueInEveryMode(final TestMemory memory) {
+        if (!memory.orderedAccess) {
+            return;
+        }
+        final MutableMemoryBuffer buffer = memory.create(CAPACITY);
+        buffer.putLong(8, 0b1100);
+        assertEquals(0b1100, buffer.getAndBitwiseOrLong(8, 0b0011));
+        assertEquals(0b1111, buffer.getAndBitwiseAndLong(8, 0b0110));
+        assertEquals(0b0110, buffer.getAndBitwiseXorLong(8, 0b0101));
+        assertEquals(0b0011, buffer.getAndBitwiseOrLongAcquire(8, 1L << 40));
+        assertEquals(0b0011 | 1L << 40, buffer.getAndBitwiseAndLongAcquire(8, ~0b0001L));
+        assertEquals(0b0010 | 1L << 40, buffer.getAndBitwiseXorLongAcquire(8, 1L << 40));
+        assertEquals(0b0010, buffer.getAndBitwiseOrLongRelease(8, 0b1000));
+        assertEquals(0b1010, buffer.getAndBitwiseAndLongRelease(8, 0b1000));
+        assertEquals(0b1000, buffer.getAndBitwiseXorLongRelease(8, -1L));
+        assertEquals(~0b1000L, buffer.getLong(8));
+        buffer.putLong(8, 0x0100, BIG_ENDIAN);
+        assertEquals(0x0100, buffer.getAndBitwiseOrLong(8, 0x0001, BIG_ENDIAN));
+        assertEquals(0x0101, buffer.getAndBitwiseAndLongAcquire(8, 0x00FF, BIG_ENDIAN));
+        assertEquals(0x0001, buffer.getAndBitwiseXorLongRelease(8, 0x0003, BIG_ENDIAN));
+        assertEquals(0x0002, buffer.getLong(8, BIG_ENDIAN));
+
+        buffer.putInt(4, 0b1100);
+        assertEquals(0b1100, buffer.getAndBitwiseOrInt(4, 0b0011));
+        assertEquals(0b1111, buffer.getAndBitwiseAndInt(4, 0b0110));
+        assertEquals(0b0110, buffer.getAndBitwiseXorInt(4, 0b0101));
+        assertEquals(0b0011, buffer.getAndBitwiseOrIntAcquire(4, 1 << 20));
+        assertEquals(0b0011 | 1 << 20, buffer.getAndBitwiseAndIntAcquire(4, ~0b0001));
+        assertEquals(0b0010 | 1 << 20, buffer.getAndBitwiseXorIntAcquire(4, 1 << 20));
+        assertEquals(0b0010, buffer.getAndBitwiseOrIntRelease(4, 0b1000));
+        assertEquals(0b1010, buffer.getAndBitwiseAndIntRelease(4, 0b1000));
+        assertEquals(0b1000, buffer.getAndBitwiseXorIntRelease(4, -1));
+        assertEquals(~0b1000, buffer.getInt(4));
+        buffer.putInt(4, 0x0100, BIG_ENDIAN);
+        assertEquals(0x0100, buffer.getAndBitwiseOrInt(4, 0x0001, BIG_ENDIAN));
+        assertEquals(0x0101, buffer.getAndBitwiseAndIntAcquire(4, 0x00FF, BIG_ENDIAN));
+        assertEquals(0x0001, buffer.getAndBitwiseXorIntRelease(4, 0x0003, BIG_ENDIAN));
+        assertEquals(0x0002, buffer.getInt(4, BIG_ENDIAN));
+    }
+
+    @ParameterizedTest
+    @EnumSource(TestMemory.class)
     void orderedAccessToMultiByteValuesOfByteArrayMemoryIsUnsupported(final TestMemory memory) {
         if (memory.orderedAccess) {
             return;
@@ -265,8 +364,16 @@ class MemoryBufferImplTest {
         assertThrows(UnsupportedOperationException.class, () -> buffer.getIntAcquire(8));
         assertThrows(UnsupportedOperationException.class, () -> buffer.getShortVolatile(8));
         assertThrows(UnsupportedOperationException.class, () -> buffer.putCharVolatile(8, 'x'));
+        assertThrows(UnsupportedOperationException.class, () -> buffer.getShortAcquire(8));
+        assertThrows(UnsupportedOperationException.class, () -> buffer.putCharRelease(8, 'x'));
+        assertThrows(UnsupportedOperationException.class, () -> buffer.compareAndExchangeIntAcquire(8, 0, 1));
+        assertThrows(UnsupportedOperationException.class, () -> buffer.getAndBitwiseOrLong(8, 1));
         buffer.putByteVolatile(3, (byte) 5);
         assertEquals((byte) 5, buffer.getByteVolatile(3));
+        buffer.putByteRelease(3, (byte) 6);
+        assertEquals((byte) 6, buffer.getByteAcquire(3));
+        buffer.putByteOpaque(3, (byte) 7);
+        assertEquals((byte) 7, buffer.getByteOpaque(3));
         final MemoryBufferFlyweight range = MemoryBuffers.flyweight();
         range.wrap(buffer, 8, 16);
         assertThrows(UnsupportedOperationException.class, () -> range.getLongAcquire(0), "range");
@@ -281,6 +388,8 @@ class MemoryBufferImplTest {
         assertThrows(IllegalStateException.class, () -> buffer.getLongVolatile(0));
         assertThrows(IllegalStateException.class, () -> buffer.compareAndSetInt(0, 0, 1));
         assertThrows(IllegalStateException.class, () -> buffer.putShortVolatile(0, (short) 1));
+        assertThrows(IllegalStateException.class, () -> buffer.getCharAcquire(0));
+        assertThrows(IllegalStateException.class, () -> buffer.getAndBitwiseAndIntRelease(0, 1));
         buffer.putLongVolatile(7, LONG);
         assertEquals(LONG, buffer.getLong(7));
         buffer.putByteVolatile(0, (byte) 1);
@@ -492,23 +601,51 @@ class MemoryBufferImplTest {
                 write("putFloat", buffer -> buffer.putFloat(8, 1)),
                 write("putDouble", buffer -> buffer.putDouble(8, 1)),
                 write("putLong big endian", buffer -> buffer.putLong(8, 1, BIG_ENDIAN)),
+                write("putByteOpaque", buffer -> buffer.putByteOpaque(8, (byte) 1)),
+                write("putByteRelease", buffer -> buffer.putByteRelease(8, (byte) 1)),
                 write("putByteVolatile", buffer -> buffer.putByteVolatile(8, (byte) 1)),
+                write("putShortOpaque", buffer -> buffer.putShortOpaque(8, (short) 1)),
+                write("putShortRelease", buffer -> buffer.putShortRelease(8, (short) 1)),
                 write("putShortVolatile", buffer -> buffer.putShortVolatile(8, (short) 1)),
+                write("putCharOpaque", buffer -> buffer.putCharOpaque(8, 'a')),
+                write("putCharRelease", buffer -> buffer.putCharRelease(8, 'a')),
                 write("putCharVolatile", buffer -> buffer.putCharVolatile(8, 'a')),
                 write("putIntOpaque", buffer -> buffer.putIntOpaque(8, 1)),
                 write("putIntRelease", buffer -> buffer.putIntRelease(8, 1)),
                 write("putIntVolatile", buffer -> buffer.putIntVolatile(8, 1)),
                 write("compareAndSetInt", buffer -> buffer.compareAndSetInt(8, 0, 1)),
                 write("compareAndExchangeInt", buffer -> buffer.compareAndExchangeInt(8, 0, 1)),
+                write("compareAndExchangeIntAcquire", buffer -> buffer.compareAndExchangeIntAcquire(8, 0, 1)),
+                write("compareAndExchangeIntRelease", buffer -> buffer.compareAndExchangeIntRelease(8, 0, 1)),
                 write("getAndAddInt", buffer -> buffer.getAndAddInt(8, 1)),
                 write("getAndSetInt", buffer -> buffer.getAndSetInt(8, 1)),
+                write("getAndBitwiseOrInt", buffer -> buffer.getAndBitwiseOrInt(8, 1)),
+                write("getAndBitwiseOrIntAcquire", buffer -> buffer.getAndBitwiseOrIntAcquire(8, 1)),
+                write("getAndBitwiseOrIntRelease", buffer -> buffer.getAndBitwiseOrIntRelease(8, 1)),
+                write("getAndBitwiseAndInt", buffer -> buffer.getAndBitwiseAndInt(8, 1)),
+                write("getAndBitwiseAndIntAcquire", buffer -> buffer.getAndBitwiseAndIntAcquire(8, 1)),
+                write("getAndBitwiseAndIntRelease", buffer -> buffer.getAndBitwiseAndIntRelease(8, 1)),
+                write("getAndBitwiseXorInt", buffer -> buffer.getAndBitwiseXorInt(8, 1)),
+                write("getAndBitwiseXorIntAcquire", buffer -> buffer.getAndBitwiseXorIntAcquire(8, 1)),
+                write("getAndBitwiseXorIntRelease", buffer -> buffer.getAndBitwiseXorIntRelease(8, 1)),
                 write("putLongOpaque", buffer -> buffer.putLongOpaque(8, 1)),
                 write("putLongRelease", buffer -> buffer.putLongRelease(8, 1)),
                 write("putLongVolatile", buffer -> buffer.putLongVolatile(8, 1)),
                 write("compareAndSetLong", buffer -> buffer.compareAndSetLong(8, 0, 1)),
                 write("compareAndExchangeLong", buffer -> buffer.compareAndExchangeLong(8, 0, 1)),
+                write("compareAndExchangeLongAcquire", buffer -> buffer.compareAndExchangeLongAcquire(8, 0, 1)),
+                write("compareAndExchangeLongRelease", buffer -> buffer.compareAndExchangeLongRelease(8, 0, 1)),
                 write("getAndAddLong", buffer -> buffer.getAndAddLong(8, 1)),
                 write("getAndSetLong", buffer -> buffer.getAndSetLong(8, 1)),
+                write("getAndBitwiseOrLong", buffer -> buffer.getAndBitwiseOrLong(8, 1)),
+                write("getAndBitwiseOrLongAcquire", buffer -> buffer.getAndBitwiseOrLongAcquire(8, 1)),
+                write("getAndBitwiseOrLongRelease", buffer -> buffer.getAndBitwiseOrLongRelease(8, 1)),
+                write("getAndBitwiseAndLong", buffer -> buffer.getAndBitwiseAndLong(8, 1)),
+                write("getAndBitwiseAndLongAcquire", buffer -> buffer.getAndBitwiseAndLongAcquire(8, 1)),
+                write("getAndBitwiseAndLongRelease", buffer -> buffer.getAndBitwiseAndLongRelease(8, 1)),
+                write("getAndBitwiseXorLong", buffer -> buffer.getAndBitwiseXorLong(8, 1)),
+                write("getAndBitwiseXorLongAcquire", buffer -> buffer.getAndBitwiseXorLongAcquire(8, 1)),
+                write("getAndBitwiseXorLongRelease", buffer -> buffer.getAndBitwiseXorLongRelease(8, 1)),
                 write("putBytes byte[]", buffer -> buffer.putBytes(8, source)),
                 write("putBytes byte[] range", buffer -> buffer.putBytes(8, source, 0, 8)),
                 write("putBytes buffer", buffer -> buffer.putBytes(8, MemoryBuffers.allocate(8), 0, 8)),

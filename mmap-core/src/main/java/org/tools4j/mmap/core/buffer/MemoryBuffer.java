@@ -351,12 +351,70 @@ public interface MemoryBuffer {
     long getLongVolatile(int index, ByteOrder byteOrder);
 
     /**
+     * Returns the byte at the given index with opaque access.
+     *
+     * @param index the index of the byte
+     * @return the byte
+     */
+    byte getByteOpaque(int index);
+
+    /**
+     * Returns the byte at the given index with acquire access.
+     *
+     * @param index the index of the byte
+     * @return the byte
+     */
+    byte getByteAcquire(int index);
+
+    /**
      * Returns the byte at the given index with volatile access.
      *
      * @param index the index of the byte
      * @return the byte
      */
     byte getByteVolatile(int index);
+
+    /**
+     * Returns the short at the given index with opaque access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @return the short
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the short is not naturally aligned
+     */
+    short getShortOpaque(int index);
+
+    /**
+     * Returns the short at the given index in the given byte order, with opaque access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param byteOrder the byte order of the short in memory
+     * @return the short
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the short is not naturally aligned
+     */
+    short getShortOpaque(int index, ByteOrder byteOrder);
+
+    /**
+     * Returns the short at the given index with acquire access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @return the short
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the short is not naturally aligned
+     */
+    short getShortAcquire(int index);
+
+    /**
+     * Returns the short at the given index in the given byte order, with acquire access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param byteOrder the byte order of the short in memory
+     * @return the short
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the short is not naturally aligned
+     */
+    short getShortAcquire(int index, ByteOrder byteOrder);
 
     /**
      * Returns the short at the given index with volatile access.
@@ -378,6 +436,48 @@ public interface MemoryBuffer {
      * @throws IllegalStateException if the address of the short is not naturally aligned
      */
     short getShortVolatile(int index, ByteOrder byteOrder);
+
+    /**
+     * Returns the char at the given index with opaque access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @return the char
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the char is not naturally aligned
+     */
+    char getCharOpaque(int index);
+
+    /**
+     * Returns the char at the given index in the given byte order, with opaque access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param byteOrder the byte order of the char in memory
+     * @return the char
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the char is not naturally aligned
+     */
+    char getCharOpaque(int index, ByteOrder byteOrder);
+
+    /**
+     * Returns the char at the given index with acquire access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @return the char
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the char is not naturally aligned
+     */
+    char getCharAcquire(int index);
+
+    /**
+     * Returns the char at the given index in the given byte order, with acquire access.
+     *
+     * @param index the index of the first byte, naturally aligned
+     * @param byteOrder the byte order of the char in memory
+     * @return the char
+     * @throws UnsupportedOperationException if this buffer's memory is backed by a {@code byte[]}
+     * @throws IllegalStateException if the address of the char is not naturally aligned
+     */
+    char getCharAcquire(int index, ByteOrder byteOrder);
 
     /**
      * Returns the char at the given index with volatile access.
