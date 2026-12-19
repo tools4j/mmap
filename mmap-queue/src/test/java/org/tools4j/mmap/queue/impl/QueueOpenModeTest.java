@@ -147,7 +147,7 @@ class QueueOpenModeTest {
     void readOnlyQueueRejectsAppendersAndDoesNotTouchIdPool(final ReadOnlyOpenMode openMode) {
         final File dir = queueDir();
         Queue.open(dir, OpenMode.CREATE).close();
-        final File idPoolFile = new File(dir, dir.getName() + "_ids.mmq");
+        final File idPoolFile = new File(dir, dir.getName() + "_apid.mmq");
         assertTrue(idPoolFile.delete());
         try (final Queue queue = Queue.open(dir, openMode)) {
             assertThrows(IllegalStateException.class, queue::createAppender);

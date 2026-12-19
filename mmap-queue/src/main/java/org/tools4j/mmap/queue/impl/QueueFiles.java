@@ -23,6 +23,7 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.impl.RollingFiles;
 
 import java.io.File;
@@ -31,17 +32,21 @@ import java.util.function.IntFunction;
 import static java.util.Objects.requireNonNull;
 
 /**
- * Files used for a queue.
+ * Files used for a queue, named after the queue directory: the data files, ending in {@link #FILE_ENDING}, and the lock
+ * files, empty files ending in {@link LockFile#ENDING}, which are only ever locked: the open lock file, and the lock
+ * files guarding the growth of the data files, named after them by {@link LockFile#fileFor(File)}, one per stream of
+ * rolling files.
  */
 final class QueueFiles {
+    /** The file ending of the data files */
     public static final String FILE_ENDING = ".mmq";
-    private static final String OPEN_LOCK_FILE_SUFFIX = "_olock" + FILE_ENDING;
-    private static final String META_FILE_SUFFIX = "_met" + FILE_ENDING;
-    private static final String HEADER_FILE_SUFFIX = "_hdr" + FILE_ENDING;
-    private static final String ID_POOL_FILE_SUFFIX = "_ids" + FILE_ENDING;
-    private static final String SYNC_FILE_SUFFIX = "_syn" + FILE_ENDING;
+    private static final String OPEN_LOCK_FILE_SUFFIX = "_open" + LockFile.ENDING;
+    private static final String META_FILE_SUFFIX = "_meta" + FILE_ENDING;
+    private static final String HEADER_FILE_SUFFIX = "_head" + FILE_ENDING;
+    private static final String ID_POOL_FILE_SUFFIX = "_apid" + FILE_ENDING;
+    private static final String SYNC_FILE_SUFFIX = "_sync" + FILE_ENDING;
     /** Followed by the appender ID and the file ending */
-    private static final String PAYLOAD_FILE_INFIX = "_dat_";
+    private static final String PAYLOAD_FILE_INFIX = "_data_";
 
     private final File queueFile;
     private final File openLockFile;
@@ -78,23 +83,21 @@ final class QueueFiles {
     }
 
     /**
+     * Returns the queue directory.
+     *
+     * @return the directory holding the files of the queue
+     */
+    public File directory() {
+        return queueFile;
+    }
+
+    /**
      * Returns the open lock file, an empty file for the {@linkplain QueueOpenLock open lock} only.
      *
      * @return the open lock file
      */
     public File openLockFile() {
         return openLockFile;
-    }
-
-    /**
-     * Returns whether the given file is a lock file of a queue, by its name only, so that it also identifies the lock
-     * files of a queue copied into another directory under another name.
-     *
-     * @param file the file
-     * @return true for a lock file
-     */
-    public static boolean isLockFile(final File file) {
-        return file.getName().endsWith(OPEN_LOCK_FILE_SUFFIX);
     }
 
     public File metaFile() {
@@ -152,17 +155,45 @@ final class QueueFiles {
         return file;
     }
 
+    /**
+     * Returns the data files of the queue, without the lock files.
+     *
+     * @return the data files
+     */
     public File[] listFiles() {
-        return queueFile.listFiles((dir, name) -> name != null && name.endsWith(FILE_ENDING));
+        return listFiles(queueFile);
     }
 
     /**
-     * Deletes all queue files other than the meta file and the lock files, to recreate the queue while holding the
-     * open lock
+     * Returns the data files in the given directory, without the lock files.
+     *
+     * @param directory the directory
+     * @return the data files, empty if the directory does not exist
      */
-    public void deleteAllButMetaAndLockFiles() {
+    public static File[] listFiles(final File directory) {
+        final File[] files = directory.listFiles((dir, name) -> name.endsWith(FILE_ENDING));
+        return files == null ? new File[0] : files;
+    }
+
+    /**
+     * Returns the data files and the lock files in the given directory, to delete a queue no other process can use.
+     *
+     * @param directory the directory
+     * @return the data and lock files, empty if the directory does not exist
+     */
+    public static File[] listFilesAndLockFiles(final File directory) {
+        final File[] files = directory.listFiles((dir, name) -> name.endsWith(FILE_ENDING) ||
+                name.endsWith(LockFile.ENDING));
+        return files == null ? new File[0] : files;
+    }
+
+    /**
+     * Deletes all data files of the queue other than the meta file, to recreate the queue while holding the open lock;
+     * the lock files are kept, as other processes may hold or open locks on them
+     */
+    public void deleteAllButMetaFile() {
         for (final File file : listFiles()) {
-            if (!file.equals(metaFile) && !isLockFile(file)) {
+            if (!file.equals(metaFile)) {
                 final boolean deleted = file.delete();
                 assert deleted : queueName();
             }

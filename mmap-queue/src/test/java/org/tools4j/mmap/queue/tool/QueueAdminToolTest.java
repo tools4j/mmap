@@ -118,7 +118,7 @@ class QueueAdminToolTest {
     void listsInvalidEntriesUpToMax() throws IOException {
         createQueue(ChecksumMode.ON);
         //zero the data of every entry, each 8 bytes of header and 8 bytes of data
-        try (final RandomAccessFile payload = new RandomAccessFile(new File(queueDir(), "queue_dat_0.mmq"), "rw")) {
+        try (final RandomAccessFile payload = new RandomAccessFile(new File(queueDir(), "queue_data_0.mmq"), "rw")) {
             for (int i = 0; i < ENTRIES; i++) {
                 payload.seek(16L * i + 8);
                 payload.writeLong(0);
@@ -136,7 +136,7 @@ class QueueAdminToolTest {
     @Test
     void reportsEntriesWithCorruptDataOrLength() throws IOException {
         createQueue(ChecksumMode.ON);
-        try (final RandomAccessFile payload = new RandomAccessFile(new File(queueDir(), "queue_dat_0.mmq"), "rw")) {
+        try (final RandomAccessFile payload = new RandomAccessFile(new File(queueDir(), "queue_data_0.mmq"), "rw")) {
             payload.seek(8 + 3);
             payload.write('X');
             payload.seek(16);

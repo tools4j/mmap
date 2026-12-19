@@ -196,7 +196,7 @@ enum QueueMetaFile {
             }
             case RECREATE -> {
                 channel.truncate(0);
-                files.deleteAllButMetaAndLockFiles();
+                files.deleteAllButMetaFile();
             }
             default -> throw new IllegalArgumentException("Unsupported open mode: " + openMode);
         }

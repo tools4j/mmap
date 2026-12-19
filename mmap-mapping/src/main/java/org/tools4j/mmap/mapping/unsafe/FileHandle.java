@@ -27,7 +27,7 @@ import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
-import org.tools4j.mmap.core.internal.FileChannelLock;
+import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.api.PreAccessHook;
@@ -47,6 +47,8 @@ import static org.tools4j.mmap.core.internal.Validations.alreadyClosedException;
 final class FileHandle implements Closeable {
     private final Describable owner;
     private final File file;
+    /** The lock file guarding the file, null in read-only mode */
+    private final File lockFile;
     private final PreAccessHook preAccessHook;
     private final AccessMode accessMode;
     private final long minFileSize;
@@ -55,8 +57,8 @@ final class FileHandle implements Closeable {
     private final ErrorListener errorListener;
     private final AtomicReference<OpenFile> openFile = new AtomicReference<>();
 
-    /** The open file, its channel to be closed through its lock only, which waits until no lock is held on the file */
-    private record OpenFile(RandomAccessFile randomAccessFile, FileChannel channel, FileChannelLock lock) {}
+    /** The open file, and the lock on its lock file, null in read-only mode */
+    private record OpenFile(RandomAccessFile randomAccessFile, FileChannel channel, LockFile lock) {}
 
     private static final OpenFile CLOSED = new OpenFile(null, null, null);
 
@@ -66,6 +68,8 @@ final class FileHandle implements Closeable {
      * @param owner             the file mapper owning this handle, the resource passed to listeners
      * @param accessMode        the access mode of the file mapper
      * @param file              the file
+     * @param lockFile          the lock file guarding the file, locked exclusively while the file is initialised or
+     *                          extended, see {@link LockFile#fileFor(File)}; ignored in read-only mode
      * @param fileInitialiser   the initialiser providing the hook invoked when the file is opened or extended
      * @param minFileSize       the min size to set for a writable file and to expect for a read-only file, or zero
      *                          for none
@@ -77,6 +81,7 @@ final class FileHandle implements Closeable {
     FileHandle(final Describable owner,
                final AccessMode accessMode,
                final File file,
+               final File lockFile,
                final FileInitialiser fileInitialiser,
                final long minFileSize,
                final ZeroFillMode zeroFillMode,
@@ -85,12 +90,25 @@ final class FileHandle implements Closeable {
         this.owner = requireNonNull(owner);
         this.file = requireNonNull(file);
         this.accessMode = requireNonNull(accessMode);
+        this.lockFile = accessMode == AccessMode.READ_ONLY ? null : requireNonNull(lockFile);
         this.preAccessHook = requireNonNull(fileInitialiser.hook(accessMode));
         this.minFileSize = minFileSize;
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.errorListener = requireNonNull(errorListener);
         this.zeroFillAllocator = new ZeroFillAllocator(owner, accessMode, file, fileInitialiser, zeroFillMode,
                 errorListener);
+    }
+
+    /**
+     * Returns the lock file guarding the given file, or the files of a stream of rolling files given their base file.
+     *
+     * @param accessMode the access mode of the file mapper
+     * @param file       the file or base file
+     * @return the lock file, null in read-only mode, which locks nothing
+     * @throws IllegalArgumentException if the file is a lock file itself
+     */
+    static File lockFileFor(final AccessMode accessMode, final File file) {
+        return accessMode == AccessMode.READ_ONLY ? null : LockFile.fileFor(file);
     }
 
     @Override
@@ -164,8 +182,8 @@ final class FileHandle implements Closeable {
     }
 
     /**
-     * Extends the writable file to the given size unless it is already that long, initialising the new space under an
-     * exclusive file lock.
+     * Extends the writable file to the given size unless it is already that long, initialising the new space under the
+     * exclusive lock of the lock file.
      *
      * @param size the new file size
      * @return the file size after extending, the given size or the current size if it was larger already, for
@@ -203,7 +221,7 @@ final class FileHandle implements Closeable {
      */
     private void fillNewSpace(final OpenFile open, final long currentSize, final long size, final boolean opening)
             throws IOException {
-        if (zeroFillAllocator.allocate(open.lock, currentSize, size)) {
+        if (zeroFillAllocator.allocate(open.lock, open.channel, currentSize, size)) {
             return;
         }
         if (opening) {
@@ -247,7 +265,7 @@ final class FileHandle implements Closeable {
         if (raf == null) {
             return null;
         }
-        final OpenFile open = new OpenFile(raf, raf.getChannel(), createLock(raf));
+        final OpenFile open = new OpenFile(raf, raf.getChannel(), openLock(raf));
         initialise(open);
         return publish(open);
     }
@@ -278,13 +296,16 @@ final class FileHandle implements Closeable {
         return raf;
     }
 
-    /** Creates the lock of the file's channel, closing the file on failure */
-    private FileChannelLock createLock(final RandomAccessFile raf) {
+    /** Opens the lock on the lock file unless in read-only mode, closing the file on failure */
+    private LockFile openLock(final RandomAccessFile raf) {
+        if (lockFile == null) {
+            return null;
+        }
         try {
-            return FileChannelLock.create(raf.getChannel());
+            return LockFile.openReadWrite(lockFile);
         } catch (final IOException e) {
             close(raf);
-            throw new UncheckedIOException("Failed to create lock for file " + file, e);
+            throw new UncheckedIOException("Failed to open lock file " + lockFile + " for file " + file, e);
         } catch (final RuntimeException e) {
             close(raf);
             throw e;
@@ -343,8 +364,8 @@ final class FileHandle implements Closeable {
 
     private void close(final OpenFile value) {
         if (value != null) {
-            close(value.lock);
             close(value.randomAccessFile);
+            close(value.lock);
         }
     }
 

@@ -158,8 +158,8 @@ class QueueSyncerTest {
             for (int i = 0; i < rollingEntries; i++) {
                 (i % 2 == 0 ? second : first).append(data);
             }
-            assertTrue(new File(dir(), "queue_dat_0_1.mmq").exists());
-            assertTrue(new File(dir(), "queue_dat_1_1.mmq").exists());
+            assertTrue(new File(dir(), "queue_data_0_1.mmq").exists());
+            assertTrue(new File(dir(), "queue_data_1_1.mmq").exists());
             assertFalse(syncer.sync());
             assertEquals(99 + rollingEntries, syncer.durableIndex());
         }

@@ -428,7 +428,7 @@ class QueueAdminTest {
         final List<String> entries = appendEntries(dir, config(ChecksumMode.ON, false));
         final File copying = compactionDir(dir, ".compacting");
         assertTrue(copying.mkdir());
-        Files.write(copying.toPath().resolve("queue.compacting_hdr.mmq"), new byte[16]);
+        Files.write(copying.toPath().resolve("queue.compacting_head.mmq"), new byte[16]);
         try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
             assertEquals(entries, readAll(queue, true), "queue unchanged");
         }
@@ -456,20 +456,19 @@ class QueueAdminTest {
             QueueMetaFile.rewrite(meta.getChannel(), admin.layout(), true);
             if (interruption.compareTo(Interruption.FILES_DELETED) >= 0) {
                 for (final File file : files.listFiles()) {
-                    if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile()) &&
-                            !QueueFiles.isLockFile(file)) {
+                    if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile())) {
                         Files.delete(file.toPath());
                     }
                 }
                 Files.move(copying.toPath(), copied.toPath());
             }
             if (interruption.compareTo(Interruption.FILES_PARTLY_MOVED) >= 0) {
-                final File header = new File(copied, "queue.compacting_hdr_0.mmq");
-                Files.move(header.toPath(), new File(dir, "queue_hdr_0.mmq").toPath());
+                final File header = new File(copied, "queue.compacting_head_0.mmq");
+                Files.move(header.toPath(), new File(dir, "queue_head_0.mmq").toPath());
             }
             if (interruption == Interruption.LAYOUT_WRITTEN) {
-                for (final File file : requireNonNull(copied.listFiles())) {
-                    if (file.getName().contains("_dat_")) {
+                for (final File file : QueueFiles.listFiles(copied)) {
+                    if (file.getName().contains("_data_")) {
                         Files.move(file.toPath(), new File(dir, file.getName().replace("queue.compacting_",
                                 "queue_")).toPath());
                     }

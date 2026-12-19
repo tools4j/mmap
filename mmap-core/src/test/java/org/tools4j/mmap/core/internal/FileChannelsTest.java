@@ -38,6 +38,7 @@ import java.nio.channels.FileChannel.MapMode;
 import java.nio.file.Files;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -167,7 +168,7 @@ class FileChannelsTest {
                     FileChannels.force(channel, address, LENGTH);
                 }
                 final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
-                //NOTE: tolerate sporadic bytes as in FileChannelLockTest.lockAndUnlockAllocateNothing
+                //NOTE: tolerate sporadic bytes as in LockFileTest.lockAndUnlockAllocateNothing
                 assertTrue(allocated < cycles, "allocated " + allocated + " bytes in " + cycles + " cycles");
             } finally {
                 FileChannels.unmap(address, LENGTH);
@@ -220,5 +221,80 @@ class FileChannelsTest {
         final Path path = file();
         assertEquals(2, writeAndReadThroughMapping(path, MapMode.PRIVATE));
         assertEquals(1, Files.readAllBytes(path)[0], "private mapping does not write through to the file");
+    }
+
+    @Test
+    void fileSystemWithoutNativeAllocationIsRememberedForTheLockFile() throws IOException {
+        final AtomicInteger calls = new AtomicInteger();
+        final FileChannels.Allocation unsupported = (fd, position, length, withoutNativeAccess) -> {
+            calls.incrementAndGet();
+            return FileAllocation.FILE_SYSTEM_UNSUPPORTED;
+        };
+        try (final RandomAccessFile data = new RandomAccessFile(dataFile(), "rw");
+             final LockFile lock1 = LockFile.openReadWrite(lockFile());
+             final LockFile lock2 = LockFile.openReadWrite(lockFile())) {
+            final FileChannel channel = data.getChannel();
+            lock1.lock();
+            try {
+                assertEquals(FileAllocation.FILE_SYSTEM_UNSUPPORTED,
+                        FileChannels.allocate(lock1, channel, 0, LENGTH, false, unsupported));
+                assertEquals(FileAllocation.SKIPPED,
+                        FileChannels.allocate(lock1, channel, 0, LENGTH, false, unsupported));
+            } finally {
+                lock1.unlock();
+            }
+            lock2.lock();
+            try {
+                assertEquals(FileAllocation.SKIPPED,
+                        FileChannels.allocate(lock2, channel, 0, LENGTH, true, unsupported),
+                        "shared by the handles of the lock file");
+            } finally {
+                lock2.unlock();
+            }
+        }
+        assertEquals(1, calls.get(), "allocation attempts");
+    }
+
+    @Test
+    void allocateWithLockAllocatesNothing() throws IOException {
+        final com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();//guaranteed on HotSpot
+        final int cycles = 10_000;
+        final File dataFile = dataFile();
+        try (final RandomAccessFile data = new RandomAccessFile(dataFile, "rw");
+             final LockFile lock = LockFile.openReadWrite(lockFile())) {
+            final FileChannel channel = data.getChannel();
+            lock.lock();
+            try {
+                for (int i = 0; i < cycles; i++) {
+                    allocate(lock, channel);
+                }
+                final long before = threads.getCurrentThreadAllocatedBytes();
+                for (int i = 0; i < cycles; i++) {
+                    allocate(lock, channel);
+                }
+                final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+                //NOTE: tolerate sporadic bytes as in LockFileTest.lockAndUnlockAllocateNothing
+                assertTrue(allocated < cycles, "allocated " + allocated + " bytes in " + cycles + " cycles");
+            } finally {
+                lock.unlock();
+            }
+        }
+        assertEquals(expectedAllocation() == FileAllocation.ALLOCATED ? LENGTH : 0, dataFile.length());
+    }
+
+    private static void allocate(final LockFile lock, final FileChannel channel) throws IOException {
+        final FileAllocation allocation = FileChannels.allocate(lock, channel, 0, LENGTH, false);
+        if (allocation != expectedAllocation()) {
+            assertEquals(expectedAllocation(), allocation);
+        }
+    }
+
+    private File dataFile() {
+        return tempDir.resolve("allocate.mmq").toFile();
+    }
+
+    private File lockFile() {
+        return LockFile.fileFor(dataFile());
     }
 }

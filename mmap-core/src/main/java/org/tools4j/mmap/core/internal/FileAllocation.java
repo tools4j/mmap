@@ -25,8 +25,8 @@ package org.tools4j.mmap.core.internal;
 
 /**
  * The result of allocating file space natively with {@code fallocate}, see
- * {@link FileChannelLock#allocate(long, long, boolean)}: {@link #ALLOCATED}, or why the space was not allocated, so
- * that the caller writes zeros instead.
+ * {@link FileChannels#allocate(LockFile, java.nio.channels.FileChannel, long, long, boolean)}: {@link #ALLOCATED}, or
+ * why the space was not allocated, so that the caller writes zeros instead.
  */
 public enum FileAllocation {
     /** The space was allocated and reads as zero. */
@@ -39,7 +39,7 @@ public enum FileAllocation {
     NATIVE_ACCESS_DISABLED("fallocate needs native access, enable it with --enable-native-access=ALL-UNNAMED"),
     /** Native access is denied by the JVM. */
     NATIVE_ACCESS_DENIED("fallocate needs native access, which the JVM denies"),
-    /** The file system does not support native allocation, detected now; remembered for the file. */
+    /** The file system does not support native allocation, detected now; remembered for the guarded files. */
     FILE_SYSTEM_UNSUPPORTED("the file system does not support fallocate"),
     /** Not attempted, as the file system was found not to support native allocation before. */
     SKIPPED("the file system does not support fallocate, found before");

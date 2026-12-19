@@ -24,11 +24,10 @@
 package org.tools4j.mmap.queue.impl;
 
 import org.tools4j.mmap.core.internal.Closeables;
-import org.tools4j.mmap.core.internal.FileChannelLock;
+import org.tools4j.mmap.core.internal.LockFile;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 
 import static java.util.Objects.requireNonNull;
 
@@ -40,12 +39,10 @@ import static java.util.Objects.requireNonNull;
  */
 final class QueueOpenLock implements AutoCloseable {
     private final File file;
-    private final RandomAccessFile channelFile;
-    private final FileChannelLock lock;
+    private final LockFile lock;
 
-    private QueueOpenLock(final File file, final RandomAccessFile channelFile, final FileChannelLock lock) {
+    private QueueOpenLock(final File file, final LockFile lock) {
         this.file = requireNonNull(file);
-        this.channelFile = requireNonNull(channelFile);
         this.lock = requireNonNull(lock);
     }
 
@@ -75,20 +72,11 @@ final class QueueOpenLock implements AutoCloseable {
     }
 
     private static QueueOpenLock lock(final File file, final boolean shared) {
-        final RandomAccessFile channelFile;
-        final FileChannelLock lock;
+        final LockFile lock;
         try {
-            channelFile = new RandomAccessFile(file, shared ? "r" : "rw");
+            lock = shared ? LockFile.openReadOnly(file) : LockFile.openReadWrite(file);
         } catch (final IOException e) {
             throw new IllegalStateException("Opening queue open lock file " + file + " failed: " + e, e);
-        }
-        try {
-            lock = FileChannelLock.create(channelFile.getChannel());
-        } catch (final IOException e) {
-            final IllegalStateException failure = new IllegalStateException("Locking queue open lock file " + file +
-                    " failed: " + e, e);
-            Closeables.closeOnFailure(channelFile, failure);
-            throw failure;
         }
         try {
             if (shared) {
@@ -98,10 +86,9 @@ final class QueueOpenLock implements AutoCloseable {
             }
         } catch (final Throwable t) {
             Closeables.closeOnFailure(lock, t);
-            Closeables.closeOnFailure(channelFile, t);
             throw t;
         }
-        return new QueueOpenLock(file, channelFile, lock);
+        return new QueueOpenLock(file, lock);
     }
 
     /**
@@ -114,7 +101,6 @@ final class QueueOpenLock implements AutoCloseable {
         lock.unlock();
         try {
             lock.close();
-            channelFile.close();
         } catch (final IOException e) {
             throw new IllegalStateException("Closing queue open lock file " + file + " failed: " + e, e);
         }

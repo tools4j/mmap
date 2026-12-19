@@ -339,7 +339,8 @@ class AppenderTest {
             append(d, "d2");
             assertEquals(List.of("a1", "b1", "c1", "d1", "a2", "c2", "d2"), pollAll(queue.createPoller()));
         }
-        final String[] payloadFiles = dir.list((d, name) -> name.contains("_dat_"));
+        final String[] payloadFiles = dir.list((d, name) -> name.contains("_data_") &&
+                name.endsWith(QueueFiles.FILE_ENDING));
         assertEquals(3, payloadFiles == null ? 0 : payloadFiles.length, () -> "payload files: " +
                 Arrays.toString(payloadFiles));
     }
@@ -539,7 +540,7 @@ class AppenderTest {
         }
         //the first two files are full, with the overlap tail of their last region
         for (int fileIndex = 0; fileIndex < 2; fileIndex++) {
-            final File payloadFile = new File(dir, "queue_dat_0_" + fileIndex + ".mmq");
+            final File payloadFile = new File(dir, "queue_data_0_" + fileIndex + ".mmq");
             assertEquals(maxFileSize + payloadOverlapSize, payloadFile.length(), payloadFile.getName());
         }
         //no entry started at a region start, none was skipped
@@ -588,10 +589,10 @@ class AppenderTest {
             append(appender, "first");
             append(appender, "second");
         }
-        for (final File file : queueFiles(dir, "_hdr", "_dat")) {
+        for (final File file : queueFiles(dir, "_head", "_data")) {
             final long allocated = allocatedBytes(file);
             final String message = file.getName() + " allocated " + allocated + " of " + file.length() + " bytes";
-            final long overlapSize = file.getName().contains("_dat") ? PAYLOAD_OVERLAP_SIZE : 0;
+            final long overlapSize = file.getName().contains("_data") ? PAYLOAD_OVERLAP_SIZE : 0;
             assertEquals(8L * REGION_SIZE + overlapSize, file.length(), message);
             if (prefillFiles) {
                 assertTrue(allocated >= file.length(), message);
@@ -604,7 +605,8 @@ class AppenderTest {
     private static List<File> queueFiles(final File dir, final String... nameParts) {
         final List<File> files = new ArrayList<>();
         for (final File file : requireNonNull(dir.listFiles())) {
-            if (Arrays.stream(nameParts).anyMatch(file.getName()::contains)) {
+            if (file.getName().endsWith(QueueFiles.FILE_ENDING) &&
+                    Arrays.stream(nameParts).anyMatch(file.getName()::contains)) {
                 files.add(file);
             }
         }
@@ -809,7 +811,7 @@ class AppenderTest {
     private static List<String> headerFilesWithLengths(final File dir) {
         final List<String> files = new ArrayList<>();
         for (final File file : requireNonNull(dir.listFiles())) {
-            if (file.getName().contains("_hdr")) {
+            if (file.getName().contains("_head") && file.getName().endsWith(QueueFiles.FILE_ENDING)) {
                 files.add(file.getName() + ":" + file.length());
             }
         }

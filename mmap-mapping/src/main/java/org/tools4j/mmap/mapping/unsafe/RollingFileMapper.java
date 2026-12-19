@@ -201,11 +201,13 @@ public class RollingFileMapper implements FileMapper, Describable {
         requireNonNull(fileInitialiser);
         requireNonNull(lifecycleListener);
         requireNonNull(errorListener);
+        //NOTE: one lock file for all files of the stream, as only its last file grows
+        final File lockFile = FileHandle.lockFileFor(accessMode, baseFile);
         final Function<File, FileMapper> fileMapperFactory = expandFile ?
-                file -> new ExpandableSizeFileMapper(file, minFileSize, maxFileSize, regionSize, overlapSize,
-                        fileInitialiser, lifecycleListener, errorListener) :
-                file -> new FixedSizeFileMapper(file, maxFileSize + overlapSize, accessMode, fileInitialiser,
-                        lifecycleListener, errorListener);
+                file -> new ExpandableSizeFileMapper(file, lockFile, minFileSize, maxFileSize, regionSize,
+                        overlapSize, fileInitialiser, lifecycleListener, errorListener) :
+                file -> new FixedSizeFileMapper(file, lockFile, maxFileSize + overlapSize, accessMode,
+                        fileInitialiser, lifecycleListener, errorListener);
         return new RollingFileMapper(baseFile, fileMapperFactory, maxFileSize, regionSize, overlapSize,
                 filesToCreateAhead, maxOpenFiles, accessMode, lifecycleListener);
     }

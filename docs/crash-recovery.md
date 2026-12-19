@@ -44,7 +44,7 @@ mmap-admin /data/orders repair --interactive      # accept or reject each invali
 ```
 
 ## Sync file
-The sync file of the queue (`<name>_syn.mmq`) holds the state that recovery relies on:
+The sync file of the queue (`<name>_sync.mmq`) holds the state that recovery relies on:
 
 | Field | Written by | Meaning |
 |---|---|---|
@@ -59,18 +59,25 @@ opened since the last clean close, the queue is not a copy, and there are no ent
 or restored file gets a new ID, unlike a file that is moved or renamed.
 
 ## Locks
-Whole-file locks of the operating system on empty files serving as locks only, released when the process holding
-them ends, also by a crash:
+Whole-file locks of the operating system on empty lock files, ending in `.lck`, which are only ever locked, never read
+or written, and released when the process holding them ends, also by a crash:
 
 | Lock | File | Mode | Held by | Held for | Purpose |
 |---|---|---|---|---|---|
-| open | `_olock.mmq` | exclusive | writer | its open or close | opens and closes one at a time |
+| open | `_open.lck` | exclusive | writer | its open or close | opens and closes one at a time |
 | | | shared | reader | its open | sees no writer half opened or closed |
-| writer | `_wlock.mmq` | shared | open writer | while open | marks the writer alive |
+| writer | `_writ.lck` | shared | open writer | while open | marks the writer alive |
 | | | exclusive | writer, reader | a try, released at once | tests: try fails ⇔ a writer is alive |
-| reader | `_rlock.mmq` | exclusive | reader | its writer lock test | one test at a time: a test fails another's try |
+| reader | `_read.lck` | exclusive | reader | its writer lock test | one test at a time: a test fails another's try |
 
 The open lock also guards creating the queue, and `QueueAdmin` holds it exclusively while it changes the queue.
+Recreating the queue (`OpenMode.RECREATE`) also takes the writer lock exclusively, and fails if a writer is alive.
+
+Data files are never locked: on Linux and macOS, closing any descriptor of a file releases all locks of the process on
+it, so a lock on a data file would be lost whenever the process closed the file, also through code reading it. Each
+data file, or stream of rolling files, that grows has its own lock file instead, named after it, e.g. `_head.lck` for
+the header files, held exclusively while a file of the stream is created, initialised or extended. Lock files are kept
+when the queue is recreated or compacted, as other processes may hold or open locks on them.
 
 ## Opening and closing a writer
 A writer is a queue instance opened for writing. It opens:

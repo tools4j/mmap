@@ -205,7 +205,7 @@ public interface Queue extends Closeable {
      * </ul>
      * A queue exists once it has been created, even if it is still empty. Creating a queue creates its directory if
      * necessary, which requires the parent directory to exist. The queue files are stored inside the directory and are
-     * named after it, e.g. {@code <dir>/<dir>_hdr.mmq}.
+     * named after it, e.g. {@code <dir>/<dir>_head.mmq}.
      * <p>
      * The {@link QueueLayoutConfig queue layout}, consisting of the settings that must be the same for all appenders
      * and readers, is fixed when the queue is created and stored with the queue. When an existing queue is opened, its

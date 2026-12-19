@@ -74,7 +74,8 @@ class FileHandleTest {
     private FileHandle fileHandle(final AccessMode accessMode, final FileInitialiser initialiser, final long minSize,
                                   final ZeroFillMode zeroFillMode, final ErrorListener errorListener) {
         path = tempDir.resolve("handle.map");
-        return new FileHandle(OWNER, accessMode, path.toFile(), initialiser, minSize, zeroFillMode,
+        return new FileHandle(OWNER, accessMode, path.toFile(), FileHandle.lockFileFor(accessMode, path.toFile()),
+                initialiser, minSize, zeroFillMode,
                 LifecycleListener.NO_OP, errorListener);
     }
 

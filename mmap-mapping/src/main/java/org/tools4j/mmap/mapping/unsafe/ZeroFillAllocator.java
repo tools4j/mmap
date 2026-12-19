@@ -26,13 +26,15 @@ package org.tools4j.mmap.mapping.unsafe;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.internal.FileAllocation;
-import org.tools4j.mmap.core.internal.FileChannelLock;
+import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.config.ZeroFillMode;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static java.util.Objects.requireNonNull;
@@ -81,17 +83,19 @@ final class ZeroFillAllocator {
      * Allocates the new space natively while holding the exclusive lock, if the file is writable, initialised by
      * {@link FileInitialiser#ZERO}, and the zero fill mode and platform allow it.
      *
-     * @param lock        the lock of the file, held exclusively
+     * @param lock        the lock of the file's lock file, held exclusively
+     * @param channel     the channel of the file
      * @param currentSize the current file size, the start of the new space
      * @param size        the new file size
      * @return true if allocated, false if the initialiser's hook is to be invoked
      * @throws IOException if allocating fails other than by not being supported, for instance if the disk is full
      */
-    boolean allocate(final FileChannelLock lock, final long currentSize, final long size) throws IOException {
+    boolean allocate(final LockFile lock, final FileChannel channel, final long currentSize, final long size)
+            throws IOException {
         if (!allocates || currentSize >= size) {
             return false;
         }
-        final FileAllocation allocation = lock.allocate(currentSize, size - currentSize,
+        final FileAllocation allocation = FileChannels.allocate(lock, channel, currentSize, size - currentSize,
                 zeroFillMode == ZeroFillMode.FALLOCATE);
         if (allocation == FileAllocation.ALLOCATED) {
             return true;
@@ -107,7 +111,7 @@ final class ZeroFillAllocator {
 
     /**
      * Returns true if the zero fill mode warns about the allocation result: AUTO only about native access not being
-     * enabled, FALLOCATE about any reason for writing zeros; the file system is detected once per file
+     * enabled, FALLOCATE about any reason for writing zeros; the file system is detected once per lock file
      */
     static boolean warns(final ZeroFillMode zeroFillMode, final FileAllocation allocation) {
         return switch (allocation) {
