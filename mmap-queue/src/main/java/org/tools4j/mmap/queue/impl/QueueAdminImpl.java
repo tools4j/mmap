@@ -23,7 +23,6 @@
  */
 package org.tools4j.mmap.queue.impl;
 
-import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.concurrent.AtomicIdBitSet;
@@ -38,7 +37,6 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.mapping.impl.RollingFiles;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Entry;
-import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.EntryIterator;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.IndexReader;
@@ -771,7 +769,7 @@ public final class QueueAdminImpl implements QueueAdmin {
 
     private void storeChecksum(final MutableMemoryBuffer buffer, final long index, final int maxEntryLength,
                                final MutableMemoryBuffer indexBuffer) {
-        final int length = entryLength(buffer, maxEntryLength);
+        final int length = EntryHeaderFlyweight.validLength(buffer, maxEntryLength);
         if (length < 0) {
             throw new IllegalStateException("Invalid length " + buffer.getInt(EntryHeaderFlyweight.OFFSET_LENGTH) +
                     " of entry " + index + " of queue " + files.queueName());
@@ -779,13 +777,6 @@ public final class QueueAdminImpl implements QueueAdmin {
         final int checksum = EntryHeaderFlyweight.checksum(EntryHeaderFlyweight.dataChecksum(buffer, length), index,
                 indexBuffer, 0);
         buffer.putInt(EntryHeaderFlyweight.OFFSET_CHECKSUM, checksum);
-    }
-
-    /** Returns the data length of the entry at the buffer start, or -1 if it is invalid */
-    private static int entryLength(final MemoryBuffer buffer, final int maxEntryLength) {
-        final int length = buffer.getInt(EntryHeaderFlyweight.OFFSET_LENGTH);
-        return length >= 0 && length <= Math.min(maxEntryLength, buffer.capacity() - EntryHeader.HEADER_LENGTH)
-                ? length : -1;
     }
 
     /**

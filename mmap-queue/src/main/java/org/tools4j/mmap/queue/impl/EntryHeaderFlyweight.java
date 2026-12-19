@@ -55,6 +55,19 @@ class EntryHeaderFlyweight implements EntryHeader {
     private boolean checksums;
 
     /**
+     * Returns the data length of the entry at the buffer start if it is valid: not negative, no more than the max entry
+     * length, and within the buffer.
+     *
+     * @param buffer         the payload buffer, positioned at the entry start
+     * @param maxEntryLength the max entry length of the queue
+     * @return the data length, or -1 if it is invalid
+     */
+    static int validLength(final MemoryBuffer buffer, final int maxEntryLength) {
+        final int length = buffer.getInt(OFFSET_LENGTH);
+        return length >= 0 && length <= Math.min(maxEntryLength, buffer.capacity() - HEADER_LENGTH) ? length : -1;
+    }
+
+    /**
      * Returns the checksum of the entry data, the CRC-32C of the data starting from the data length, so that it also
      * covers the length: the first part of the {@linkplain #checksum(int, long, MutableMemoryBuffer, int) entry
      * checksum}, which the appender
