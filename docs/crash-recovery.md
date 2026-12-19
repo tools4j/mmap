@@ -135,10 +135,10 @@ container; the check passes then, as that writer recovered the queue, but two ap
 rarely leave a gap that fails it, and opening again succeeds.
 
 ## Recovery
-The first writer scans the headers after the durable index up to the end of the header files, as an invalid entry
-may be followed by valid ones. An entry is invalid if its header is missing while a later one is not (a gap), or if
-its checksum fails. What happens then depends on the recovery mode (`DurabilityConfigurator.recoveryMode(..)`, or
-`mmap.queue.recoveryMode`):
+The first writer scans the headers after the durable index up to the end of the header files, as an invalid entry may be
+followed by valid ones. An entry is invalid if its header is missing while a later one is not (a gap), if its payload is
+missing or its length invalid, for instance in a copy, or if its checksum fails. What happens then depends on the
+recovery mode (`DurabilityConfigurator.recoveryMode(..)`, or `mmap.queue.recoveryMode`):
 
 | Mode | Recovery |
 |---|---|
@@ -146,9 +146,9 @@ its checksum fails. What happens then depends on the recovery mode (`DurabilityC
 | `AUTO_TRUNCATE_TO_DURABLE` | removes all entries after the durable index, also valid ones |
 | `MANUAL` | keeps all entries if all are valid, else fails with `RecoveryRequiredException`, changing nothing |
 
-Without checksums, a torn payload cannot be detected: the automatic modes keep the entries up to the first gap, and
-`MANUAL` fails if there are any entries after the durable index. Removed entries are reported as a warning through
-the error listener. The mode of the first writer applies.
+Without checksums, a torn payload with a valid length cannot be detected: the automatic modes keep the entries up to the
+first gap or missing payload, and `MANUAL` fails if there are any entries after the durable index. Removed entries are
+reported as a warning through the error listener. The mode of the first writer applies.
 
 `AUTO_TRUNCATE_TO_DURABLE` gives the same result after any crash, but after a crash of the JVM, readers of other
 processes may have read entries it removes; use it with readers reading durable entries only.
