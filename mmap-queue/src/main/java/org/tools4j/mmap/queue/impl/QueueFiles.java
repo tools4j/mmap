@@ -27,20 +27,23 @@ import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.impl.RollingFiles;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.function.IntFunction;
 
 import static java.util.Objects.requireNonNull;
 
 /**
  * Files used for a queue, named after the queue directory: the data files, ending in {@link #FILE_ENDING}, and the lock
- * files, empty files ending in {@link LockFile#ENDING}, which are only ever locked: the open lock file, and the lock
- * files guarding the growth of the data files, named after them by {@link LockFile#fileFor(File)}, one per stream of
- * rolling files.
+ * files, empty files ending in {@link LockFile#ENDING}, which are only ever locked: the open, writer and reader lock
+ * files, and the lock files guarding the growth of the data files, named after them by {@link LockFile#fileFor(File)},
+ * one per stream of rolling files.
  */
 final class QueueFiles {
     /** The file ending of the data files */
     public static final String FILE_ENDING = ".mmq";
     private static final String OPEN_LOCK_FILE_SUFFIX = "_open" + LockFile.ENDING;
+    private static final String WRITER_LOCK_FILE_SUFFIX = "_writ" + LockFile.ENDING;
+    private static final String READER_LOCK_FILE_SUFFIX = "_read" + LockFile.ENDING;
     private static final String META_FILE_SUFFIX = "_meta" + FILE_ENDING;
     private static final String HEADER_FILE_SUFFIX = "_head" + FILE_ENDING;
     private static final String ID_POOL_FILE_SUFFIX = "_apid" + FILE_ENDING;
@@ -50,6 +53,8 @@ final class QueueFiles {
 
     private final File queueFile;
     private final File openLockFile;
+    private final File writerLockFile;
+    private final File readerLockFile;
     private final File metaFile;
     private final File headerFile;
     private final File firstRollingHeaderFile;
@@ -66,6 +71,8 @@ final class QueueFiles {
     public QueueFiles(final File queueFile) {
         this.queueFile = requireNonNull(queueFile);
         this.openLockFile = new File(queueFile, queueFile.getName() + OPEN_LOCK_FILE_SUFFIX);
+        this.writerLockFile = new File(queueFile, queueFile.getName() + WRITER_LOCK_FILE_SUFFIX);
+        this.readerLockFile = new File(queueFile, queueFile.getName() + READER_LOCK_FILE_SUFFIX);
         this.metaFile = new File(queueFile, queueFile.getName() + META_FILE_SUFFIX);
         this.headerFile = new File(queueFile, queueFile.getName() + HEADER_FILE_SUFFIX);
         this.firstRollingHeaderFile = RollingFiles.fileForIndex(headerFile, 0);
@@ -98,6 +105,42 @@ final class QueueFiles {
      */
     public File openLockFile() {
         return openLockFile;
+    }
+
+    /**
+     * Returns the writer lock file, an empty file locked shared by every writer while it is open, so that a writer is
+     * alive if the lock cannot be taken exclusively.
+     *
+     * @return the writer lock file
+     */
+    public File writerLockFile() {
+        return writerLockFile;
+    }
+
+    /**
+     * Returns the reader lock file, an empty file locked exclusively by a reader while it tests the writer lock, so that
+     * the tests of readers never fail each other.
+     *
+     * @return the reader lock file
+     */
+    public File readerLockFile() {
+        return readerLockFile;
+    }
+
+    /**
+     * Creates the writer and reader lock files unless they exist, while the queue is created holding the open lock.
+     *
+     * @throws IOException if a file cannot be created
+     */
+    public void createLockFiles() throws IOException {
+        createLockFile(writerLockFile);
+        createLockFile(readerLockFile);
+    }
+
+    private static void createLockFile(final File file) throws IOException {
+        if (!file.createNewFile() && !file.isFile()) {
+            throw new IOException("Lock file was not created: " + file);
+        }
     }
 
     public File metaFile() {

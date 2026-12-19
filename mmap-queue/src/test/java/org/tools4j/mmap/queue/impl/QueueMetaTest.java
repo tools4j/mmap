@@ -194,7 +194,10 @@ class QueueMetaTest {
         appendEntries(dir, OpenMode.CREATE, CREATOR_CONFIG, 0, 1);
         appendEntries(dir, OpenMode.RECREATE, QueueConfig.getDefault(), 1, 2);
         assertEquals(layout(QueueConfig.getDefault()), QueueMetaFile.read(new QueueFiles(queueDir())));
-        assertTrue(new QueueFiles(dir).openLockFile().isFile(), "open lock file kept");
+        final QueueFiles files = new QueueFiles(dir);
+        assertTrue(files.openLockFile().isFile(), "open lock file kept");
+        assertTrue(files.writerLockFile().isFile(), "writer lock file kept");
+        assertTrue(files.readerLockFile().isFile(), "reader lock file kept");
         try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
             assertEquals(expectedEntries(1, 2), pollAll(queue.createPoller()));
         }
@@ -373,11 +376,13 @@ class QueueMetaTest {
     }
 
     @Test
-    void creatingQueueCreatesEmptyOpenLockFile() {
+    void creatingQueueCreatesEmptyOpenWriterAndReaderLockFiles() {
         Queue.open(queueDir(), OpenMode.CREATE).close();
-        final File openLockFile = new QueueFiles(queueDir()).openLockFile();
-        assertTrue(openLockFile.isFile());
-        assertEquals(0, openLockFile.length());
+        final QueueFiles files = new QueueFiles(queueDir());
+        for (final File lockFile : new File[] {files.openLockFile(), files.writerLockFile(), files.readerLockFile()}) {
+            assertTrue(lockFile.isFile(), lockFile.getName());
+            assertEquals(0, lockFile.length(), lockFile.getName());
+        }
     }
 
     @Test
