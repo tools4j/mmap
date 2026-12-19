@@ -30,7 +30,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.internal.FileAllocation;
-import org.tools4j.mmap.core.internal.FileChannelLock;
+import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.core.internal.OS;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
@@ -69,12 +69,13 @@ class ZeroFillAllocatorTest {
             final boolean allocates = initialiser == FileInitialiser.ZERO && zeroFillMode != ZeroFillMode.WRITE &&
                     NATIVE_ALLOCATION;
             try (final RandomAccessFile raf = new RandomAccessFile(file, "rw");
-                 final FileChannelLock lock = FileChannelLock.create(raf.getChannel())) {
+                 final LockFile lock = LockFile.openReadWrite(LockFile.fileFor(file))) {
                 lock.lock();
                 try {
-                    assertEquals(allocates, allocator.allocate(lock, 0, SIZE), initialiser.toString());
+                    assertEquals(allocates, allocator.allocate(lock, raf.getChannel(), 0, SIZE),
+                            initialiser.toString());
                     assertEquals(allocates ? SIZE : 0, raf.length(), initialiser.toString());
-                    assertFalse(allocator.allocate(lock, SIZE, SIZE), "no new space, " + initialiser);
+                    assertFalse(allocator.allocate(lock, raf.getChannel(), SIZE, SIZE), "no new space, " + initialiser);
                 } finally {
                     lock.unlock();
                 }
@@ -89,10 +90,10 @@ class ZeroFillAllocatorTest {
         final ZeroFillAllocator allocator = new ZeroFillAllocator(OWNER, AccessMode.READ_ONLY, file,
                 FileInitialiser.ZERO, zeroFillMode, ErrorListener.NO_OP);
         try (final RandomAccessFile raf = new RandomAccessFile(file, "rw");
-             final FileChannelLock lock = FileChannelLock.create(raf.getChannel())) {
+             final LockFile lock = LockFile.openReadWrite(LockFile.fileFor(file))) {
             lock.lock();
             try {
-                assertFalse(allocator.allocate(lock, 0, SIZE));
+                assertFalse(allocator.allocate(lock, raf.getChannel(), 0, SIZE));
                 assertEquals(0, raf.length());
             } finally {
                 lock.unlock();

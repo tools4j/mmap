@@ -41,8 +41,10 @@ import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -52,32 +54,29 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit test for {@link FileChannelLock}.
+ * Unit test for {@link LockFile}.
  */
-class FileChannelLockTest {
+class LockFileTest {
 
     /** Short wait for a lock that is expected not to be released */
     private static final long SHORT_WAIT_MILLIS = 50;
     /** Upper bound only, for a lock that is expected to be acquired */
     private static final long MAX_WAIT_MILLIS = 10_000;
 
-    private File file;
-    private RandomAccessFile raf1;
-    private RandomAccessFile raf2;
-    private RandomAccessFile raf3;
-    private FileChannelLock lock1;
-    private FileChannelLock lock2;
-    private FileChannelLock lock3;
+    private File lockFile;
+    /** A lock file not opened before the test */
+    private File newLockFile;
+    private LockFile lock1;
+    private LockFile lock2;
+    private LockFile lock3;
 
     @BeforeEach
     void open(@TempDir final Path tempDir) throws IOException {
-        file = tempDir.resolve("lock.map").toFile();
-        raf1 = new RandomAccessFile(file, "rw");
-        raf2 = new RandomAccessFile(file, "rw");
-        raf3 = new RandomAccessFile(file, "rw");
-        lock1 = FileChannelLock.create(raf1.getChannel());
-        lock2 = FileChannelLock.create(raf2.getChannel());
-        lock3 = FileChannelLock.create(raf3.getChannel());
+        lockFile = tempDir.resolve("test.lck").toFile();
+        newLockFile = tempDir.resolve("new.lck").toFile();
+        lock1 = LockFile.openReadWrite(lockFile);
+        lock2 = LockFile.openReadWrite(lockFile);
+        lock3 = LockFile.openReadOnly(lockFile);
     }
 
     @AfterEach
@@ -85,9 +84,6 @@ class FileChannelLockTest {
         lock1.close();
         lock2.close();
         lock3.close();
-        raf1.close();
-        raf2.close();
-        raf3.close();
     }
 
     @Test
@@ -99,7 +95,7 @@ class FileChannelLockTest {
     }
 
     @Test
-    void timesOutIfLockIsHeldByAnotherChannel() {
+    void timesOutIfLockIsHeldByAnotherLock() {
         lock1.lock();
         try {
             final IllegalStateException e = assertThrows(IllegalStateException.class,
@@ -173,62 +169,44 @@ class FileChannelLockTest {
     }
 
     @Test
-    void closeWaitsUntilNoChannelHoldsLock() throws Exception {
+    void tryLockFailsWithoutWaitingWhileHeldByAnotherLock() {
         lock1.lock();
-        final CountDownLatch closed = new CountDownLatch(1);
-        final Thread closer = new Thread(() -> {
-            try {
-                lock2.close();
-            } catch (final IOException e) {
-                throw new RuntimeException(e);
-            }
-            closed.countDown();
-        });
-        closer.start();
-        assertFalse(closed.await(100, TimeUnit.MILLISECONDS), "closed while file was locked");
-        assertTrue(raf2.getChannel().isOpen());
+        assertFalse(lock2.tryLock());
+        assertFalse(lock2.tryLockShared());
         lock1.unlock();
-        assertTrue(closed.await(MAX_WAIT_MILLIS, TimeUnit.MILLISECONDS));
-        assertTrue(lock2.isClosed());
-        assertFalse(raf2.getChannel().isOpen());
-        lock1.lock(false, 0);
+        assertTrue(lock2.tryLockShared());
+        assertTrue(lock3.tryLockShared());
+        assertFalse(lock1.tryLock(), "exclusive while shared");
+        lock2.unlock();
+        assertFalse(lock1.tryLock(), "exclusive while still shared by one");
+        lock3.unlock();
+        assertTrue(lock1.tryLock());
         lock1.unlock();
     }
 
     @Test
-    void concurrentClosesCloseOnce() throws Exception {
-        lock3.close();//leaving lock1 and lock2 sharing the file state
-        lock1.lock();
+    void fileForReplacesOrAppendsEnding() {
+        final File dir = new File("dir");
+        assertEquals(new File(dir, "q_head.lck"), LockFile.fileFor(new File(dir, "q_head.mmq")));
+        assertEquals(new File(dir, "data.lck"), LockFile.fileFor(new File(dir, "data")));
+        assertEquals(new File(dir, "a.b.lck"), LockFile.fileFor(new File(dir, "a.b.c")));
+        assertEquals(new File("f.lck"), LockFile.fileFor(new File("f.bin")));
+        assertThrows(IllegalArgumentException.class, () -> LockFile.fileFor(new File(dir, "q.lck")));
+    }
+
+    @Test
+    void concurrentClosesReleaseOnce() throws Exception {
         final Thread closer1 = new Thread(this::closeLock2);
         final Thread closer2 = new Thread(this::closeLock2);
         closer1.start();
         closer2.start();
-        awaitParkedOrTerminated(closer1);
-        awaitParkedOrTerminated(closer2);
-        lock1.unlock();
         closer1.join(MAX_WAIT_MILLIS);
         closer2.join(MAX_WAIT_MILLIS);
         assertFalse(closer1.isAlive() || closer2.isAlive(), "closers terminated");
         assertTrue(lock2.isClosed());
-        assertFalse(raf2.getChannel().isOpen());
-        //a file state unregistered once per close remains shared by lock1 and a new channel's lock, excluding it
-        try (final RandomAccessFile raf4 = new RandomAccessFile(file, "rw");
-             final FileChannelLock lock4 = FileChannelLock.create(raf4.getChannel())) {
-            lock1.lock(false, 0);
-            boolean locked4 = false;
-            try {
-                lock4.lock(false, 0);
-                locked4 = true;
-            } catch (final IllegalStateException expected) {
-                //held through lock1
-            } finally {
-                if (locked4) {
-                    lock4.unlock();
-                }
-                lock1.unlock();
-            }
-            assertFalse(locked4, "locked through a new channel while held through lock1");
-        }
+        lock3.close();
+        assertTrue(lock1.tryLock(), "channel still open for lock1");
+        lock1.unlock();
     }
 
     private void closeLock2() {
@@ -239,30 +217,20 @@ class FileChannelLockTest {
         }
     }
 
-    private static void awaitParkedOrTerminated(final Thread thread) throws InterruptedException {
-        final long deadline = System.currentTimeMillis() + MAX_WAIT_MILLIS;
-        Thread.State state;
-        while ((state = thread.getState()) != Thread.State.TIMED_WAITING && state != Thread.State.TERMINATED) {
-            assertTrue(System.currentTimeMillis() < deadline, "thread state still " + state);
-            //noinspection BusyWait
-            Thread.sleep(10);
-        }
-    }
-
     @Test
-    void closedChannelFailsImmediately() throws IOException {
+    void lockFailsOnceAllLocksOfFileAreClosed() throws IOException {
+        final LockFile last = lock1;
         lock2.close();
+        lock3.close();
+        last.close();
         final IllegalStateException e = assertThrows(IllegalStateException.class,
-                () -> lock2.lock(false, MAX_WAIT_MILLIS));
+                () -> last.lock(false, MAX_WAIT_MILLIS));
         assertTrue(e.getMessage().startsWith("Unexpected exception"), e.getMessage());
-        lock1.lock(false, 0);
-        lock1.unlock();
     }
 
     @Test
-    void locksOfDifferentFilesAreIndependent(@TempDir final Path tempDir) throws IOException {
-        try (final RandomAccessFile other = new RandomAccessFile(tempDir.resolve("other.map").toFile(), "rw");
-             final FileChannelLock otherLock = FileChannelLock.create(other.getChannel())) {
+    void locksOfDifferentFilesAreIndependent() throws IOException {
+        try (final LockFile otherLock = LockFile.openReadWrite(newLockFile)) {
             lock1.lock();
             try {
                 otherLock.lock(false, 0);
@@ -270,59 +238,6 @@ class FileChannelLockTest {
             } finally {
                 lock1.unlock();
             }
-        }
-    }
-
-    @Test
-    void fileSystemWithoutNativeAllocationIsRememberedForTheFile() throws IOException {
-        final AtomicInteger calls = new AtomicInteger();
-        final FileChannelLock.Allocation unsupported = (fd, position, length, withoutNativeAccess) -> {
-            calls.incrementAndGet();
-            return FileAllocation.FILE_SYSTEM_UNSUPPORTED;
-        };
-        lock1.lock();
-        try {
-            assertEquals(FileAllocation.FILE_SYSTEM_UNSUPPORTED, lock1.allocate(0, 4096, false, unsupported));
-            assertEquals(FileAllocation.SKIPPED, lock1.allocate(0, 4096, false, unsupported));
-        } finally {
-            lock1.unlock();
-        }
-        lock2.lock();
-        try {
-            assertEquals(FileAllocation.SKIPPED, lock2.allocate(0, 4096, true, unsupported), "shared by channels");
-        } finally {
-            lock2.unlock();
-        }
-        assertEquals(1, calls.get(), "allocation attempts");
-    }
-
-    @Test
-    void allocateAllocatesNothing() throws IOException {
-        final com.sun.management.ThreadMXBean threads =
-                (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();//guaranteed on HotSpot
-        final int cycles = 10_000;
-        lock1.lock();
-        try {
-            for (int i = 0; i < cycles; i++) {
-                allocate();
-            }
-            final long before = threads.getCurrentThreadAllocatedBytes();
-            for (int i = 0; i < cycles; i++) {
-                allocate();
-            }
-            final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
-            //NOTE: tolerate sporadic bytes as in lockAndUnlockAllocateNothing
-            assertTrue(allocated < cycles, "allocated " + allocated + " bytes in " + cycles + " cycles");
-        } finally {
-            lock1.unlock();
-        }
-        assertEquals(FileChannelsTest.expectedAllocation() == FileAllocation.ALLOCATED ? 4096 : 0, file.length());
-    }
-
-    private void allocate() throws IOException {
-        final FileAllocation allocation = lock1.allocate(0, 4096, false);
-        if (allocation != FileChannelsTest.expectedAllocation()) {
-            assertEquals(FileChannelsTest.expectedAllocation(), allocation);
         }
     }
 
@@ -356,7 +271,7 @@ class FileChannelLockTest {
     @Test
     void excludesAndIsExcludedByLockOfAnotherProcessThroughJdkApi() throws Exception {
         final Process process = new ProcessBuilder(javaCommand(), "-cp", System.getProperty("java.class.path"),
-                JdkLockHolder.class.getName(), file.getPath()).redirectErrorStream(true).start();
+                JdkLockHolder.class.getName(), lockFile.getPath()).redirectErrorStream(true).start();
         try (final BufferedReader output = new BufferedReader(new InputStreamReader(process.getInputStream(),
                 StandardCharsets.UTF_8))) {
             lock1.lock();
@@ -369,6 +284,8 @@ class FileChannelLockTest {
             assertEquals("locked", output.readLine());
             assertThrows(IllegalStateException.class, () -> lock1.lock(false, SHORT_WAIT_MILLIS));
             assertThrows(IllegalStateException.class, () -> lock2.lock(true, SHORT_WAIT_MILLIS));
+            assertFalse(lock1.tryLock());
+            assertFalse(lock2.tryLockShared());
             process.getOutputStream().close();//child: release and exit
             assertTrue(process.waitFor(MAX_WAIT_MILLIS, TimeUnit.MILLISECONDS));
             assertEquals(0, process.exitValue(), "exit value");
@@ -376,6 +293,119 @@ class FileChannelLockTest {
             lock1.unlock();
         } finally {
             process.destroyForcibly();
+        }
+    }
+
+    @Test
+    void openReadWriteCreatesFile() throws IOException {
+        assertFalse(newLockFile.exists());
+        try (final LockFile lock = LockFile.openReadWrite(newLockFile)) {
+            assertTrue(newLockFile.isFile());
+            assertEquals(0, newLockFile.length());
+            lock.lock();
+            lock.unlock();
+        }
+    }
+
+    @Test
+    void openReadOnlyFailsForMissingFile() {
+        assertThrows(IOException.class, () -> LockFile.openReadOnly(newLockFile));
+    }
+
+    @Test
+    void instancesExcludeEachOther() throws IOException {
+        try (final LockFile writer1 = LockFile.openReadWrite(newLockFile);
+             final LockFile writer2 = LockFile.openReadWrite(newLockFile);
+             final LockFile reader = LockFile.openReadOnly(newLockFile)) {
+            writer1.lockShared();
+            assertTrue(reader.tryLockShared());
+            assertFalse(writer2.tryLock(), "exclusive while shared");
+            writer1.unlock();
+            reader.unlock();
+            assertTrue(writer2.tryLock());
+            assertFalse(writer1.tryLockShared(), "shared while exclusive");
+            assertFalse(reader.tryLockShared(), "shared while exclusive");
+            writer2.unlock();
+        }
+    }
+
+    @Test
+    void closeIsInstantAndKeepsLockOfAnotherInstance() throws Exception {
+        final Process process = new ProcessBuilder(javaCommand(), "-cp", System.getProperty("java.class.path"),
+                JdkLockHolder.class.getName(), newLockFile.getPath()).redirectErrorStream(true).start();
+        try (final LockFile holder = LockFile.openReadWrite(newLockFile);
+             final BufferedReader output = new BufferedReader(new InputStreamReader(process.getInputStream(),
+                     StandardCharsets.UTF_8))) {
+            holder.lockShared();
+            for (int i = 0; i < 3; i++) {
+                LockFile.openReadOnly(newLockFile).close();
+                LockFile.openReadWrite(newLockFile).close();
+                try (final LockFile other = LockFile.openReadOnly(newLockFile)) {
+                    assertTrue(other.tryLockShared());
+                    other.unlock();
+                }
+            }
+            process.getOutputStream().write('\n');//child: try lock while we hold it
+            process.getOutputStream().flush();
+            assertEquals("not locked", output.readLine());
+            holder.unlock();
+            process.getOutputStream().write('\n');//child: lock and hold it
+            process.getOutputStream().flush();
+            assertEquals("locked", output.readLine());
+            assertFalse(holder.tryLockShared());
+            process.getOutputStream().close();//child: release and exit
+            assertTrue(process.waitFor(MAX_WAIT_MILLIS, TimeUnit.MILLISECONDS));
+            assertEquals(0, process.exitValue(), "exit value");
+            assertTrue(holder.tryLock());
+            holder.unlock();
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    @Test
+    void reopensOnceAllInstancesAreClosed() throws IOException {
+        final LockFile first = LockFile.openReadWrite(newLockFile);
+        final LockFile second = LockFile.openReadOnly(newLockFile);
+        first.close();
+        assertTrue(first.isClosed());
+        assertTrue(second.tryLockShared(), "second still open");
+        second.unlock();
+        second.close();
+        try (final LockFile reopened = LockFile.openReadWrite(newLockFile)) {
+            assertTrue(reopened.tryLock());
+            reopened.unlock();
+        }
+    }
+
+    @Test
+    void concurrentOpensAndClosesKeepLockOfAnotherInstance() throws Exception {
+        final int threads = 4;
+        final int rounds = 500;
+        final ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try (final LockFile holder = LockFile.openReadWrite(newLockFile)) {
+            holder.lockShared();
+            final Future<?>[] futures = new Future<?>[threads];
+            for (int t = 0; t < threads; t++) {
+                final boolean writable = t % 2 == 0;
+                futures[t] = executor.submit(() -> {
+                    for (int i = 0; i < rounds; i++) {
+                        try (final LockFile lock = writable ? LockFile.openReadWrite(newLockFile) :
+                                LockFile.openReadOnly(newLockFile)) {
+                            assertFalse(writable && lock.tryLock(), "exclusive while shared");
+                            lock.lockShared();
+                            lock.unlock();
+                        }
+                    }
+                    return null;
+                });
+            }
+            for (final Future<?> future : futures) {
+                future.get(MAX_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+            }
+            holder.unlock();
+        } finally {
+            executor.shutdownNow();
         }
     }
 

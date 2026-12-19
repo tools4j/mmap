@@ -252,10 +252,9 @@ public final class QueueAdminImpl implements QueueAdmin {
         }
     }
 
-    /** Deletes the files of a queue whose creation failed, and its directory if not null */
+    /** Deletes the data and lock files of a queue whose creation failed, and its directory if not null */
     private static void deleteOnFailure(final QueueFiles queue, final File directory, final Throwable failure) {
-        final File[] queueFiles = queue.listFiles();
-        for (final File file : queueFiles == null ? new File[0] : queueFiles) {
+        for (final File file : QueueFiles.listFilesAndLockFiles(queue.directory())) {
             if (!file.delete()) {
                 failure.addSuppressed(new IllegalStateException("Deleting file " + file + " failed"));
             }
@@ -335,8 +334,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         final File copied = compactionDirectory(COPIED);
         if (copying.isDirectory()) {
             for (final File file : files.listFiles()) {
-                if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile()) &&
-                        !QueueFiles.isLockFile(file)) {
+                if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile())) {
                     delete(file);
                 }
             }
@@ -354,10 +352,9 @@ public final class QueueAdminImpl implements QueueAdmin {
                     "the meta file of its copy is missing in " + copied);
         }
         final String copyPrefix = copy.queueName() + "_";
-        for (final File file : queueFiles(copied)) {
+        for (final File file : QueueFiles.listFiles(copied)) {
             final String name = file.getName();
-            if (!name.equals(copy.metaFile().getName()) && !name.equals(copy.idPoolFile().getName()) &&
-                    !QueueFiles.isLockFile(file)) {
+            if (!name.equals(copy.metaFile().getName()) && !name.equals(copy.idPoolFile().getName())) {
                 assert name.startsWith(copyPrefix) : name;
                 move(file, new File(directory, files.queueName() + "_" + name.substring(copyPrefix.length())));
             }
@@ -372,15 +369,13 @@ public final class QueueAdminImpl implements QueueAdmin {
         return new File(directory, files.queueName() + suffix);
     }
 
-    private static File[] queueFiles(final File directory) {
-        final File[] queueFiles = directory.listFiles((dir, name) -> name.endsWith(QueueFiles.FILE_ENDING));
-        return queueFiles == null ? new File[0] : queueFiles;
-    }
-
-    /** Deletes the queue files in the directory and the directory, if it exists */
+    /**
+     * Deletes the data and lock files of the queue in the directory and the directory, if it exists; only for the
+     * directories of a compaction, which no other process uses, as the open lock of the queue is held
+     */
     private static void deleteDirectory(final File directory) {
         if (directory.isDirectory()) {
-            for (final File file : queueFiles(directory)) {
+            for (final File file : QueueFiles.listFilesAndLockFiles(directory)) {
                 delete(file);
             }
             delete(directory);
@@ -794,9 +789,10 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     /**
-     * Forces the files of a queue that does not sync to disk after their mappings were closed: the page cache holds
-     * the pages written through the mappings, which fsync writes on Linux and macOS; on Windows, it is not verified
-     * that FlushFileBuffers writes the pages of unmapped views.
+     * Forces the files of a queue that does not sync to disk after their mappings were closed: the page cache holds the
+     * pages written through the mappings, which fsync writes on Linux and macOS; on Windows, it is not verified that
+     * FlushFileBuffers writes the pages of unmapped views. The lock files are not opened: they are empty, and closing a
+     * channel on one would release the locks of this process on it.
      */
     private static void syncFiles(final QueueFiles queue) {
         for (final File file : queue.listFiles()) {

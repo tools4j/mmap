@@ -94,6 +94,13 @@ IDs of a process that crashed stay taken until released, see [Queue admin](#queu
 durable index and a failed sync are seen by all processes, see [Durability](#durability). Closing a queue closes only
 the instances of its own process.
 
+The queue directory holds the data files, ending in `.mmq`, and empty lock files, ending in `.lck`, which the
+processes lock to coordinate. Locks of the operating system belong to the process on Linux and macOS, and closing any
+descriptor of a lock file releases all locks of the process on it, so a process using a queue must never open its lock
+files, by whatever means, such as copying them; checking their existence, size or attributes opens none. The data
+files are never locked, and opening them affects no lock, but they change while the queue is used: read and change the
+queue through its API and `QueueAdmin`.
+
 Closing a queue also closes the appenders, pollers and readers created through it that are still open, but it does not
 stop the threads using them: closing one while another thread still uses it can crash the JVM, as its memory is
 unmapped. Close the queue only once those threads have finished, with a happens-before edge such as `Thread.join()`
@@ -261,7 +268,7 @@ admin.validateChecksums(index -> System.out.println("invalid entry: " + index));
 admin.enableChecksums();//or disableChecksums()
 ```
 `layout()`, `size()` and `validateChecksums(..)` only read the queue, also while appenders are running. The operations
-changing the queue do so with exclusive access: they hold the queue's open lock (`<name>_olock.mmq`), so that opening
+changing the queue do so with exclusive access: they hold the queue's open lock (`<name>_open.lck`), so that opening
 the queue waits until they are done, and claim all appender IDs, so that they fail if an appender is open. An appender
 that crashed keeps its ID: `releaseAllAppenderIds()` or `releaseAppenderIds(ids)` release such IDs, but only once the
 appenders holding them are known to be no longer running, as two appenders with the same ID corrupt the queue.

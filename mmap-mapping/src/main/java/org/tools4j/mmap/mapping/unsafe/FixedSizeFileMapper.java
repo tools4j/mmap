@@ -69,11 +69,33 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
                                final FileInitialiser fileInitialiser,
                                final LifecycleListener lifecycleListener,
                                final ErrorListener errorListener) {
+        this(file, FileHandle.lockFileFor(accessMode, file), fileSize, accessMode, fileInitialiser, lifecycleListener,
+                errorListener);
+    }
+
+    /**
+     * Constructor for a file guarded by the given lock file, the one of its stream if it is a rolling file.
+     *
+     * @param file              the file
+     * @param lockFile          the lock file guarding the file, ignored in read-only mode
+     * @param fileSize          the file size
+     * @param accessMode        the access mode
+     * @param fileInitialiser   the file initialiser
+     * @param lifecycleListener the lifecycle listener
+     * @param errorListener     the error listener
+     */
+    public FixedSizeFileMapper(final File file,
+                               final File lockFile,
+                               final long fileSize,
+                               final AccessMode accessMode,
+                               final FileInitialiser fileInitialiser,
+                               final LifecycleListener lifecycleListener,
+                               final ErrorListener errorListener) {
         this.file = requireNonNull(file);
         this.fileSize = fileSize;
         this.accessMode = requireNonNull(accessMode);
         this.preToucher = new PreToucher();
-        this.fileHandle = new FileHandle(this, accessMode, file, fileInitialiser, fileSize,
+        this.fileHandle = new FileHandle(this, accessMode, file, lockFile, fileInitialiser, fileSize,
                 MappingConfigurations.defaultZeroFillMode(),
                 lifecycleListener, errorListener);
         fileHandle.ensureOpen();

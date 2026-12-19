@@ -67,7 +67,7 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
                               final LifecycleListener lifecycleListener,
                               final ErrorListener errorListener) {
         this.file = requireNonNull(file);
-        this.fileHandle = new FileHandle(this, AccessMode.READ_ONLY, file, fileInitialiser, 0,
+        this.fileHandle = new FileHandle(this, AccessMode.READ_ONLY, file, null, fileInitialiser, 0,
                 ZeroFillMode.WRITE,
                 lifecycleListener, errorListener);
     }

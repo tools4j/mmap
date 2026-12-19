@@ -42,9 +42,9 @@ import java.util.function.Predicate;
  * complete entries only, so they see the entries appended so far.
  * <h3 id="exclusive-access">Exclusive access</h3>
  * Operations changing the queue have exclusive access while they run: they hold the queue's open lock, the lock of its
- * {@code _olock.mmq} file, so that opening the queue waits until they are done, and they claim all appender IDs, so
- * that no appender can be created, releasing them when done. They fail if an appender holds an ID: close all appenders
- * of the queue first, or <a href="#appender-ids">release the IDs</a> of crashed appenders.
+ * {@code _open.lck} file, so that opening the queue waits until they are done, and they claim all appender IDs, so that
+ * no appender can be created, releasing them when done. They fail if an appender holds an ID: close all appenders of
+ * the queue first, or <a href="#appender-ids">release the IDs</a> of crashed appenders.
  * <h3>Thread safety</h3>
  * A queue admin is thread-safe: it holds no state but the queue directory, and its operations running in several
  * threads exclude each other as they exclude other processes.

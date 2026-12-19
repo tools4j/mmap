@@ -85,6 +85,32 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
                                     final FileInitialiser fileInitialiser,
                                     final LifecycleListener lifecycleListener,
                                     final ErrorListener errorListener) {
+        this(file, FileHandle.lockFileFor(AccessMode.READ_WRITE, file), minFileSize, maxFileSize, regionSize,
+                overlapSize, fileInitialiser, lifecycleListener, errorListener);
+    }
+
+    /**
+     * Constructor for a file guarded by the given lock file, the one of its stream if it is a rolling file.
+     *
+     * @param file              the file
+     * @param lockFile          the lock file guarding the file
+     * @param minFileSize       the min file size, the size the file grows by, zero for the region size
+     * @param maxFileSize       the max file size, without the overlap
+     * @param regionSize        the region size
+     * @param overlapSize       the overlap size
+     * @param fileInitialiser   the file initialiser
+     * @param lifecycleListener the lifecycle listener
+     * @param errorListener     the error listener
+     */
+    public ExpandableSizeFileMapper(final File file,
+                                    final File lockFile,
+                                    final long minFileSize,
+                                    final long maxFileSize,
+                                    final int regionSize,
+                                    final int overlapSize,
+                                    final FileInitialiser fileInitialiser,
+                                    final LifecycleListener lifecycleListener,
+                                    final ErrorListener errorListener) {
         this.file = Objects.requireNonNull(file);
         validateRegionSize(regionSize);
         validateMinFileSize(minFileSize);
@@ -111,7 +137,7 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
             this.maxFileSize = maxFileSize;
         }
         this.overlapSize = overlapSize;
-        this.fileHandle = new FileHandle(this, AccessMode.READ_WRITE, file, fileInitialiser,
+        this.fileHandle = new FileHandle(this, AccessMode.READ_WRITE, file, lockFile, fileInitialiser,
                 minFileSize == 0 ? 0 : minFileSize + overlapSize, MappingConfigurations.defaultZeroFillMode(),
                 lifecycleListener, errorListener);
         this.preToucher = new PreToucher();

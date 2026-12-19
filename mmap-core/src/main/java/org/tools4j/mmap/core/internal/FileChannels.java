@@ -48,14 +48,15 @@ import static org.tools4j.mmap.core.internal.CacheLines.CACHE_LINE_LENGTH;
  * Maps, unmaps, syncs and locks files without allocating, through the JDK's internal file channel implementation and
  * its file dispatcher, reached through the trusted lookup; mapping goes through the file dispatcher on Java 21 or
  * later, and through the file channel implementation on Java 17, syncing through the internals behind
- * {@link java.nio.MappedByteBuffer#force(int, int) MappedByteBuffer.force(..)}. All internals are reached through method handles typed with
- * public types only, so that they are invoked exactly, without boxing or allocation. File space is allocated natively
- * with {@code fallocate} through FFM, on 64-bit Linux with Java 22 or later.
+ * {@link java.nio.MappedByteBuffer#force(int, int) MappedByteBuffer.force(..)}. All internals are reached through
+ * method handles typed with public types only, so that they are invoked exactly, without boxing or allocation. File
+ * space is allocated natively with {@code fallocate} through FFM, on 64-bit Linux with Java 22 or later.
  * <p>
- * Locking and allocating are package-private: all locks on our files are taken through {@link FileChannelLock},
- * which needs to see them all, since OS locks belong to the process, and allocates while holding the lock; mapping and
- * unmapping are public, for the file mappers, which pass the same length to unmap as to map, and so is syncing. The bytes currently
- * mapped and the number of mappings are counted, for {@link #mappedBytes()} and {@link #mappingCount()}.
+ * Locking is package-private: all locks are taken on lock files through {@link LockFile}, which needs to see them all,
+ * since OS locks belong to the process. Allocating is public only with the handle of the lock file guarding the data
+ * file, its lock held exclusively, whose guard remembers a file system without native allocation. Mapping and unmapping
+ * are public, for the file mappers, which pass the same length to unmap as to map, and so is syncing. The bytes
+ * currently mapped and the number of mappings are counted, for {@link #mappedBytes()} and {@link #mappingCount()}.
  */
 @Unsafe
 public enum FileChannels {
@@ -195,8 +196,55 @@ public enum FileChannels {
     }
 
     /**
+     * Allocates the given range of a data file natively with {@code fallocate}, so that it reads as zero, extending the
+     * file if the range ends beyond it, while holding the exclusive lock of the lock file guarding it, through the
+     * given or another handle of the lock file in this JVM. Remembers in the lock file's guard when the file system
+     * does not support it, and then skips further attempts for the files it guards while the lock file is open in this
+     * JVM, as they are in the same directory. Allocates nothing if successful.
+     *
+     * @param exclusiveLock       the handle of the lock file guarding the data file, its lock held exclusively
+     * @param dataChannel         the channel of the data file, open for writing
+     * @param position            the start of the range
+     * @param length              the length of the range, positive
+     * @param withoutNativeAccess true to allocate also if native access is not enabled, as long as the JVM allows it
+     *                            with a warning of its own, false to allocate only if native access is enabled
+     * @return {@link FileAllocation#ALLOCATED}, or why the range was not allocated, so that the caller writes zeros
+     * @throws IOException if allocating fails other than by not being supported, for instance if the disk is full
+     */
+    public static FileAllocation allocate(final LockFile exclusiveLock, final FileChannel dataChannel,
+                                          final long position, final long length, final boolean withoutNativeAccess)
+            throws IOException {
+        return allocate(exclusiveLock, dataChannel, position, length, withoutNativeAccess, FileChannels::allocate);
+    }
+
+    /** Allocates through the given allocation, for tests */
+    static FileAllocation allocate(final LockFile exclusiveLock, final FileChannel dataChannel, final long position,
+                                   final long length, final boolean withoutNativeAccess, final Allocation allocation)
+            throws IOException {
+        final FileGuard guard = exclusiveLock.guard;
+        assert guard.lock.lockedExclusively() : "lock file is not locked exclusively";
+        if (guard.hints.fallocateUnsupported()) {
+            return FileAllocation.SKIPPED;
+        }
+        final FileAllocation result = allocation.allocate(fileDescriptor(dataChannel), position, length,
+                withoutNativeAccess);
+        if (result == FileAllocation.FILE_SYSTEM_UNSUPPORTED) {
+            guard.hints.setFallocateUnsupported();
+        }
+        return result;
+    }
+
+    /** Native allocation of file space, {@link #allocate(FileDescriptor, long, long, boolean)} */
+    @FunctionalInterface
+    interface Allocation {
+        FileAllocation allocate(FileDescriptor fd, long position, long length, boolean withoutNativeAccess)
+                throws IOException;
+    }
+
+    /**
      * Allocates the given range of the file natively, so that it reads as zero, extending the file if the range ends
-     * beyond it; to be invoked while holding the file's exclusive lock. Allocates nothing if successful.
+     * beyond it; to be invoked while holding the exclusive lock of the file's lock file. Allocates nothing if
+     * successful.
      *
      * @param fd                  the file descriptor, of a file open for writing
      * @param position            the start of the range
@@ -259,16 +307,6 @@ public enum FileChannels {
         }
     }
 
-    static Object fileKey(final FileDescriptor fd) throws IOException {
-        try {
-            return (Object) Internals.CREATE_FILE_KEY.invokeExact(fd);
-        } catch (final IOException | RuntimeException | Error e) {
-            throw e;
-        } catch (final Throwable e) {
-            throw new IllegalStateException("Failed to identify file of " + fd, e);
-        }
-    }
-
     /**
      * Tries to lock the whole file without blocking: NO_LOCK if held by another process, else {@link #LOCKED}, or
      * {@link #RET_EX_LOCK} if an exclusive lock was taken instead of a shared one.
@@ -306,7 +344,6 @@ public enum FileChannels {
         static final MethodHandle FORCE;
         static final MethodHandle LOCK;
         static final MethodHandle RELEASE;
-        static final MethodHandle CREATE_FILE_KEY;
         /** (FileDescriptor) to the descriptor's number */
         static final MethodHandle GET_FD_NUMBER;
         static {
@@ -314,7 +351,6 @@ public enum FileChannels {
                 final MethodHandles.Lookup lookup = UnsafeAccess.trustedLookup();
                 final Class<?> fileChannelClass = Class.forName("sun.nio.ch.FileChannelImpl");
                 final Class<?> dispatcherClass = Class.forName("sun.nio.ch.FileDispatcher");
-                final Class<?> fileKeyClass = Class.forName("sun.nio.ch.FileKey");
                 GET_FILE_DESCRIPTOR = lookup.unreflectGetter(fileChannelClass.getDeclaredField("fd"))
                         .asType(MethodType.methodType(FileDescriptor.class, FileChannel.class));
                 //static since Java 21, an instance field of the channel before
@@ -334,13 +370,14 @@ public enum FileChannels {
                     final Object dispatcher = dispatcherGetter.invoke();
                     MAP = MethodHandles.filterArguments(lookup.unreflect(dispatcherMap).bindTo(dispatcher), 0,
                             GET_FILE_DESCRIPTOR).asType(mapType);
-                    //noinspection JavaReflectionMemberAccess
                     UNMAP = lookup.unreflect(dispatcherClass.getDeclaredMethod("unmap", long.class, long.class))
                             .bindTo(dispatcher).asType(unmapType);
                 } else {
                     //Java 17: mapping through the file channel implementation
+                    //noinspection JavaReflectionMemberAccess
                     MAP = lookup.unreflect(fileChannelClass.getDeclaredMethod("map0", int.class, long.class,
                             long.class, boolean.class)).asType(mapType);
+                    //noinspection JavaReflectionMemberAccess
                     UNMAP = lookup.unreflect(fileChannelClass.getDeclaredMethod("unmap0", long.class, long.class))
                             .asType(unmapType);
                 }
@@ -356,9 +393,6 @@ public enum FileChannels {
                                 FileDescriptor.class, long.class, long.class))
                         .asType(MethodType.methodType(void.class, Object.class, FileDescriptor.class, long.class,
                                 long.class));
-                CREATE_FILE_KEY = lookup.findStatic(fileKeyClass, "create",
-                                MethodType.methodType(fileKeyClass, FileDescriptor.class))
-                        .asType(MethodType.methodType(Object.class, FileDescriptor.class));
                 GET_FD_NUMBER = lookup.findGetter(FileDescriptor.class, "fd", int.class);
             } catch (final Throwable e) {
                 throw new IllegalStateException("Failed to access the JDK's file channel internals", e);
