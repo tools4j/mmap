@@ -291,6 +291,29 @@ public enum FileChannels {
         return MAP_PRIVATE;
     }
 
+    /**
+     * Returns the ID of the file of the channel within its file system: the inode number on Linux and macOS, the file
+     * index on Windows. The ID is the same for all paths of the file, and kept when the file is moved or renamed within
+     * its file system, but a copy of the file, also one restored from a backup, has a new ID. Without the device or
+     * volume, which may change across reboots, so that IDs of files in different file systems may be equal.
+     * <p>
+     * Allocates a file key of the JDK per call, for a check when a file is opened, not on a hot path.
+     *
+     * @param channel the file channel
+     * @return the ID of the file
+     * @throws IOException if the file cannot be identified
+     */
+    public static long fileId(final FileChannel channel) throws IOException {
+        final FileDescriptor fd = fileDescriptor(channel);
+        try {
+            return (long) FileIds.FILE_ID.invokeExact(fd);
+        } catch (final IOException | RuntimeException | Error e) {
+            throw e;
+        } catch (final Throwable e) {
+            throw new IllegalStateException("Failed to get the file ID of " + channel, e);
+        }
+    }
+
     static FileDescriptor fileDescriptor(final FileChannel channel) {
         try {
             return (FileDescriptor) Internals.GET_FILE_DESCRIPTOR.invokeExact(channel);
@@ -407,6 +430,54 @@ public enum FileChannels {
             } catch (final NoSuchMethodException e) {
                 return null;
             }
+        }
+    }
+
+    /** The file ID from the JDK's file key, apart from the other internals, as it is only needed to open queues */
+    private static final class FileIds {
+        /** (FileDescriptor) to the file ID, through a new file key */
+        static final MethodHandle FILE_ID;
+        static {
+            try {
+                final MethodHandles.Lookup lookup = UnsafeAccess.trustedLookup();
+                final Class<?> fileKeyClass = Class.forName("sun.nio.ch.FileKey");
+                final MethodHandle create = lookup.findStatic(fileKeyClass, "create",
+                        MethodType.methodType(fileKeyClass, FileDescriptor.class));
+                final MethodHandle idOfKey;
+                if (hasInode(fileKeyClass)) {
+                    //Linux and macOS
+                    idOfKey = lookup.findGetter(fileKeyClass, "st_ino", long.class);
+                } else {
+                    //Windows: the two halves of the file index
+                    //noinspection JavaLangInvokeHandleSignature
+                    final MethodHandle high = lookup.findGetter(fileKeyClass, "nFileIndexHigh", long.class);
+                    //noinspection JavaLangInvokeHandleSignature
+                    final MethodHandle low = lookup.findGetter(fileKeyClass, "nFileIndexLow", long.class);
+                    final MethodHandle fileIndex = MethodHandles.filterArguments(
+                            MethodHandles.lookup().findStatic(FileIds.class, "fileIndex",
+                                    MethodType.methodType(long.class, long.class, long.class)), 0, high, low);
+                    idOfKey = MethodHandles.permuteArguments(fileIndex,
+                            MethodType.methodType(long.class, fileKeyClass), 0, 0);
+                }
+                FILE_ID = MethodHandles.filterReturnValue(create, idOfKey);
+            } catch (final Throwable e) {
+                throw new IllegalStateException("Failed to access the JDK's file key", e);
+            }
+        }
+
+        /** True for the file key of Linux and macOS, holding device and inode */
+        private static boolean hasInode(final Class<?> fileKeyClass) {
+            try {
+                fileKeyClass.getDeclaredField("st_ino");
+                return true;
+            } catch (final NoSuchFieldException e) {
+                return false;
+            }
+        }
+
+        /** The file index of Windows from its high and low halves, each an unsigned 32-bit value */
+        private static long fileIndex(final long high, final long low) {
+            return high << 32 | low & 0xffffffffL;
         }
     }
 

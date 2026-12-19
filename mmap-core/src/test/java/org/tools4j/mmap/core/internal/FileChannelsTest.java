@@ -41,6 +41,7 @@ import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -213,6 +214,26 @@ class FileChannelsTest {
             if (content[i] != 0) {
                 assertEquals(0, content[i], "byte at position " + i);
             }
+        }
+    }
+
+    @Test
+    void fileIdIsKeptByRenameAndNewForCopy() throws IOException {
+        final Path path = file();
+        final long id = fileId(path);
+        assertEquals(id, fileId(path), "same file");
+        if (!OS.WINDOWS) {
+            assertEquals(Files.getAttribute(path, "unix:ino"), id, "inode");
+        }
+        final Path renamed = Files.move(path, tempDir.resolve("renamed.map"));
+        assertEquals(id, fileId(renamed), "renamed");
+        final Path copy = Files.copy(renamed, tempDir.resolve("copy.map"));
+        assertNotEquals(id, fileId(copy), "copy");
+    }
+
+    private static long fileId(final Path path) throws IOException {
+        try (final FileChannel channel = FileChannel.open(path)) {
+            return FileChannels.fileId(channel);
         }
     }
 

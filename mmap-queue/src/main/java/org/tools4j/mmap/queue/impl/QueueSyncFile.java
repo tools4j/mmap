@@ -28,6 +28,7 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FixedMapping;
 import org.tools4j.mmap.mapping.api.FixedMutableMapping;
@@ -39,19 +40,26 @@ import org.tools4j.mmap.queue.config.SyncMode;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 
 import static java.util.Objects.requireNonNull;
 
 /**
  * The sync file of a queue whose {@linkplain org.tools4j.mmap.queue.config.QueueLayoutConfig#syncMode() sync mode} is
- * {@link SyncMode#ON ON}, holding the durable index and the record of the last sync. The file is binary,
- * little-endian, and has 128 bytes; its format is covered by the format version of the {@link QueueMetaFile meta file}:
+ * {@link SyncMode#ON ON}, holding the durable index, the record of the last sync, and the state that crash recovery
+ * relies on. The file is binary, little-endian, and has 128 bytes; its format is covered by the format version of the
+ * {@link QueueMetaFile meta file}:
  * <pre>
  *     offset  size  field
  *          0     8  persisted durable index + 1, zero if nothing is durable; written before the file is synced
  *          8     8  sync counter, incremented by every sync
- *         16    16  boot ID of the host at the last sync
- *         32     8  file identity at the last sync, a hash of the file key, zero if unknown
+ *         16     8  term, the current period of writing, incremented when the first writer opens; zero when created
+ *         24     8  closed term, the last term that ended cleanly, when the last writer closed with all entries
+ *                   durable; zero when created
+ *         32     8  file ID of the sync file, see {@link FileChannels#fileId(FileChannel)}, written when the file is
+ *                   created and with every new term, so that it differs in a copy of the file
  *         40     4  flags: bit 0 failed, set when a sync fails and never cleared but by repair; other bits zero
  *         44    20  reserved, zero
  *         64     8  visible durable index + 1, zero if nothing is durable; written after the file is synced
@@ -59,8 +67,11 @@ import static java.util.Objects.requireNonNull;
  * </pre>
  * The visible durable index is on its own cache line, as readers poll it while the syncer writes the other values.
  * <p>
- * The file is {@linkplain #create(File) created} zero-filled with the queue, under the open lock, before the meta
- * file is complete. An instance is the file {@linkplain #open(File, AccessMode, LifecycleListener, ErrorListener) opened} through a fixed mapping it owns,
+ * The queue is {@linkplain #clean(long) clean} if the closed term equals the term and the file ID is that of the
+ * sync file: no writer has opened since the last clean close, and the queue is not a copy.
+ * <p>
+ * The file is {@linkplain #create(File) created} with the queue, zero-filled but for its file ID, so that a new queue
+ * is clean, under the open lock, before the meta file is complete. An instance is the file {@linkplain #open(File, AccessMode, LifecycleListener, ErrorListener) opened} through a fixed mapping it owns,
  * read-only or for writing; its methods are thread-safe, as the values are read with acquire semantics and raised with
  * compare-and-set.
  */
@@ -68,6 +79,9 @@ final class QueueSyncFile implements Closeable {
     static final int LENGTH = 128;
     private static final int PERSISTED_INDEX_OFFSET = 0;
     private static final int SYNC_COUNTER_OFFSET = 8;
+    private static final int TERM_OFFSET = 16;
+    private static final int CLOSED_TERM_OFFSET = 24;
+    private static final int FILE_ID_OFFSET = 32;
     private static final int FLAGS_OFFSET = 40;
     private static final int VISIBLE_INDEX_OFFSET = 64;
     private static final int FAILED_FLAG = 1;
@@ -86,16 +100,23 @@ final class QueueSyncFile implements Closeable {
     }
 
     /**
-     * Creates the sync file zero-filled, replacing the file of an incomplete queue creation, and syncs it.
+     * Creates the sync file zero-filled but for its file ID, replacing the file of an incomplete queue creation, and
+     * syncs it. Allocates a buffer for the file ID, once per queue creation.
      *
      * @param file the sync file
-     * @throws IOException if creating or syncing the file fails
+     * @throws IOException if creating, identifying or syncing the file fails
      */
     static void create(final File file) throws IOException {
         try (final RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
+            final FileChannel channel = raf.getChannel();
             raf.setLength(0);
             raf.setLength(LENGTH);
-            raf.getChannel().force(true);
+            final ByteBuffer fileId = ByteBuffer.allocate(Long.BYTES).order(ByteOrder.LITTLE_ENDIAN)
+                    .putLong(0, FileChannels.fileId(channel));
+            while (fileId.hasRemaining()) {
+                channel.write(fileId, FILE_ID_OFFSET + fileId.position());
+            }
+            channel.force(true);
         }
     }
 
@@ -162,6 +183,75 @@ final class QueueSyncFile implements Closeable {
      */
     boolean failed() {
         return (buffer.getIntAcquire(FLAGS_OFFSET) & FAILED_FLAG) != 0;
+    }
+
+    /**
+     * Returns the term, the current period of writing, from the first writer opening to the last one closing.
+     *
+     * @return the term, zero if no writer has opened yet
+     */
+    long term() {
+        return buffer.getLongAcquire(TERM_OFFSET);
+    }
+
+    /**
+     * Returns the closed term, the last term that ended cleanly, with all entries durable.
+     *
+     * @return the closed term, zero if no term has ended cleanly yet
+     */
+    long closedTerm() {
+        return buffer.getLongAcquire(CLOSED_TERM_OFFSET);
+    }
+
+    /**
+     * Returns the file ID stored in the sync file, which differs from the ID of the file itself in a copy.
+     *
+     * @return the stored file ID
+     */
+    long fileId() {
+        return buffer.getLongAcquire(FILE_ID_OFFSET);
+    }
+
+    /**
+     * Returns whether the queue is clean: the closed term equals the term, so that no writer has opened since the last
+     * clean close, and the stored file ID is that of the sync file, so that the queue is not a copy. To be invoked
+     * while holding the open lock, so that no writer opens or closes meanwhile.
+     *
+     * @param fileId the ID of the sync file, see {@link FileChannels#fileId(FileChannel)}
+     * @return true if the queue is clean
+     */
+    boolean clean(final long fileId) {
+        return closedTerm() == term() && fileId() == fileId;
+    }
+
+    /**
+     * Starts a new term: stores the file ID, then the incremented term with release semantics, so that a reader seeing
+     * the new term also sees the file ID; to be invoked by the first writer to open, holding the open lock
+     * exclusively, after any recovery, and followed by {@linkplain #sync() syncing} the sync file before any entry is
+     * appended.
+     *
+     * @param fileId the ID of the sync file, see {@link FileChannels#fileId(FileChannel)}
+     * @return the new term
+     * @throws IllegalStateException if the file was opened read-only
+     */
+    long startTerm(final long fileId) {
+        final MutableMemoryBuffer writable = writableBuffer();
+        final long term = writable.getLong(TERM_OFFSET) + 1;
+        writable.putLong(FILE_ID_OFFSET, fileId);
+        writable.putLongRelease(TERM_OFFSET, term);
+        return term;
+    }
+
+    /**
+     * Ends the given term cleanly by storing it as the closed term; to be invoked by the last writer to close, holding
+     * the open lock exclusively, once all entries are durable, and followed by {@linkplain #sync() syncing} the sync
+     * file.
+     *
+     * @param term the term to end, the current one
+     * @throws IllegalStateException if the file was opened read-only
+     */
+    void closeTerm(final long term) {
+        writableBuffer().putLongRelease(CLOSED_TERM_OFFSET, term);
     }
 
     /**

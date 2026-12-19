@@ -356,6 +356,8 @@ class QueueAdminTest {
         assertEquals(List.of("queue"), names(requireNonNull(dir.getParentFile().listFiles())));
         assertFalse(names(requireNonNull(dir.listFiles())).stream().anyMatch(name -> name.contains("compact")),
                 "no copy left");
+        assertTrue(files.writerLockFile().isFile(), "writer lock file kept");
+        assertTrue(files.readerLockFile().isFile(), "reader lock file kept");
         assertEquals(0, acquiredIds(dir), "IDs released");
         assertEquals(ENTRIES, admin.validateChecksums(index -> fail("invalid entry " + index)));
         try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE)) {

@@ -201,6 +201,7 @@ enum QueueMetaFile {
             default -> throw new IllegalArgumentException("Unsupported open mode: " + openMode);
         }
         final QueueLayoutConfig layout = QueueLayoutConfigImpl.of(layoutToCreate, file.getParentFile());
+        files.createLockFiles();
         if (layout.syncMode() == SyncMode.ON) {
             QueueSyncFile.create(files.syncFile());
         }

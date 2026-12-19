@@ -29,7 +29,9 @@ import org.tools4j.mmap.core.internal.LockFile;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -74,8 +76,27 @@ class QueueFilesTest {
         assertEquals("q_apid.mmq", files.idPoolFile().getName());
         assertEquals("q_sync.mmq", files.syncFile().getName());
         assertEquals("q_open.lck", files.openLockFile().getName());
+        assertEquals("q_writ.lck", files.writerLockFile().getName());
+        assertEquals("q_read.lck", files.readerLockFile().getName());
         assertEquals("q_head.lck", LockFile.fileFor(files.headerFile()).getName());
         assertEquals("q_data_7.lck", LockFile.fileFor(files.payloadFile(7)).getName());
+    }
+
+    @Test
+    void createLockFilesCreatesWriterAndReaderLockFilesUnlessTheyExist() throws IOException {
+        final File dir = tempDir.resolve("queue").toFile();
+        assertTrue(dir.mkdir());
+        final QueueFiles files = new QueueFiles(dir);
+        assertTrue(files.writerLockFile().createNewFile());
+        final Object writerLockFileKey = fileKey(files.writerLockFile());
+
+        files.createLockFiles();
+        files.createLockFiles();
+
+        assertEquals(Set.of(files.writerLockFile().getName(), files.readerLockFile().getName()),
+                names(dir.listFiles()));
+        assertEquals(writerLockFileKey, fileKey(files.writerLockFile()), "existing file kept");
+        assertEquals(0, files.readerLockFile().length());
     }
 
     @Test
@@ -95,5 +116,9 @@ class QueueFilesTest {
 
     private static Set<String> names(final File[] files) {
         return Arrays.stream(files).map(File::getName).collect(Collectors.toSet());
+    }
+
+    private static Object fileKey(final File file) throws IOException {
+        return Files.readAttributes(file.toPath(), BasicFileAttributes.class).fileKey();
     }
 }

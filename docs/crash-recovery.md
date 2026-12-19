@@ -52,10 +52,11 @@ The sync file of the queue (`<name>_sync.mmq`) holds the state that recovery rel
 | failed flag | the syncer, if a sync fails | syncing stopped, until the queue is repaired |
 | term | the first writer, when it opens, after any recovery | the current period of writing: first open to last close |
 | closed term | the last writer, when it closes with all entries durable | the last term that ended cleanly |
-| file ID | the first writer, with the term | ID of the sync file: inode (Linux, macOS), file index (Windows) |
+| file ID | the creator of the queue, and the first writer with the term | ID of the sync file: inode (Linux, macOS), file index (Windows) |
 
 The queue is **clean** if the closed term equals the term and the file ID is that of the sync file: no writer has
-opened since the last clean close, the queue is not a copy, and there are no entries after the durable index. A copied
+opened since the last clean close, the queue is not a copy, and there are no entries after the durable index. A new
+queue is clean: both terms are zero, and the file ID is written when the sync file is created. A copied
 or restored file gets a new ID, unlike a file that is moved or renamed.
 
 ## Locks
@@ -70,7 +71,8 @@ or written, and released when the process holding them ends, also by a crash:
 | | | exclusive | writer, reader | a try, released at once | tests: try fails ⇔ a writer is alive |
 | reader | `_read.lck` | exclusive | reader | its writer lock test | one test at a time: a test fails another's try |
 
-The open lock also guards creating the queue, and `QueueAdmin` holds it exclusively while it changes the queue.
+The open, writer and reader lock files are created with the queue. The open lock also guards creating the queue, and
+`QueueAdmin` holds it exclusively while it changes the queue.
 Recreating the queue (`OpenMode.RECREATE`) also takes the writer lock exclusively, and fails if a writer is alive.
 
 Data files are never locked: on Linux and macOS, closing any descriptor of a file releases all locks of the process on
