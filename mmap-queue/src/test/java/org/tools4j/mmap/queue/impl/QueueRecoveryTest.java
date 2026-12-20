@@ -233,24 +233,44 @@ class QueueRecoveryTest {
     void copyIsScannedFromTheFirstEntry() throws IOException {
         final QueueConfig config = config(RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID, ChecksumMode.ON);
         final File dir = appendEntries(config);
-        final File copy = tempDir.resolve("copy").toFile();
-        assertTrue(copy.mkdir());
-        for (final File file : QueueFiles.listFilesAndLockFiles(dir)) {
-            Files.copy(file.toPath(), new File(copy, file.getName().replaceFirst("^queue_", "copy_")).toPath());
-        }
+        final File copy = copyQueue(dir);
         RecoveryScanTest.corruptData(copy, config, 10);
         open(copy, RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID).close();
-        assertEquals(10, size(copy), "invalid entry before the durable index");
-        assertEquals(9, durableIndex(copy), "lowered to the entries kept");
+        assertEquals(10, size(copy), "invalid entry before the durable index of the original");
+        assertEquals(9, durableIndex(copy), "entries kept synced");
         assertTerms(copy, 2, 2);
-        assertEquals(1, warnings.size());
-        assertTrue(warnings.get(0).contains(", as it is a copy, made in term 1: removed the 90 entries from index 10" +
-                ", 1 of them invalid, kept 0 entries after durable index 99, lowered the durable index to 9"),
-                warnings.get(0));
+        assertEquals(List.of("Recovered queue copy, as it is a copy, made in term 1: removed the 90 entries from " +
+                "index 10, 1 of them invalid, kept 10 entries, to be synced, resetting durable index 99 of the copy, " +
+                "with recovery mode AUTO_TRUNCATE_AT_FIRST_INVALID"), warnings);
         try (final QueueSyncFile syncFile = openSyncFile(copy)) {
             assertEquals(syncFile.idOfFile(), syncFile.fileId(), "ID of the copy stored");
         }
         assertEquals(ENTRIES, size(dir), "original unchanged");
+    }
+
+    @Test
+    void manualRecoveryOfCopyKeepsValidEntriesAndSyncsThem() throws IOException {
+        final File copy = copyQueue(appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON)));
+        try (final Queue ignored = open(copy, RecoveryMode.MANUAL)) {
+            assertEquals(ENTRIES, size(copy));
+        }
+        assertEquals(ENTRIES - 1, durableIndex(copy), "all entries synced");
+        assertTerms(copy, 2, 2);
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).contains("removed no entry, kept 100 entries, to be synced"), warnings.get(0));
+    }
+
+    @Test
+    void manualRecoveryOfCopyWithoutChecksumsFails() throws IOException {
+        final File copy = copyQueue(appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.OFF)));
+        final RecoveryRequiredException exception = assertThrows(RecoveryRequiredException.class,
+                () -> open(copy, RecoveryMode.MANUAL, ChecksumMode.OFF));
+        assertEquals(Index.NULL, exception.durableIndex(), "none trusted in a copy");
+        assertEquals(0, exception.invalidEntries());
+        assertEquals(ENTRIES - 1, durableIndex(copy), "unchanged");
+        assertEquals(List.of(exception.getMessage()), warnings);
+        assertTrue(exception.getMessage().contains("as it is a copy, made in term 1: 100 entries after the durable " +
+                "index"), exception.getMessage());
     }
 
     @Test
@@ -403,6 +423,16 @@ class QueueRecoveryTest {
             }
         }
         return dir;
+    }
+
+    /** Copies the queue file by file to a new directory, as a copy of a queue closed cleanly */
+    private File copyQueue(final File dir) throws IOException {
+        final File copy = tempDir.resolve("copy").toFile();
+        assertTrue(copy.mkdir());
+        for (final File file : QueueFiles.listFilesAndLockFiles(dir)) {
+            Files.copy(file.toPath(), new File(copy, file.getName().replaceFirst("^queue_", "copy_")).toPath());
+        }
+        return copy;
     }
 
     /**

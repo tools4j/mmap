@@ -292,12 +292,11 @@ final class QueueSyncFile implements Closeable {
     }
 
     /**
-     * Lowers the persisted and visible durable index to the given index unless they are lower already, when entries
-     * up to them were removed by recovering a copy of the queue, whose durable index may lie beyond its entries; to be
-     * invoked by the first writer to open, holding the open lock exclusively, and followed by
-     * {@linkplain #sync() syncing} the sync file.
+     * Lowers the persisted and visible durable index to the given index unless they are lower already, when
+     * recovering a copy of the queue, whose entries are not known to be on disk; to be invoked by the first writer to
+     * open, holding the open lock exclusively, and followed by {@linkplain #sync() syncing} the sync file.
      *
-     * @param index the index of the last entry kept, {@link Index#NULL} if none is kept
+     * @param index the index to lower the durable index to, {@link Index#NULL} for a copy
      * @throws IllegalStateException if the file was opened read-only
      */
     void lowerDurableIndex(final long index) {
