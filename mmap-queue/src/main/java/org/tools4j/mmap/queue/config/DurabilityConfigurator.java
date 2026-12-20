@@ -84,6 +84,16 @@ public interface DurabilityConfigurator extends DurabilityConfig {
     DurabilityConfigurator closeTimeout(long timeout, TimeUnit unit);
 
     /**
+     * Sets the recovery mode: how the queue is recovered if the queue instance is the first writer to open it and the
+     * queue is not clean.
+     *
+     * @param recoveryMode the recovery mode
+     * @return this configurator for method chaining
+     * @see #recoveryMode()
+     */
+    DurabilityConfigurator recoveryMode(RecoveryMode recoveryMode);
+
+    /**
      * Sets the runtime syncing the entries of all queue instances opened with this configuration.
      *
      * @param syncerRuntime the syncer runtime

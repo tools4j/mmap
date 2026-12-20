@@ -94,6 +94,8 @@ lock the open lock exclusively
         release the exclusive writer lock, take it shared
 release the open lock
 ```
+The first writer reports the appender IDs it released as a warning through the error listener.
+
 It closes, after its final syncs:
 ```
 lock the open lock exclusively
@@ -142,9 +144,9 @@ recovery mode (`DurabilityConfigurator.recoveryMode(..)`, or `mmap.queue.recover
 
 | Mode | Recovery |
 |---|---|
-| `AUTO_TRUNCATE_AT_FIRST_INVALID` (default) | removes the first invalid entry and all after it |
+| `AUTO_TRUNCATE_AT_FIRST_INVALID` | removes the first invalid entry and all after it |
 | `AUTO_TRUNCATE_TO_DURABLE` | removes all entries after the durable index, also valid ones |
-| `MANUAL` | keeps all entries if all are valid, else fails with `RecoveryRequiredException`, changing nothing |
+| `MANUAL` (default) | keeps all entries if all are valid, else fails with `RecoveryRequiredException`, changing nothing |
 
 Without checksums, a torn payload with a valid length cannot be detected: the automatic modes keep the entries up to the
 first gap or missing payload, and `MANUAL` fails if there are any entries after the durable index. Removed entries are

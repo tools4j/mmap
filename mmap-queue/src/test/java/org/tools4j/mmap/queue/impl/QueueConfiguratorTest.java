@@ -34,6 +34,7 @@ import org.tools4j.mmap.queue.config.DurabilityConfig;
 import org.tools4j.mmap.queue.config.MappingStrategy;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
+import org.tools4j.mmap.queue.config.RecoveryMode;
 import org.tools4j.mmap.queue.config.QueueConfigurator;
 import org.tools4j.mmap.queue.config.ReaderConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
@@ -76,7 +77,8 @@ class QueueConfiguratorTest {
                 new ReaderConfigImpl(false, STRATEGY_B, STRATEGY_A, 31, 32),
                 new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_A, 41, 42),
                 new IndexReaderConfigImpl(STRATEGY_B, 51),
-                new DurabilityConfigImpl(61, DurabilityConfiguratorTest.RUNTIME_A, 63, 64, 62),
+                new DurabilityConfigImpl(61, DurabilityConfiguratorTest.RUNTIME_A, 63, 64, 62,
+                        RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID),
                 LIFECYCLE_LISTENER, ERROR_LISTENER);
     }
 
@@ -156,7 +158,7 @@ class QueueConfiguratorTest {
         final ReaderConfig entryIteratorConfig = new ReaderConfigImpl(false, STRATEGY_B, STRATEGY_A, 43, 44);
         final IndexReaderConfig indexReaderConfig = new IndexReaderConfigImpl(STRATEGY_A, 53);
         final DurabilityConfig durabilityConfig = new DurabilityConfigImpl(63, DurabilityConfiguratorTest.RUNTIME_B, 65,
-                66, 64);
+                66, 64, RecoveryMode.AUTO_TRUNCATE_TO_DURABLE);
         final QueueConfigurator config = QueueConfig.configure(customDefaults())
                 .maxAppenders(7)
                 .minHeaderFileSize(0)

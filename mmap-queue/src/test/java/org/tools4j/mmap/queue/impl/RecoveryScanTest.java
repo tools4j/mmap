@@ -181,7 +181,7 @@ class RecoveryScanTest {
     }
 
     /** Clears the header of the entry in the header file, as a lost page would */
-    private static void clearHeader(final File dir, final QueueConfig config, final long index) throws IOException {
+    static void clearHeader(final File dir, final QueueConfig config, final long index) throws IOException {
         try (final RandomAccessFile header = headerFile(dir, config, index)) {
             header.writeLong(Headers.NULL_HEADER);
         }
@@ -189,8 +189,24 @@ class RecoveryScanTest {
 
     private static long payloadPosition(final File dir, final QueueConfig config, final long index)
             throws IOException {
+        return Headers.payloadPosition(header(dir, config, index));
+    }
+
+    private static long header(final File dir, final QueueConfig config, final long index) throws IOException {
         try (final RandomAccessFile header = headerFile(dir, config, index)) {
-            return Headers.payloadPosition(Long.reverseBytes(header.readLong()));
+            return Long.reverseBytes(header.readLong());
+        }
+    }
+
+    /** Changes a byte of the data of the entry, as a torn payload would, in a queue whose payload files are not rolled */
+    static void corruptData(final File dir, final QueueConfig config, final long index) throws IOException {
+        final long header = header(dir, config, index);
+        try (final RandomAccessFile payload = new RandomAccessFile(
+                new QueueFiles(dir).payloadFile(Headers.appenderId(header)), "rw")) {
+            payload.seek(Headers.payloadPosition(header) + EntryHeader.HEADER_LENGTH);
+            final int data = payload.read();
+            payload.seek(Headers.payloadPosition(header) + EntryHeader.HEADER_LENGTH);
+            payload.write(data ^ 0xff);
         }
     }
 

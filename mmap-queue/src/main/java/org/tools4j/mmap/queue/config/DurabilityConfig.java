@@ -29,7 +29,7 @@ import java.util.function.Supplier;
 
 /**
  * Configuration of the durability of a queue instance: how often its entries are synced to disk in the background,
- * and the runtime syncing them. It is not part of the queue layout: whether the queue syncs at all is its
+ * the runtime syncing them, and how the queue is recovered after a crash. It is not part of the queue layout: whether the queue syncs at all is its
  * {@linkplain QueueLayoutConfig#syncMode() sync mode}, stored with the queue.
  * <p>
  * The {@link #getDefault() default} configuration is defined through system properties, see
@@ -82,6 +82,14 @@ public interface DurabilityConfig {
      * @return the close timeout in nanoseconds, positive
      */
     long closeTimeoutNanos();
+
+    /**
+     * Returns the recovery mode: how the queue is recovered if the queue instance is the first writer to open it and
+     * the queue is not clean, after a crash of a writer, or for a copy of the queue.
+     *
+     * @return the recovery mode
+     */
+    RecoveryMode recoveryMode();
 
     /**
      * Returns an immutable snapshot of this configuration, or this configuration itself if it is immutable already.

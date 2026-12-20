@@ -25,6 +25,7 @@ package org.tools4j.mmap.queue.impl;
 
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
+import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 
 /**
  * Methods to encode and decode header values, and related methods.
@@ -202,6 +203,33 @@ enum Headers {
     private static long bijectionStep(final long index, final int increment) {
         final long product = index * increment;
         return (index & BIJECTION_BLOCK_MASK_HI) | (product & BIJECTION_BLOCK_MASK_LO);
+    }
+
+    /**
+     * Clears the headers of the entries from the last index down to the first index, syncing each block of headers,
+     * which lies within one page, before clearing those of lower indices, so that the headers stay dense if this is
+     * interrupted, also on disk.
+     *
+     * @param header     the header mapping for writing
+     * @param firstIndex the index of the first entry to remove
+     * @param lastIndex  the index of the last entry to remove, from which clearing starts
+     * @param queueName  the name of the queue, for exceptions
+     * @throws IllegalStateException if moving to a header fails
+     */
+    static void clearHeaders(final DynamicMutableMapping header,
+                             final long firstIndex,
+                             final long lastIndex,
+                             final String queueName) {
+        for (long index = lastIndex; index >= firstIndex; index--) {
+            if (!moveToHeaderIndex(header, index)) {
+                throw new IllegalStateException("Moving to header of entry " + index + " failed for queue " +
+                        queueName);
+            }
+            header.buffer().putLongRelease(0, NULL_HEADER);
+            if (index == firstIndex || (index & (BIJECTION_BLOCK_SIZE - 1)) == 0) {
+                header.sync();
+            }
+        }
     }
 
     public static boolean hasNonEmptyHeaderAt(final DynamicMapping header, final long index) {

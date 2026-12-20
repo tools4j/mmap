@@ -36,6 +36,7 @@ import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
 
 import java.io.File;
+import java.util.Arrays;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
@@ -174,6 +175,25 @@ public final class AppenderIdPool implements Closeable, Describable {
     public boolean release(final int id) {
         validateNotClosed(this);
         return ids.release(id);
+    }
+
+    /**
+     * Releases all acquired IDs below the max IDs of this pool, when no appender holding them is running any more, for
+     * instance as their writers ended without closing. Allocates the returned array.
+     *
+     * @return the released IDs in ascending order
+     * @throws IllegalStateException if the pool is closed
+     */
+    public int[] releaseAll() {
+        validateNotClosed(this);
+        final int[] released = new int[ids.maxIds()];
+        int count = 0;
+        for (int id = 0; id < released.length; id++) {
+            if (ids.release(id)) {
+                released[count++] = id;
+            }
+        }
+        return Arrays.copyOf(released, count);
     }
 
     /**

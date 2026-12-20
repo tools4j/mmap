@@ -409,18 +409,7 @@ public final class QueueAdminImpl implements QueueAdmin {
                     OpenMode.OPEN_OR_CREATE, headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
                             config.appenderConfig().maxOpenHeaderFiles(), 0, false))) {
                 last = Headers.binarySearchLastIndex(header, size);
-                //from the last entry downwards, syncing each block of headers, which lies within one page, before
-                //clearing those of lower indices, so that the headers stay dense if this is interrupted, also on disk
-                for (long index = last; index >= size; index--) {
-                    if (!Headers.moveToHeaderIndex(header, index)) {
-                        throw new IllegalStateException("Moving to header of entry " + index + " failed for queue " +
-                                files.queueName());
-                    }
-                    header.buffer().putLongRelease(0, NULL_HEADER);
-                    if (index == size || (index & (Headers.BIJECTION_BLOCK_SIZE - 1)) == 0) {
-                        header.sync();
-                    }
-                }
+                Headers.clearHeaders(header, size, last, files.queueName());
             }
             return last == Index.NULL ? 0 : last - size + 1;
         }
@@ -495,14 +484,7 @@ public final class QueueAdminImpl implements QueueAdmin {
     @Override
     public int[] releaseAllAppenderIds() {
         try (final AppenderIdPool idPool = openIdPool()) {
-            final int[] released = new int[AppenderIdPool.MAX_IDS];
-            int count = 0;
-            for (int id = 0; id < AppenderIdPool.MAX_IDS; id++) {
-                if (idPool.release(id)) {
-                    released[count++] = id;
-                }
-            }
-            return Arrays.copyOf(released, count);
+            return idPool.releaseAll();
         }
     }
 

@@ -87,12 +87,13 @@ append to the same queue concurrently, and pollers and readers can read the queu
 Several processes can open the same queue at the same time, appending and reading concurrently as threads do: each
 process opens its own `Queue` instance on the directory, and entries appended in one process are visible to the readers
 of all others. Creating the queue files is guarded by a file lock, so processes may open a queue concurrently with
-`OpenMode.OPEN_OR_CREATE`, which creates it once (`CREATE` succeeds in one process only, and `RECREATE` must only be
-used while no other process has the queue open); a reader in a process started before the queue exists can open it with
-`READ_ONLY_LAZY`. Appender IDs come from a pool file shared by all processes, with up to 256 appenders at a time; the
-IDs of a process that crashed stay taken until released, see [Queue admin](#queue-admin). Syncing is shared as well: the
-durable index and a failed sync are seen by all processes, see [Durability](#durability). Closing a queue closes only
-the instances of its own process.
+`OpenMode.OPEN_OR_CREATE`, which creates it once (`CREATE` succeeds in one process only, and `RECREATE` fails while
+another queue instance has the queue open for writing, and must only be used while no other process reads it); a reader
+in a process started before the queue exists can open it with `READ_ONLY_LAZY`. Appender IDs come from a pool file
+shared by all processes, with up to 256 appenders at a time; the IDs of a process that crashed stay taken until the
+first writer opens the queue again, when no writer is alive, or until released, see [Queue admin](#queue-admin). Syncing
+is shared as well: the durable index and a failed sync are seen by all processes, see [Durability](#durability). Closing
+a queue closes only the instances of its own process.
 
 The queue directory holds the data files, ending in `.mmq`, and empty lock files, ending in `.lck`, which the
 processes lock to coordinate. Locks of the operating system belong to the process on Linux and macOS, and closing any
@@ -234,9 +235,10 @@ The syncer warns through the error listener of the queue, each at most once per 
   file system that stalls, or that is slow
 
 Entries after the durable index may be lost on a crash of the machine, also partly: the operating system writes pages
-back in any order. `QueueAdmin.truncate(size)` removes them, see
-[Queue admin](#truncating-and-deleting-unused-files). On macOS, `msync` does not
-flush the drive's write cache, so recently synced entries may still be lost on a power loss.
+back in any order. The first writer to open the queue after a writer crashed recovers it, as defined by the recovery
+mode (`DurabilityConfigurator.recoveryMode(..)`, or `mmap.queue.recoveryMode`; default `MANUAL`, failing with a
+`RecoveryRequiredException` instead of removing invalid entries), see [crash recovery](crash-recovery.md). On macOS,
+`msync` does not flush the drive's write cache, so recently synced entries may still be lost on a power loss.
 
 ## Checksums
 With checksums, the appender stores a CRC-32C with each entry: of the data length and data, continued with the entry

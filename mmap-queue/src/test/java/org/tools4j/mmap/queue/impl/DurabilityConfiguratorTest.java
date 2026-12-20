@@ -31,6 +31,7 @@ import org.tools4j.mmap.mapping.config.SharingPolicy;
 import org.tools4j.mmap.queue.config.DurabilityConfig;
 import org.tools4j.mmap.queue.config.DurabilityConfigurator;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
+import org.tools4j.mmap.queue.config.RecoveryMode;
 
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -55,6 +56,7 @@ class DurabilityConfiguratorTest {
         System.clearProperty(QueueConfigurations.MAX_SYNC_LAG_PROPERTY);
         System.clearProperty(QueueConfigurations.MAX_SYNC_ROUND_TIME_PROPERTY);
         System.clearProperty(QueueConfigurations.SYNC_CLOSE_TIMEOUT_PROPERTY);
+        System.clearProperty(QueueConfigurations.RECOVERY_MODE_PROPERTY);
         System.clearProperty(QueueConfigurations.SYNCER_RUNTIME_SHARING_POLICY_PROPERTY);
     }
 
@@ -87,6 +89,11 @@ class DurabilityConfiguratorTest {
             }
 
             @Override
+            public RecoveryMode recoveryMode() {
+                return null;
+            }
+
+            @Override
             public DurabilityConfig toImmutableDurabilityConfig() {
                 throw new UnsupportedOperationException();
             }
@@ -94,7 +101,8 @@ class DurabilityConfiguratorTest {
     }
 
     private static DurabilityConfig customDefaults() {
-        return new DurabilityConfigImpl(5_000_000, RUNTIME_A, 7_000_000_000L, 300_000_000L, 3_000_000_000L);
+        return new DurabilityConfigImpl(5_000_000, RUNTIME_A, 7_000_000_000L, 300_000_000L, 3_000_000_000L,
+                RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID);
     }
 
     @Test
@@ -105,6 +113,7 @@ class DurabilityConfiguratorTest {
         assertEquals(QueueConfigurations.MAX_SYNC_LAG_DEFAULT, config.maxSyncLagNanos());
         assertEquals(QueueConfigurations.MAX_SYNC_ROUND_TIME_DEFAULT, config.maxSyncRoundTimeNanos());
         assertEquals(QueueConfigurations.SYNC_CLOSE_TIMEOUT_DEFAULT, config.closeTimeoutNanos());
+        assertEquals(QueueConfigurations.RECOVERY_MODE_DEFAULT, config.recoveryMode());
         assertEquals(new DurabilityConfigImpl(), DurabilityConfig.configure().toImmutableDurabilityConfig());
         assertSame(DURABILITY_CONFIG_DEFAULTS, DurabilityConfig.getDefault());
     }
@@ -130,6 +139,10 @@ class DurabilityConfiguratorTest {
         assertThrows(IllegalArgumentException.class, DURABILITY_CONFIG_DEFAULTS::syncIntervalNanos);
         System.setProperty(QueueConfigurations.SYNC_CLOSE_TIMEOUT_PROPERTY, "0");
         assertThrows(IllegalArgumentException.class, DURABILITY_CONFIG_DEFAULTS::closeTimeoutNanos);
+        System.setProperty(QueueConfigurations.RECOVERY_MODE_PROPERTY, "AUTO_TRUNCATE_TO_DURABLE");
+        assertEquals(RecoveryMode.AUTO_TRUNCATE_TO_DURABLE, DURABILITY_CONFIG_DEFAULTS.recoveryMode());
+        System.setProperty(QueueConfigurations.RECOVERY_MODE_PROPERTY, "TRUNCATE");
+        assertThrows(IllegalArgumentException.class, DURABILITY_CONFIG_DEFAULTS::recoveryMode);
     }
 
     @Test
@@ -145,9 +158,10 @@ class DurabilityConfiguratorTest {
                 .syncerRuntimeSupplier(RUNTIME_B)
                 .maxSyncLag(8, TimeUnit.SECONDS)
                 .maxSyncRoundTime(500, TimeUnit.MILLISECONDS)
-                .closeTimeout(4, TimeUnit.SECONDS);
-        assertEquals(new DurabilityConfigImpl(2_000_000, RUNTIME_B, 8_000_000_000L, 500_000_000L, 4_000_000_000L),
-                config.toImmutableDurabilityConfig());
+                .closeTimeout(4, TimeUnit.SECONDS)
+                .recoveryMode(RecoveryMode.AUTO_TRUNCATE_TO_DURABLE);
+        assertEquals(new DurabilityConfigImpl(2_000_000, RUNTIME_B, 8_000_000_000L, 500_000_000L, 4_000_000_000L,
+                RecoveryMode.AUTO_TRUNCATE_TO_DURABLE), config.toImmutableDurabilityConfig());
         config.reset();
         assertEquals(customDefaults(), config.toImmutableDurabilityConfig());
     }
@@ -166,7 +180,7 @@ class DurabilityConfiguratorTest {
         assertThrows(IllegalArgumentException.class, () -> config.maxSyncLag(-1, TimeUnit.SECONDS));
         assertEquals(7_000_000_000L, config.maxSyncLagNanos());
         assertEquals(0, config.maxSyncLag(0, TimeUnit.SECONDS).toImmutableDurabilityConfig().maxSyncLagNanos());
-        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, -1, 0, 1));
+        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, -1, 0, 1, RecoveryMode.MANUAL));
     }
 
     @Test
@@ -176,7 +190,7 @@ class DurabilityConfiguratorTest {
         assertEquals(300_000_000L, config.maxSyncRoundTimeNanos());
         assertEquals(0, config.maxSyncRoundTime(0, TimeUnit.SECONDS).toImmutableDurabilityConfig()
                 .maxSyncRoundTimeNanos());
-        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, 0, -1, 1));
+        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, 0, -1, 1, RecoveryMode.MANUAL));
     }
 
     @Test
@@ -185,7 +199,7 @@ class DurabilityConfiguratorTest {
         assertThrows(IllegalArgumentException.class, () -> config.closeTimeout(0, TimeUnit.SECONDS));
         assertThrows(IllegalArgumentException.class, () -> config.closeTimeout(-1, TimeUnit.SECONDS));
         assertEquals(3_000_000_000L, config.closeTimeoutNanos());
-        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, 0, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> new DurabilityConfigImpl(0, RUNTIME_A, 0, 0, 0, RecoveryMode.MANUAL));
     }
 
     @Test

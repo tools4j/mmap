@@ -85,21 +85,26 @@ final class DurabilityImpl implements Durability, Describable {
     private volatile boolean closed;
 
     /**
-     * Creates the durability of a queue instance, and starts syncing if it can append and syncs at an interval.
+     * Creates the durability of a queue instance, and starts syncing if it can append and syncs at an interval, or
+     * has entries to sync on open.
      *
-     * @param files                 the files of the queue
-     * @param accessMode            the access mode of the queue instance, read-write if it can append
-     * @param durabilityConfig      the durability configuration with sync interval, syncer runtime supplier, invoked
-     *                              when syncing starts or restarts, max sync lag and close timeout
-     * @param config                the config in effect, with the queue layout; returning null until the queue
-     *                              exists, which a queue instance that can append never does
-     * @param lifecycleListener     the listener of the sync file mappings
-     * @param errorListener         the listener notified about errors aborting the sync task, and warned when syncing
-     *                              falls or lags behind
-     * @throws RuntimeException if syncing at an interval cannot be started
+     * @param files             the files of the queue
+     * @param accessMode        the access mode of the queue instance, read-write if it can append
+     * @param syncIndex         the index of the last entry to sync on open, for instance kept by the recovery of
+     *                          the queue, or {@link Index#NULL} if none; ignored if the queue instance cannot
+     *                          append or the queue does not sync
+     * @param durabilityConfig  the durability configuration with sync interval, syncer runtime supplier, invoked
+     *                          when syncing starts or restarts, max sync lag and close timeout
+     * @param config            the config in effect, with the queue layout; returning null until the queue
+     *                          exists, which a queue instance that can append never does
+     * @param lifecycleListener the listener of the sync file mappings
+     * @param errorListener     the listener notified about errors aborting the sync task, and warned when syncing
+     *                          falls or lags behind
+     * @throws RuntimeException if syncing cannot be started
      */
     DurabilityImpl(final QueueFiles files,
                    final AccessMode accessMode,
+                   final long syncIndex,
                    final DurabilityConfig durabilityConfig,
                    final Supplier<? extends QueueConfig> config,
                    final LifecycleListener lifecycleListener,
@@ -114,8 +119,8 @@ final class DurabilityImpl implements Durability, Describable {
         this.config = requireNonNull(config);
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.errorListener = requireNonNull(errorListener);
-        this.requested.set(REQUESTED_INDEX, Index.NULL);
-        if (accessMode == AccessMode.READ_WRITE && syncIntervalNanos > 0) {
+        this.requested.set(REQUESTED_INDEX, syncIndex);
+        if (accessMode == AccessMode.READ_WRITE && (syncIntervalNanos > 0 || syncIndex != Index.NULL)) {
             try {
                 if (syncFileIfSyncing() != null) {
                     SyncTask.start(this, null);
