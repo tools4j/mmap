@@ -32,11 +32,20 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
+import org.tools4j.mmap.mapping.api.ReadOnlyOpenMode;
 import org.tools4j.mmap.queue.api.Appender;
+import org.tools4j.mmap.queue.api.EntryHandler;
+import org.tools4j.mmap.queue.api.EntryIterator;
+import org.tools4j.mmap.queue.api.EntryReader;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.IndexReader;
+import org.tools4j.mmap.queue.api.IterableContext;
+import org.tools4j.mmap.queue.api.Move;
+import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
+import org.tools4j.mmap.queue.api.ReadingContext;
 import org.tools4j.mmap.queue.api.RecoveryRequiredException;
+import org.tools4j.mmap.queue.api.SyncState;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.RecoveryMode;
@@ -57,14 +66,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
 /**
- * Unit test for {@link QueueRecovery} and {@link QueueWriterLock}, through queues opened for writing with
- * {@link QueueImpl}.
+ * Unit test for {@link QueueRecovery} and {@link QueueWriterLock}, through queues opened with {@link QueueImpl}.
  */
 class QueueRecoveryTest {
 
     private static final int REGION_SIZE = (int) REGION_SIZE_GRANULARITY;
     private static final int ENTRIES = 100;
     private static final long DURABLE_INDEX = 49;
+    private static final EntryHandler HANDLER_NOT_INVOKED = (index, buffer, offset, length) -> {
+        throw new AssertionError("No entry expected at index " + index);
+    };
+    private static final EntryHandler ENTRY_COUNTED = (index, buffer, offset, length) -> Move.NEXT;
 
     @TempDir
     Path tempDir;
@@ -82,10 +94,14 @@ class QueueRecoveryTest {
         final File dir = appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
         assertTerms(dir, 1, 1);
         assertEquals(ENTRIES - 1, durableIndex(dir));
-        try (final Queue ignored = open(dir, RecoveryMode.MANUAL)) {
+        try (final Queue first = open(dir, RecoveryMode.MANUAL)) {
             assertTerms(dir, 2, 1);
-            try (final Queue ignoredSecond = open(dir, RecoveryMode.MANUAL)) {
+            assertTrue(first.toString().contains("|term=2|"), first.toString());
+            try (final Queue second = open(dir, RecoveryMode.MANUAL);
+                 final Queue reader = openReader(dir, OpenMode.READ_ONLY)) {
                 assertTerms(dir, 2, 1);
+                assertTrue(second.toString().contains("|term=2|"), second.toString());
+                assertTrue(reader.toString().contains("|term=2|"), reader.toString());
             }
             assertTerms(dir, 2, 1);
         }
@@ -106,7 +122,8 @@ class QueueRecoveryTest {
         }
         assertTerms(dir, 3, 3);
         assertEquals(ENTRIES - 1, durableIndex(dir), "valid entries kept are synced");
-        assertEquals(List.of(), warnings);
+        assertEquals(List.of("Recovered queue queue, as term 2 did not end cleanly: removed no entry, kept 50 " +
+                "entries after durable index 49, with recovery mode MANUAL"), warnings);
     }
 
     @Test
@@ -151,8 +168,10 @@ class QueueRecoveryTest {
         assertEquals(kept - 1, durableIndex(dir), "entries kept synced");
         assertTerms(dir, 3, 3);
         assertEquals(1, warnings.size());
-        assertTrue(warnings.get(0).contains("removing the " + (ENTRIES - kept) + " entries from index " + kept),
-                warnings.get(0));
+        final int invalid = checksumMode == ChecksumMode.ON ? 2 : 1;
+        assertTrue(warnings.get(0).contains("as term 2 did not end cleanly: removed the " + (ENTRIES - kept) +
+                " entries from index " + kept + ", " + invalid + " of them invalid, kept " +
+                (kept - DURABLE_INDEX - 1) + " entries after"), warnings.get(0));
     }
 
     @Test
@@ -179,7 +198,7 @@ class QueueRecoveryTest {
         assertEquals(ENTRIES, size(dir), "unchanged, gap included");
         assertEquals(DURABLE_INDEX, durableIndex(dir));
         assertTerms(dir, 2, 1);
-        assertEquals(List.of(), warnings);
+        assertEquals(List.of(exception.getMessage()), warnings, "warned before throwing");
         open(dir, RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID).close();
         assertEquals(60, size(dir), "recovered by the next writer, the locks having been released");
     }
@@ -192,7 +211,8 @@ class QueueRecoveryTest {
         assertEquals(ENTRIES, size(dir));
         assertEquals(ENTRIES - 1, durableIndex(dir));
         assertTerms(dir, 3, 3);
-        assertEquals(List.of(), warnings);
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).contains("removed no entry, kept 50 entries after"), warnings.get(0));
     }
 
     @Test
@@ -204,6 +224,9 @@ class QueueRecoveryTest {
         assertEquals(0, exception.invalidEntries());
         assertEquals(Index.NULL, exception.firstInvalidIndex());
         assertEquals(ENTRIES, size(dir));
+        assertEquals(List.of("Queue queue requires recovery, as term 2 did not end cleanly: 50 entries after the " +
+                "durable index, which cannot be checked without checksums, with durable index 49 and end index 100; " +
+                "inspect and repair it through QueueAdmin"), warnings);
     }
 
     @Test
@@ -221,11 +244,97 @@ class QueueRecoveryTest {
         assertEquals(9, durableIndex(copy), "lowered to the entries kept");
         assertTerms(copy, 2, 2);
         assertEquals(1, warnings.size());
-        assertTrue(warnings.get(0).contains(", a copy, by removing the 90 entries from index 10"), warnings.get(0));
+        assertTrue(warnings.get(0).contains(", as it is a copy, made in term 1: removed the 90 entries from index 10" +
+                ", 1 of them invalid, kept 0 entries after durable index 99, lowered the durable index to 9"),
+                warnings.get(0));
         try (final QueueSyncFile syncFile = openSyncFile(copy)) {
             assertEquals(syncFile.idOfFile(), syncFile.fileId(), "ID of the copy stored");
         }
         assertEquals(ENTRIES, size(dir), "original unchanged");
+    }
+
+    @Test
+    void readerOfCleanQueueReadsEntries() {
+        final File dir = appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        try (final Queue reader = openReader(dir, OpenMode.READ_ONLY);
+             final Poller poller = reader.createPoller()) {
+            assertEquals(SyncState.OK, reader.durability().syncState());
+            assertEquals(ENTRIES, pollAll(poller));
+        }
+        assertEquals(List.of(), warnings);
+    }
+
+    @ParameterizedTest(name = "openMode={0}")
+    @EnumSource(value = ReadOnlyOpenMode.class)
+    void readersWaitForRecoveryByWriter(final ReadOnlyOpenMode openMode) throws IOException {
+        final QueueConfig config = config(RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID, ChecksumMode.ON);
+        final File dir = crashedWithInvalidEntries(config);
+        try (final Queue reader = openReader(dir, openMode);
+             final Poller poller = reader.createPoller();
+             final EntryIterator iterator = reader.createEntryIterator();
+             final EntryReader entryReader = reader.createEntryReader();
+             final IndexReader indexReader = reader.createIndexReader()) {
+            assertEquals(Poller.PENDING_RECOVERY, poller.poll(HANDLER_NOT_INVOKED));
+            assertEquals(SyncState.RECOVERY_PENDING, reader.durability().syncState());
+            try (final IterableContext context = iterator.readingFromFirst()) {
+                assertFalse(context.iterator().hasNext());
+            }
+            try (final ReadingContext context = entryReader.reading(0)) {
+                assertFalse(context.hasEntry());
+            }
+            assertEquals(Index.NULL, indexReader.lastIndex());
+            assertEquals(Poller.PENDING_RECOVERY, poller.poll(HANDLER_NOT_INVOKED), "still pending");
+            assertEquals(List.of("Readers of queue queue wait for a writer to recover it, as term 2 did not end " +
+                    "cleanly, and no writer is alive"), warnings);
+
+            open(dir, RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID).close();
+            assertEquals(2, warnings.size());
+            assertTrue(warnings.get(1).startsWith("Recovered queue queue, as term 2"), warnings.get(1));
+            assertEquals(SyncState.OK, reader.durability().syncState());
+            assertEquals(60, pollAll(poller), "recovered entries");
+            try (final IterableContext context = iterator.readingFromFirst()) {
+                assertTrue(context.iterator().hasNext());
+            }
+            assertEquals(59, indexReader.lastIndex());
+        }
+    }
+
+    @Test
+    void readerOfQueueNotCleanReadsWhileWriterIsAlive() {
+        final File dir = appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        crash(dir);
+        try (final Queue ignored = open(dir, RecoveryMode.MANUAL);
+             final Queue reader = openReader(dir, OpenMode.READ_ONLY);
+             final Poller poller = reader.createPoller()) {
+            assertEquals(SyncState.OK, reader.durability().syncState());
+            assertEquals(ENTRIES, pollAll(poller));
+            assertEquals(1, warnings.size(), "recovery by the writer only: " + warnings);
+        }
+    }
+
+    @Test
+    void readerWithoutWriteAccessToLockFilesChecksEntries() throws IOException {
+        final QueueConfig config = config(RecoveryMode.MANUAL, ChecksumMode.ON);
+        final File dir = appendEntries(config);
+        crash(dir);
+        final QueueFiles files = new QueueFiles(dir);
+        try {
+            assertTrue(files.readerLockFile().setWritable(false));
+            try (final Queue reader = openReader(dir, OpenMode.READ_ONLY);
+                 final Poller poller = reader.createPoller()) {
+                assertEquals(ENTRIES, pollAll(poller), "valid entries read without waiting");
+            }
+            assertEquals(List.of("Queue queue is not clean, as term 2 did not end cleanly, and its lock files are " +
+                    "not writable: checked its entries read-only, all 50 from index 50 valid"), warnings);
+            RecoveryScanTest.corruptData(dir, config, 60);
+            final RecoveryRequiredException exception = assertThrows(RecoveryRequiredException.class,
+                    () -> openReader(dir, OpenMode.READ_ONLY));
+            assertEquals(60, exception.firstInvalidIndex());
+            assertEquals(exception.getMessage(), warnings.get(warnings.size() - 1), "warned before throwing");
+        } finally {
+            assertTrue(files.readerLockFile().setWritable(true));
+        }
+        assertTerms(dir, 2, 1);
     }
 
     @Test
@@ -254,6 +363,23 @@ class QueueRecoveryTest {
                 .durabilityConfig(durability -> durability.recoveryMode(recoveryMode))
                 .errorListener(errorListener)
                 .toImmutableQueueConfig();
+    }
+
+    private Queue openReader(final File dir, final OpenMode openMode) {
+        return Queue.open(dir, openMode, config(RecoveryMode.MANUAL, ChecksumMode.ON));
+    }
+
+    /** Polls all entries up to the end of the queue, and returns their number */
+    private static int pollAll(final Poller poller) {
+        int entries = 0;
+        int result;
+        while ((result = poller.poll(ENTRY_COUNTED)) != Poller.PENDING_NEXT) {
+            assertTrue(result > 0, "poll result " + result);
+            if (result == Poller.ENTRY_POLLED) {
+                entries++;
+            }
+        }
+        return entries;
     }
 
     private Queue open(final File dir, final RecoveryMode recoveryMode) {
@@ -318,10 +444,9 @@ class QueueRecoveryTest {
         }
     }
 
-    private static long size(final File dir) {
-        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY);
-             final IndexReader indexReader = queue.createIndexReader()) {
-            return indexReader.size();
-        }
+    /** Returns the index after the last header, also of a queue that is not clean, which readers do not read */
+    private long size(final File dir) {
+        return RecoveryScan.scan(new QueueFiles(dir), config(RecoveryMode.MANUAL, ChecksumMode.OFF), Index.FIRST,
+                (index, defect) -> {}).endIndex();
     }
 }

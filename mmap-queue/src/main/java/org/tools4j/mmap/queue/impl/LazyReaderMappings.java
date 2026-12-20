@@ -26,20 +26,23 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.queue.config.QueueConfig;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
 
 /**
- * Reader mappings of a queue that may not exist yet, delegating to reader mappings created once the queue exists,
- * since their configuration, for instance the region size, depends on the queue layout. Until then, {@link #header()}
- * returns null.
+ * Reader mappings of a queue that may not exist yet, or that waits for recovery by a writer, delegating to reader
+ * mappings created once the queue exists and recovery is no longer pending, since their configuration, for instance
+ * the region size, depends on the queue layout, and since the entries may be invalid until recovered. Until then,
+ * {@link #header()} returns null.
  * <p>
  * Like the mappings, this class is not thread-safe.
  */
 final class LazyReaderMappings implements ReaderMappings {
     private final Supplier<? extends QueueConfig> queueConfig;
+    private final BooleanSupplier recoveryPending;
     private final Function<? super QueueConfig, ? extends ReaderMappings> mappingsFactory;
     private ReaderMappings delegate;
     private boolean closed;
@@ -47,12 +50,16 @@ final class LazyReaderMappings implements ReaderMappings {
     /**
      * Constructor with queue configuration supplier and factory for the delegate mappings.
      *
-     * @param queueConfig     supplies the queue configuration in effect, or null if the queue does not exist yet
+     * @param queueConfig     supplies the queue configuration in effect, or null if the queue does not exist yet or
+     *                        recovery is pending
+     * @param recoveryPending supplies true while recovery by a writer is pending
      * @param mappingsFactory creates the delegate mappings given the queue configuration in effect
      */
     LazyReaderMappings(final Supplier<? extends QueueConfig> queueConfig,
+                       final BooleanSupplier recoveryPending,
                        final Function<? super QueueConfig, ? extends ReaderMappings> mappingsFactory) {
         this.queueConfig = requireNonNull(queueConfig);
+        this.recoveryPending = requireNonNull(recoveryPending);
         this.mappingsFactory = requireNonNull(mappingsFactory);
     }
 
@@ -70,6 +77,11 @@ final class LazyReaderMappings implements ReaderMappings {
         final ReaderMappings mappings = requireNonNull(mappingsFactory.apply(cfg));
         delegate = mappings;
         return mappings.header();
+    }
+
+    @Override
+    public boolean recoveryPending() {
+        return delegate == null && !closed && recoveryPending.getAsBoolean();
     }
 
     @Override

@@ -100,6 +100,11 @@ final class EagerReaderMappings implements ReaderMappings {
     }
 
     @Override
+    public boolean recoveryPending() {
+        return false;
+    }
+
+    @Override
     public boolean checksums() {
         return checksums;
     }

@@ -35,6 +35,11 @@ public enum SyncState {
     /** The queue syncs its entries, and no sync has failed. */
     OK,
     /**
+     * The queue was not clean when this queue instance opened it for reading, after a crash of a writer, and no writer
+     * was alive to have recovered it: its readers find no entries until a writer opens the queue and recovers it.
+     */
+    RECOVERY_PENDING,
+    /**
      * Syncing of this queue instance was aborted after an error other than a failed sync, for instance a file that
      * could not be mapped: its entries are synced no more by this queue instance until syncing is
      * {@linkplain Durability#startSyncing() started} again, or the queue is reopened. Other queue instances are not

@@ -110,7 +110,7 @@ release the open lock
 A reader is a queue instance opened read-only. It opens:
 ```
 lock the open lock shared                                                         // read access only
-    if clean:                                   go
+    if clean, or the sync failed:               go                                // see Repair
     otherwise, if the lock files are writable:
         lock the reader lock exclusively
             if a writer is alive:               go                                // writer lock: exclusive try fails
@@ -125,7 +125,8 @@ if recovery is due:                             wait for a new term, then go    
 ```
 While a reader waits, holding no lock, its pollers return `Poller.PENDING_RECOVERY`, its iterators and entry readers
 find no entries, and `syncState()` returns `SyncState.RECOVERY_PENDING`. Waiting reads the term once per poll, and
-allocates nothing. Once a writer has opened, the readers read the queue as usual.
+allocates nothing. Once a writer has opened, the readers read the queue as usual. A reader opened lazily, before the
+queue exists, opens like this once the queue appears. Readers of a queue that does not sync open as usual.
 
 A reader needs write access to the writer and reader lock files only. Without it, for instance on a read-only file
 system or a read-only snapshot, a reader of a queue that is not clean checks the entries itself, as a recovery would

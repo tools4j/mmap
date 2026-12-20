@@ -44,13 +44,14 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit test for {@link EagerReaderMappings} created through {@link ReaderMappings} for open modes other than
- * {@link OpenMode#READ_ONLY_LAZY READ_ONLY_LAZY}.
+ * {@link OpenMode#READ_ONLY_LAZY READ_ONLY_LAZY}, or for those while recovery is not pending.
  */
 class EagerReaderMappingsTest {
 
@@ -67,7 +68,7 @@ class EagerReaderMappingsTest {
     }
 
     private ReaderMappings readerMappings(final OpenMode openMode) {
-        return ReaderMappings.create(new QueueFiles(queueFile()), openMode, () -> CONFIG,
+        return ReaderMappings.create(new QueueFiles(queueFile()), openMode, () -> CONFIG, () -> false,
                 ReaderConfig.configurePoller());
     }
 
@@ -87,7 +88,17 @@ class EagerReaderMappingsTest {
     @Test
     void eagerMappingsRequireQueueToExist() {
         assertThrows(IllegalStateException.class, () -> ReaderMappings.create(new QueueFiles(queueFile()),
-                OpenMode.READ_ONLY, () -> null, ReaderConfig.configurePoller()));
+                OpenMode.READ_ONLY, () -> null, () -> false, ReaderConfig.configurePoller()));
+    }
+
+    @Test
+    void lazyMappingsWhileRecoveryIsPending() {
+        try (final ReaderMappings mappings = ReaderMappings.create(new QueueFiles(queueFile()), OpenMode.READ_ONLY,
+                () -> null, () -> true, ReaderConfig.configurePoller())) {
+            assertInstanceOf(LazyReaderMappings.class, mappings);
+            assertTrue(mappings.recoveryPending());
+            assertNull(mappings.header());
+        }
     }
 
     @Test
@@ -144,7 +155,7 @@ class EagerReaderMappingsTest {
     @Test
     void indexReaderMappingsHaveNoPayload() {
         try (final ReaderMappings mappings = ReaderMappings.create(new QueueFiles(queueFile()), OpenMode.READ_ONLY,
-                () -> CONFIG, IndexReaderConfig.configure())) {
+                () -> CONFIG, () -> false, IndexReaderConfig.configure())) {
             assertInstanceOf(EagerReaderMappings.class, mappings);
             assertThrows(UnsupportedOperationException.class, () -> mappings.payload(0));
         }

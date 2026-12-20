@@ -51,6 +51,7 @@ import java.io.File;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
@@ -77,6 +78,11 @@ public final class QueueImpl implements Queue, Describable {
     private final DurabilityImpl durability;
     /** The writer lock held shared while the queue instance is open for writing, null in read-only mode */
     private final QueueWriterLock writerLock;
+    /**
+     * The term of the queue when this instance opened it, described in events; zero while opening, and
+     * {@link QueueRecovery#NO_TERM} if the queue does not sync or was opened lazily before it existed
+     */
+    private final long openTerm;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final java.util.Queue<Registration> registrations = new ConcurrentLinkedQueue<>();
 
@@ -99,12 +105,16 @@ public final class QueueImpl implements Queue, Describable {
             }
             throw t;
         }
+        durability.awaitNewTerm(opened.pendingTerm());
+        this.openTerm = durability.term();
+        final Supplier<QueueConfig> readableConfigSupplier = this::readableConfig;
+        final BooleanSupplier recoveryPending = durability::recoveryPending;
         //NOTE: the durable limit is created before the mappings, so that a durable-only reader rejected leaks none
         this.pollerFactory = factory((pollerConfig, onClose) -> {
             final DurableLimit durableLimit = durableLimit(pollerConfig);
             return new PollerImpl(
                     queueNameIfNotClosed(),
-                    ReaderMappings.create(files, openMode, effectiveConfigSupplier, pollerConfig),
+                    ReaderMappings.create(files, openMode, readableConfigSupplier, recoveryPending, pollerConfig),
                     onClose,
                     durableLimit,
                     lifecycleListener,
@@ -114,7 +124,7 @@ public final class QueueImpl implements Queue, Describable {
             final DurableLimit durableLimit = durableLimit(readerConfig);
             return new EntryReaderImpl(
                     queueNameIfNotClosed(),
-                    ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
+                    ReaderMappings.create(files, openMode, readableConfigSupplier, recoveryPending, readerConfig),
                     onClose,
                     durableLimit,
                     lifecycleListener);
@@ -123,14 +133,14 @@ public final class QueueImpl implements Queue, Describable {
             final DurableLimit durableLimit = durableLimit(readerConfig);
             return new EntryIteratorImpl(
                     queueNameIfNotClosed(),
-                    ReaderMappings.create(files, openMode, effectiveConfigSupplier, readerConfig),
+                    ReaderMappings.create(files, openMode, readableConfigSupplier, recoveryPending, readerConfig),
                     onClose,
                     durableLimit,
                     lifecycleListener);
         });
         this.indexReaderFactory = factory((indReaderConfig, onClose) -> new IndexReaderImpl(
                 queueNameIfNotClosed(),
-                ReaderMappings.create(files, openMode, effectiveConfigSupplier, indReaderConfig),
+                ReaderMappings.create(files, openMode, readableConfigSupplier, recoveryPending, indReaderConfig),
                 onClose,
                 durability,
                 lifecycleListener
@@ -167,9 +177,11 @@ public final class QueueImpl implements Queue, Describable {
      *
      * @param config     the config in effect, or null if the queue does not exist yet (lazy read-only only)
      * @param writerLock the writer lock held shared, null in read-only mode
-     * @param syncIndex  the last entry kept by the recovery of the queue, to be synced, or {@link Index#NULL}
+     * @param syncIndex   the last entry kept by the recovery of the queue, to be synced, or {@link Index#NULL}
+     * @param pendingTerm the term after which readers wait for a new one, as the queue requires recovery by a
+     *                    writer, or {@link QueueRecovery#NO_TERM}
      */
-    private record OpenedQueue(QueueConfig config, QueueWriterLock writerLock, long syncIndex) {}
+    private record OpenedQueue(QueueConfig config, QueueWriterLock writerLock, long syncIndex, long pendingTerm) {}
 
     /**
      * Opens or creates the queue as defined by the open mode.
@@ -180,7 +192,12 @@ public final class QueueImpl implements Queue, Describable {
     private OpenedQueue openQueue(final OpenMode openMode) {
         if (openMode instanceof ReadOnlyOpenMode readOnlyMode) {
             final QueueLayoutConfig layout = readLayout(readOnlyMode);
-            return new OpenedQueue(layout == null ? null : applyLayout(layout), null, Index.NULL);
+            if (layout == null) {
+                return new OpenedQueue(null, null, Index.NULL, QueueRecovery.NO_TERM);
+            }
+            final QueueConfig effective = applyLayout(layout);
+            return new OpenedQueue(effective, null, Index.NULL,
+                    QueueRecovery.openReader(files, effective, this, errorListener));
         }
         if (openMode instanceof ReadWriteOpenMode readWriteMode) {
             return openWriter(readWriteMode);
@@ -226,7 +243,7 @@ public final class QueueImpl implements Queue, Describable {
                 final long syncIndex = lock.exclusive() ?
                         QueueRecovery.openFirstWriter(files, effective, this, errorListener) : Index.NULL;
                 lock.share();
-                return new OpenedQueue(effective, lock, syncIndex);
+                return new OpenedQueue(effective, lock, syncIndex, QueueRecovery.NO_TERM);
             } catch (final Throwable t) {
                 Closeables.closeOnFailure(lock, t);
                 throw t;
@@ -290,18 +307,33 @@ public final class QueueImpl implements Queue, Describable {
         return new DurableLimit(durability, durableOnly);
     }
 
+    /** Returns the config in effect for readers, null if the queue does not exist yet or waits for recovery */
+    private QueueConfig readableConfig() {
+        final QueueConfig cfg = effectiveConfig();
+        return cfg == null || durability.recoveryPending() ? null : cfg;
+    }
+
     private QueueConfig effectiveConfig() {
         final QueueConfig cfg = effectiveConfig.get();
         return cfg != null ? cfg : effectiveConfigIfQueueExists();
     }
 
+    /**
+     * Reads the layout of a queue opened lazily once it exists, and checks whether readers may read it, before
+     * publishing the config, so that readers wait if recovery is pending.
+     */
     private QueueConfig effectiveConfigIfQueueExists() {
         final QueueLayoutConfig layout = QueueMetaFile.read(files);
         if (layout == null) {
             return null;
         }
-        //NOTE: readers of several threads may read the meta file concurrently, the first to publish its config wins
+        //NOTE: readers of several threads may read the meta file concurrently, the first to publish its config wins;
+        //      each checks the queue first, a pending recovery found by any of them is legitimate when found
         final QueueConfig cfg = QueueLayoutConfigs.applyLayout(config, layout);
+        final long pendingTerm = QueueRecovery.openReader(files, cfg, this, errorListener);
+        if (pendingTerm != QueueRecovery.NO_TERM) {
+            durability.awaitNewTerm(pendingTerm);
+        }
         if (effectiveConfig.compareAndSet(null, cfg)) {
             warnIfDifferent(layout);
             return cfg;
@@ -490,9 +522,11 @@ public final class QueueImpl implements Queue, Describable {
 
     @Override
     public StringBuilder describeTo(final StringBuilder sb) {
-        return sb.append("QueueImpl")
-                .append(":queue=").append(files.queueName())
-                .append("|closed=").append(isClosed());
+        sb.append("QueueImpl").append(":queue=").append(files.queueName());
+        if (openTerm > 0) {
+            sb.append("|term=").append(openTerm);
+        }
+        return sb.append("|closed=").append(isClosed());
     }
 
     @Override
