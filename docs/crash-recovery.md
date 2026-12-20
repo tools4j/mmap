@@ -160,15 +160,20 @@ A failed sync is not recovered automatically: the queue cannot be opened for wri
 
 ## Copies
 A copy of a queue gets new files, so its file ID differs from the one stored, and the copy is not clean. Its durable
-index is not trusted either: copied file by file while writers were appending, the sync file may have been copied
-after the header and payload files, with a durable index beyond the entries they contained, or before, looking clean
-while later entries were copied. So the first writer of a copy scans all entries, from the first one, and recovers as
-above: it truncates at the first invalid entry, also with `AUTO_TRUNCATE_TO_DURABLE` if that comes before the durable
-index, and `MANUAL` fails if any entry would be removed. Then it writes the file ID of the copy.
+index is not trusted either: a copy is not known to be on disk, as copying does not sync the files, and copied file
+by file while writers were appending, the sync file may have been copied after the header and payload files, with a
+durable index beyond the entries they contained, or before, looking clean while later entries were copied. So the
+first writer of a copy recovers it as a queue without durable entries: it scans all entries, from the first one, and
+recovers as above, then resets the durable index and syncs the entries kept, in the background, like any entries
+appended; durable-only readers of the copy read them as they are synced. So `AUTO_TRUNCATE_TO_DURABLE` removes all
+entries of a copy, and `MANUAL` fails for a copy without checksums that has entries, as none can be checked; open it
+once with `AUTO_TRUNCATE_AT_FIRST_INVALID` instead, which keeps the entries up to the first gap or missing payload,
+or copy it with `QueueAdmin.copyTo(..)`, which creates a new queue, synced. Then the first writer writes the file ID
+of the copy.
 
-A copy of a queue closed cleanly, for instance one restored from a backup, is scanned once as well, which reads all
-its entries. Readers of a copy wait until a writer has opened it. A copy taken as an atomic snapshot of the file
-system is like a queue after a power loss, and is recovered the same way.
+A copy of a queue closed cleanly, for instance one restored from a backup, is scanned and synced once as well, which
+reads all its entries. Readers of a copy wait until a writer has opened it. A copy taken as an atomic snapshot of the
+file system is like a queue after a power loss, and is recovered the same way.
 
 ## Repair
 `QueueAdmin.repair(strategy)` recovers the queue with exclusive access, also after a failed sync, and fails if a

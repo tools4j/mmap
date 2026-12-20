@@ -202,12 +202,18 @@ enum QueueRecovery {
                                                     final long fileId,
                                                     final Describable source,
                                                     final ErrorListener errorListener) {
-        final boolean copy = syncFile.fileId() != fileId;
-        final long durableIndex = syncFile.persistedIndex();
-        final RecoveryScan.Result scan = RecoveryScan.scan(files, config, copy ? Index.FIRST : durableIndex + 1,
-                (index, defect) -> {});
-        requireNoneInvalid(files, config, syncFile, fileId, scan, source, errorListener);
+        final long durableIndex = trustedDurableIndex(syncFile, fileId);
+        final RecoveryScan.Result scan = RecoveryScan.scan(files, config, durableIndex + 1, (index, defect) -> {});
+        requireNoneInvalid(files, config, syncFile, fileId, durableIndex, scan, source, errorListener);
         return scan;
+    }
+
+    /**
+     * Returns the durable index recovery relies on: none for a copy, as a copy is not known to be on disk, and may
+     * have been copied file by file while writers were appending, so that entries before its durable index are torn
+     */
+    private static long trustedDurableIndex(final QueueSyncFile syncFile, final long fileId) {
+        return syncFile.fileId() != fileId ? Index.NULL : syncFile.persistedIndex();
     }
 
     /** Returns why the queue is not clean, for messages */
@@ -236,9 +242,9 @@ enum QueueRecovery {
 
     /**
      * Recovers the queue that is not clean as defined by the recovery mode: scans the entries from the one after the
-     * durable index, or from the first one for a copy of the queue, whose durable index is not trusted, then removes
-     * entries from the first one not kept, and lowers the durable index if it lies beyond the entries kept; reports
-     * the recovery as a warning, and returns the last entry kept after the durable index.
+     * {@linkplain #trustedDurableIndex trusted durable index}, then removes entries from the first one not kept;
+     * resets the durable index of a copy, so that all its entries kept are synced; reports the recovery as a warning,
+     * and returns the last entry kept after the trusted durable index.
      */
     private static long recover(final QueueFiles files,
                                 final QueueConfig config,
@@ -247,28 +253,27 @@ enum QueueRecovery {
                                 final Describable source,
                                 final ErrorListener errorListener) {
         final boolean copy = syncFile.fileId() != fileId;
-        final long durableIndex = syncFile.persistedIndex();
-        final RecoveryScan.Result scan = RecoveryScan.scan(files, config, copy ? Index.FIRST : durableIndex + 1,
-                (index, defect) -> {});
+        final long durableIndex = trustedDurableIndex(syncFile, fileId);
+        final RecoveryScan.Result scan = RecoveryScan.scan(files, config, durableIndex + 1, (index, defect) -> {});
         if (config.durabilityConfig().recoveryMode() == RecoveryMode.MANUAL) {
-            requireNoneInvalid(files, config, syncFile, fileId, scan, source, errorListener);
+            requireNoneInvalid(files, config, syncFile, fileId, durableIndex, scan, source, errorListener);
         }
         final long keptEnd = keptEnd(config, scan, durableIndex);
         final long removed = scan.endIndex() - keptEnd;
         if (removed > 0) {
             removeEntries(files, config, keptEnd, scan.endIndex() - 1);
         }
-        final boolean lowered = keptEnd - 1 < durableIndex;
-        if (lowered) {
-            syncFile.lowerDurableIndex(keptEnd - 1);
-        }
         final String removal = removed == 0 ? "removed no entry" : "removed the " + removed + " entries from index " +
                 keptEnd + ", " + scan.defects() + " of them invalid";
-        final String lowering = lowered ? ", lowered the durable index to " + (keptEnd - 1) : "";
+        final String kept = copy ? "kept " + keptEnd + " entries, to be synced, resetting durable index " +
+                syncFile.persistedIndex() + " of the copy" :
+                "kept " + (keptEnd - 1 - durableIndex) + " entries after durable index " + durableIndex;
+        if (copy) {
+            syncFile.lowerDurableIndex(Index.NULL);
+        }
         errorListener.onWarning(source, "Recovered queue " + files.queueName() + ", as " +
-                notCleanCause(syncFile, fileId) + ": " + removal + ", kept " +
-                Math.max(0, keptEnd - 1 - durableIndex) + " entries after durable index " + durableIndex + lowering +
-                ", with recovery mode " + config.durabilityConfig().recoveryMode());
+                notCleanCause(syncFile, fileId) + ": " + removal + ", " + kept + ", with recovery mode " +
+                config.durabilityConfig().recoveryMode());
         return keptEnd - 1 > durableIndex ? keptEnd - 1 : Index.NULL;
     }
 
@@ -287,18 +292,18 @@ enum QueueRecovery {
 
     /**
      * Throws a recovery required exception if the scan found invalid entries, or, without checksums, entries after the
-     * durable index, which cannot be checked, as {@link RecoveryMode#MANUAL MANUAL} recovery does. Also warns before
-     * throwing, unlike other errors: the queue stays unusable until it is repaired, which the log should show, also
-     * where the application handles the exception without reporting it.
+     * trusted durable index, which cannot be checked, so any entry of a copy, as {@link RecoveryMode#MANUAL MANUAL}
+     * recovery does. Also warns before throwing, unlike other errors: the queue stays unusable until it is repaired,
+     * which the log should show, also where the application handles the exception without reporting it.
      */
     private static void requireNoneInvalid(final QueueFiles files,
                                            final QueueConfig config,
                                            final QueueSyncFile syncFile,
                                            final long fileId,
+                                           final long durableIndex,
                                            final RecoveryScan.Result scan,
                                            final Describable source,
                                            final ErrorListener errorListener) {
-        final long durableIndex = syncFile.persistedIndex();
         final boolean unchecked = config.checksumMode() != ChecksumMode.ON && scan.endIndex() > durableIndex + 1;
         if (scan.defects() == 0 && !unchecked) {
             return;
