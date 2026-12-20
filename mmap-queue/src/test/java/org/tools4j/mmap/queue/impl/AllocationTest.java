@@ -33,6 +33,7 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.DurabilityStatus;
@@ -59,6 +60,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Allocation test for {@link Appender} and {@link Poller} of {@link QueueImpl}: appending and polling in steady state,
  * across header and payload regions with every mapping strategy, allocates no garbage on the appending and polling
  * thread, and neither does polling while waiting for the queue, its header file and its first entry to be created,
+ * or for recovery by a writer,
  * nor reading the {@link DurabilityStatus} of the appender, requesting syncs and checking whether they are done
  * once syncing started, nor polling durable entries only, also at the durable index.
  */
@@ -144,6 +146,28 @@ class AllocationTest {
                     assertPendingPollsAllocateNoGarbage(poller, Poller.PENDING_NEXT, "queue is empty");
                 }
             }
+        }
+    }
+
+    @Test
+    void pollsWaitingForRecoveryAllocateNoGarbage() {
+        final QueueConfig config = QueueConfig.configure()
+                .syncMode(SyncMode.ON)
+                .lifecycleListener(LifecycleListener.NO_OP)
+                .errorListener(ErrorListener.NO_OP)
+                .toImmutableQueueConfig();
+        final File file = tempDir.resolve("queue").toFile();
+        try (final Queue queue = Queue.open(file, OpenMode.CREATE, config);
+             final Appender appender = queue.createAppender()) {
+            appender.append(message, 0, message.capacity());
+        }
+        try (final QueueSyncFile syncFile = QueueSyncFile.open(new QueueFiles(file).syncFile(), AccessMode.READ_WRITE,
+                LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
+            syncFile.startTerm(syncFile.fileId());//as a writer crashing
+        }
+        try (final Queue queue = Queue.open(file, OpenMode.READ_ONLY, config);
+             final Poller poller = queue.createPoller()) {
+            assertPendingPollsAllocateNoGarbage(poller, Poller.PENDING_RECOVERY, "recovery is pending");
         }
     }
 

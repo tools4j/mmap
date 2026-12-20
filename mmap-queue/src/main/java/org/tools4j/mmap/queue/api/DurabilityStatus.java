@@ -45,7 +45,8 @@ public interface DurabilityStatus {
     /**
      * Returns the sync state of the queue.
      *
-     * @return {@link SyncState#OFF OFF} if the queue does not sync, {@link SyncState#FAILED FAILED} if a sync failed,
+     * @return {@link SyncState#OFF OFF} if the queue does not sync, {@link SyncState#RECOVERY_PENDING RECOVERY_PENDING}
+     *         if readers wait for a writer to recover the queue, {@link SyncState#FAILED FAILED} if a sync failed,
      *         {@link SyncState#ABORTED ABORTED} if syncing of this queue instance was aborted after another error, and
      *         {@link SyncState#OK OK} otherwise
      * @throws IllegalStateException if the queue is closed, or the queue element called is closed

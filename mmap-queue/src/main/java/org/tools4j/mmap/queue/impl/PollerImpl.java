@@ -177,7 +177,7 @@ final class PollerImpl implements Poller, Describable {
         final long position = Headers.headerPositionForIndex(index);
         final DynamicMapping headerMapping = mappings.header();
         if (headerMapping == null || !headerMapping.moveTo(position, Headers.HEADER_LENGTH)) {
-            return opened ? PENDING_NEXT : PENDING_OPEN;
+            return opened ? PENDING_NEXT : mappings.recoveryPending() ? PENDING_RECOVERY : PENDING_OPEN;
         }
         opened = true;
         final long header = durableLimit.covers(index) ? headerMapping.buffer().getLongAcquire(0) : NULL_HEADER;

@@ -151,7 +151,7 @@ long index = appender.append(bytes);
 durability.requestSync(index);//returns right away
 long durable = durability.sync(index, 1, TimeUnit.SECONDS);//waits until synced, or for at most a second
 long durableIndex = durability.durableIndex();//entries up to it are on disk
-SyncState state = durability.syncState();//OFF, OK, ABORTED or FAILED
+SyncState state = durability.syncState();//OFF, OK, RECOVERY_PENDING, ABORTED or FAILED
 ```
 A syncer syncs the entries in rounds, in the background: each round syncs all entries appended since the previous
 one, by all appenders of all processes, payloads first, then headers, and then raises the durable index. Requests of
@@ -237,8 +237,10 @@ The syncer warns through the error listener of the queue, each at most once per 
 Entries after the durable index may be lost on a crash of the machine, also partly: the operating system writes pages
 back in any order. The first writer to open the queue after a writer crashed recovers it, as defined by the recovery
 mode (`DurabilityConfigurator.recoveryMode(..)`, or `mmap.queue.recoveryMode`; default `MANUAL`, failing with a
-`RecoveryRequiredException` instead of removing invalid entries), see [crash recovery](crash-recovery.md). On macOS,
-`msync` does not flush the drive's write cache, so recently synced entries may still be lost on a power loss.
+`RecoveryRequiredException` instead of removing invalid entries), see [crash recovery](crash-recovery.md). Readers that
+open the queue before it is recovered, while no writer is alive, wait until a writer has recovered it: their pollers
+return `Poller.PENDING_RECOVERY`, and `syncState()` returns `RECOVERY_PENDING`. On macOS, `msync` does not flush the
+drive's write cache, so recently synced entries may still be lost on a power loss.
 
 ## Checksums
 With checksums, the appender stores a CRC-32C with each entry: of the data length and data, continued with the entry

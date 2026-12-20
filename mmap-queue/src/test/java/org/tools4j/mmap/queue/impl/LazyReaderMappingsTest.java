@@ -36,6 +36,7 @@ import org.tools4j.mmap.queue.config.ReaderConfig;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -49,7 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit test for {@link LazyReaderMappings} created through {@link ReaderMappings} for
- * {@link OpenMode#READ_ONLY_LAZY READ_ONLY_LAZY}.
+ * {@link OpenMode#READ_ONLY_LAZY READ_ONLY_LAZY} or while recovery is pending.
  */
 class LazyReaderMappingsTest {
 
@@ -64,6 +65,7 @@ class LazyReaderMappingsTest {
     /** Queue configuration in effect, null until the queue exists */
     private final AtomicReference<QueueConfig> queueConfig = new AtomicReference<>();
     private final AtomicInteger configCalls = new AtomicInteger();
+    private final AtomicBoolean recoveryPending = new AtomicBoolean();
 
     private File queueFile() {
         return tempDir.resolve("queue").toFile();
@@ -73,7 +75,7 @@ class LazyReaderMappingsTest {
         return ReaderMappings.create(new QueueFiles(queueFile()), OpenMode.READ_ONLY_LAZY, () -> {
             configCalls.incrementAndGet();
             return queueConfig.get();
-        }, ReaderConfig.configurePoller());
+        }, recoveryPending::get, ReaderConfig.configurePoller());
     }
 
     @Test
@@ -84,6 +86,24 @@ class LazyReaderMappingsTest {
             assertNull(mappings.header());
             assertEquals(2, configCalls.get());
             assertFalse(mappings.isClosed());
+        }
+    }
+
+    @Test
+    void recoveryIsPendingUntilHeaderIsCreated() {
+        try (final ReaderMappings mappings = readerMappings()) {
+            assertFalse(mappings.recoveryPending(), "queue does not exist");
+            try (final Queue ignored = Queue.open(queueFile(), OpenMode.CREATE, CONFIG)) {
+                recoveryPending.set(true);
+                assertNull(mappings.header(), "config is null while recovery is pending");
+                assertTrue(mappings.recoveryPending());
+
+                recoveryPending.set(false);
+                queueConfig.set(CONFIG);
+                assertNotNull(mappings.header());
+                recoveryPending.set(true);
+                assertFalse(mappings.recoveryPending(), "not asked once the header exists");
+            }
         }
     }
 

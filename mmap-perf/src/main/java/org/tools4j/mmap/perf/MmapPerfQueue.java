@@ -205,7 +205,7 @@ public final class MmapPerfQueue implements PerfQueue {
         public boolean poll(final MessageHandler handler) {
             this.handler = handler;
             final int result = poller.poll(this);
-            if (result < Poller.PENDING_OPEN) {
+            if (result < Poller.PENDING_OPEN && result != Poller.PENDING_RECOVERY) {
                 throw new IllegalStateException("Polling failed with result " + result + " for " + poller);
             }
             return result == Poller.ENTRY_POLLED;

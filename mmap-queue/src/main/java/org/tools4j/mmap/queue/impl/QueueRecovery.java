@@ -25,6 +25,7 @@ package org.tools4j.mmap.queue.impl;
 
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
@@ -39,6 +40,8 @@ import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.RecoveryMode;
 import org.tools4j.mmap.queue.config.SyncMode;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Arrays;
 
 import static org.tools4j.mmap.queue.impl.Headers.NULL_HEADER;
@@ -46,25 +49,30 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.headerMappingConfi
 
 /**
  * What the first writer to open a queue and the last writer to close it do, while holding the open lock and the
- * {@linkplain QueueWriterLock writer lock} exclusively, see docs/crash-recovery.md. The first writer releases all
+ * {@linkplain QueueWriterLock writer lock} exclusively, and how a reader checks whether it may read the queue, see
+ * docs/crash-recovery.md. The first writer releases all
  * appender IDs, as no appender is running, and, if the queue syncs, recovers it unless it is clean, then starts a new
  * term; the last writer ends the term cleanly if all entries are durable. A queue whose sync failed is left as it is,
  * until it is repaired.
  * <p>
- * Allocates mappings, the ID pool and messages, once per first or last writer, not on a hot path.
+ * Allocates mappings, lock files, the ID pool and messages, once per first or last writer, and once per reader queue
+ * instance opening a queue that is not clean, not on a hot path. Recoveries, and readers waiting for one or checking
+ * the entries themselves, are reported as warnings, with the term that did not end cleanly.
  */
 enum QueueRecovery {
     ;
+    /** Returned by {@link #openReader} if the queue may be read without waiting for a new term */
+    static final long NO_TERM = -1;
 
     /**
      * Prepares the queue for the first writer: releases all appender IDs, and, if the queue syncs and is not clean,
      * recovers it as defined by the recovery mode, then starts a new term, synced to disk before any entry is
-     * appended. Removed entries and released IDs are reported as a warning.
+     * appended. A recovery and released IDs are reported as a warning.
      *
      * @param files         the queue files
      * @param config        the queue config with the layout of the queue applied
      * @param source        the queue, the source of warnings
-     * @param errorListener the listener warned of removed entries and released IDs
+     * @param errorListener the listener warned of the recovery and released IDs
      * @return the index of the last entry kept after the durable index, to be synced, or {@link Index#NULL} if none
      * @throws RecoveryRequiredException if recovering in {@link RecoveryMode#MANUAL MANUAL} mode would remove entries
      * @throws IllegalStateException     if mapping fails
@@ -113,6 +121,101 @@ enum QueueRecovery {
         }
     }
 
+    /**
+     * Checks whether a reader may read the queue, while holding the open lock shared, see docs/crash-recovery.md: it
+     * may if the queue does not sync, its sync failed, or it is clean, or if a writer is alive, as that writer
+     * recovered the queue when it opened. Otherwise, recovery is due and the reader waits until a writer starts a new
+     * term, and the current term is returned. Without write access to the lock files, for instance on a read-only file
+     * system, the reader checks the entries itself, as a recovery in {@link RecoveryMode#MANUAL MANUAL} mode would.
+     *
+     * @param files         the queue files
+     * @param config        the queue config with the layout of the queue applied
+     * @param source        the queue, the source of warnings
+     * @param errorListener the listener of the sync file mapping, warned if the reader waits or checks the entries
+     * @return the term after which a new term is to be awaited, or {@link #NO_TERM} if the queue may be read
+     * @throws RecoveryRequiredException if the lock files are not writable and the queue has invalid entries, or
+     *                                   entries after the durable index that cannot be checked without checksums
+     * @throws IllegalStateException     if locking or mapping fails
+     */
+    static long openReader(final QueueFiles files,
+                           final QueueConfig config,
+                           final Describable source,
+                           final ErrorListener errorListener) {
+        if (config.syncMode() != SyncMode.ON) {
+            return NO_TERM;
+        }
+        try (final QueueOpenLock ignored = QueueOpenLock.lockShared(files.openLockFile());
+             final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_ONLY,
+                     config.lifecycleListener(), errorListener)) {
+            final long fileId = syncFile.idOfFile();
+            if (syncFile.failed() || syncFile.clean(fileId)) {
+                return NO_TERM;
+            }
+            final boolean lockFilesWritable = Files.isWritable(files.readerLockFile().toPath()) &&
+                    Files.isWritable(files.writerLockFile().toPath());
+            if (!lockFilesWritable) {
+                final RecoveryScan.Result scan = checkEntries(files, config, syncFile, fileId, source, errorListener);
+                errorListener.onWarning(source, "Queue " + files.queueName() + " is not clean, as " +
+                        notCleanCause(syncFile, fileId) + ", and its lock files are not writable: checked its " +
+                        "entries read-only, all " + scan.entries() + " from index " + scan.fromIndex() + " valid");
+                return NO_TERM;
+            }
+            try (final LockFile readerLock = LockFile.openReadWrite(files.readerLockFile());
+                 final LockFile writerLock = LockFile.openReadWrite(files.writerLockFile())) {
+                if (writerAlive(readerLock, writerLock)) {
+                    return NO_TERM;
+                }
+                errorListener.onWarning(source, "Readers of queue " + files.queueName() + " wait for a writer to " +
+                        "recover it, as " + notCleanCause(syncFile, fileId) + ", and no writer is alive");
+                return syncFile.term();
+            } catch (final IOException e) {
+                throw new IllegalStateException("Opening or closing the lock files of queue " + files.queueName() +
+                        " failed: " + e, e);
+            }
+        }
+    }
+
+    /**
+     * Tests whether a writer is alive, holding the writer lock shared, through a try to lock it exclusively, released
+     * at once; the reader lock held exclusively meanwhile makes sure that the try fails for no other test
+     */
+    private static boolean writerAlive(final LockFile readerLock, final LockFile writerLock) {
+        readerLock.lock();
+        try {
+            if (writerLock.tryLock()) {
+                writerLock.unlock();
+                return false;
+            }
+            return true;
+        } finally {
+            readerLock.unlock();
+        }
+    }
+
+    /**
+     * Checks the entries of a queue that is not clean without changing it, as a reader without write access does, and
+     * returns the scan
+     */
+    private static RecoveryScan.Result checkEntries(final QueueFiles files,
+                                                    final QueueConfig config,
+                                                    final QueueSyncFile syncFile,
+                                                    final long fileId,
+                                                    final Describable source,
+                                                    final ErrorListener errorListener) {
+        final boolean copy = syncFile.fileId() != fileId;
+        final long durableIndex = syncFile.persistedIndex();
+        final RecoveryScan.Result scan = RecoveryScan.scan(files, config, copy ? Index.FIRST : durableIndex + 1,
+                (index, defect) -> {});
+        requireNoneInvalid(files, config, syncFile, fileId, scan, source, errorListener);
+        return scan;
+    }
+
+    /** Returns why the queue is not clean, for messages */
+    private static String notCleanCause(final QueueSyncFile syncFile, final long fileId) {
+        return syncFile.fileId() != fileId ? "it is a copy, made in term " + syncFile.term() :
+                "term " + syncFile.term() + " did not end cleanly";
+    }
+
     private static void releaseAppenderIds(final QueueFiles files,
                                            final QueueConfig config,
                                            final Describable source,
@@ -134,8 +237,8 @@ enum QueueRecovery {
     /**
      * Recovers the queue that is not clean as defined by the recovery mode: scans the entries from the one after the
      * durable index, or from the first one for a copy of the queue, whose durable index is not trusted, then removes
-     * entries from the first one not kept, and lowers the durable index if it lies beyond the entries kept; returns
-     * the last entry kept after the durable index.
+     * entries from the first one not kept, and lowers the durable index if it lies beyond the entries kept; reports
+     * the recovery as a warning, and returns the last entry kept after the durable index.
      */
     private static long recover(final QueueFiles files,
                                 final QueueConfig config,
@@ -147,25 +250,30 @@ enum QueueRecovery {
         final long durableIndex = syncFile.persistedIndex();
         final RecoveryScan.Result scan = RecoveryScan.scan(files, config, copy ? Index.FIRST : durableIndex + 1,
                 (index, defect) -> {});
-        final long keptEnd = keptEnd(config, scan, durableIndex, files.queueName());
-        if (keptEnd < scan.endIndex()) {
-            removeEntries(files, config, keptEnd, scan.endIndex() - 1);
-            errorListener.onWarning(source, "Recovered queue " + files.queueName() + (copy ? ", a copy," : "") +
-                    " by removing the " + (scan.endIndex() - keptEnd) + " entries from index " + keptEnd + ", " +
-                    scan.defects() + " of them invalid, with durable index " + durableIndex + " and recovery mode " +
-                    config.durabilityConfig().recoveryMode());
+        if (config.durabilityConfig().recoveryMode() == RecoveryMode.MANUAL) {
+            requireNoneInvalid(files, config, syncFile, fileId, scan, source, errorListener);
         }
-        if (keptEnd - 1 < durableIndex) {
+        final long keptEnd = keptEnd(config, scan, durableIndex);
+        final long removed = scan.endIndex() - keptEnd;
+        if (removed > 0) {
+            removeEntries(files, config, keptEnd, scan.endIndex() - 1);
+        }
+        final boolean lowered = keptEnd - 1 < durableIndex;
+        if (lowered) {
             syncFile.lowerDurableIndex(keptEnd - 1);
         }
+        final String removal = removed == 0 ? "removed no entry" : "removed the " + removed + " entries from index " +
+                keptEnd + ", " + scan.defects() + " of them invalid";
+        final String lowering = lowered ? ", lowered the durable index to " + (keptEnd - 1) : "";
+        errorListener.onWarning(source, "Recovered queue " + files.queueName() + ", as " +
+                notCleanCause(syncFile, fileId) + ": " + removal + ", kept " +
+                Math.max(0, keptEnd - 1 - durableIndex) + " entries after durable index " + durableIndex + lowering +
+                ", with recovery mode " + config.durabilityConfig().recoveryMode());
         return keptEnd - 1 > durableIndex ? keptEnd - 1 : Index.NULL;
     }
 
     /** Returns the index of the first entry not kept as defined by the recovery mode, the end index if all are kept */
-    private static long keptEnd(final QueueConfig config,
-                                final RecoveryScan.Result scan,
-                                final long durableIndex,
-                                final String queueName) {
+    private static long keptEnd(final QueueConfig config, final RecoveryScan.Result scan, final long durableIndex) {
         final long validEnd = scan.firstDefectIndex() == Index.NULL ? scan.endIndex() : scan.firstDefectIndex();
         final RecoveryMode mode = config.durabilityConfig().recoveryMode();
         if (mode == RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID) {
@@ -174,17 +282,37 @@ enum QueueRecovery {
         if (mode == RecoveryMode.AUTO_TRUNCATE_TO_DURABLE) {
             return Math.min(validEnd, durableIndex + 1);
         }
-        final boolean unchecked = config.checksumMode() != ChecksumMode.ON && scan.endIndex() > durableIndex + 1;
-        if (scan.defects() > 0 || unchecked) {
-            throw new RecoveryRequiredException("Queue " + queueName + " requires recovery: " +
-                    (scan.defects() > 0 ? scan.defects() + " invalid entries, the first at index " +
-                            scan.firstDefectIndex() : (scan.endIndex() - durableIndex - 1) +
-                            " entries after the durable index, which cannot be checked without checksums") +
-                    ", with durable index " + durableIndex + " and end index " + scan.endIndex() + "; inspect and " +
-                    "repair it through QueueAdmin", durableIndex, scan.endIndex(), scan.defects(),
-                    scan.firstDefectIndex());
-        }
         return scan.endIndex();
+    }
+
+    /**
+     * Throws a recovery required exception if the scan found invalid entries, or, without checksums, entries after the
+     * durable index, which cannot be checked, as {@link RecoveryMode#MANUAL MANUAL} recovery does. Also warns before
+     * throwing, unlike other errors: the queue stays unusable until it is repaired, which the log should show, also
+     * where the application handles the exception without reporting it.
+     */
+    private static void requireNoneInvalid(final QueueFiles files,
+                                           final QueueConfig config,
+                                           final QueueSyncFile syncFile,
+                                           final long fileId,
+                                           final RecoveryScan.Result scan,
+                                           final Describable source,
+                                           final ErrorListener errorListener) {
+        final long durableIndex = syncFile.persistedIndex();
+        final boolean unchecked = config.checksumMode() != ChecksumMode.ON && scan.endIndex() > durableIndex + 1;
+        if (scan.defects() == 0 && !unchecked) {
+            return;
+        }
+        final String found = scan.defects() > 0 ?
+                scan.defects() + " invalid entries, the first at index " + scan.firstDefectIndex() :
+                (scan.endIndex() - durableIndex - 1) + " entries after the durable index, which cannot be checked " +
+                        "without checksums";
+        final RecoveryRequiredException exception = new RecoveryRequiredException("Queue " + files.queueName() +
+                " requires recovery, as " + notCleanCause(syncFile, fileId) + ": " + found + ", with durable index " +
+                durableIndex + " and end index " + scan.endIndex() + "; inspect and repair it through QueueAdmin",
+                durableIndex, scan.endIndex(), scan.defects(), scan.firstDefectIndex());
+        errorListener.onWarning(source, exception.getMessage());
+        throw exception;
     }
 
     /** Removes the entries by clearing their headers from the last one down, syncing them */

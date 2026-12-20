@@ -82,6 +82,11 @@ final class DurabilityImpl implements Durability, Describable {
     /** The sync task, null until syncing starts, replaced by a new one when syncing is started after it aborted */
     private final AtomicReference<SyncTask> task = new AtomicReference<>();
     private final Closeable closer = new Closer();
+    /**
+     * The term of a queue that is not clean, after which readers wait for a new term, the sign that a writer recovered
+     * the queue; {@link QueueRecovery#NO_TERM} once readers may read the queue
+     */
+    private volatile long pendingTerm = QueueRecovery.NO_TERM;
     private volatile boolean closed;
 
     /**
@@ -149,11 +154,54 @@ final class DurabilityImpl implements Durability, Describable {
         return file == null ? Index.NULL : file.visibleIndex();
     }
 
+    /**
+     * Returns the current term of the queue, the one of its writers, see docs/crash-recovery.md.
+     *
+     * @return the term, or {@link QueueRecovery#NO_TERM} if the queue does not sync, or does not exist yet
+     */
+    long term() {
+        final QueueSyncFile file = syncFileIfSyncing();
+        return file == null ? QueueRecovery.NO_TERM : file.term();
+    }
+
+    /**
+     * Makes readers wait for a new term after the given one, as the queue requires recovery by a writer, see
+     * {@link QueueRecovery#openReader}; to be invoked before readers read the queue.
+     *
+     * @param term the term of the queue that is not clean, or {@link QueueRecovery#NO_TERM} if readers may read it
+     */
+    void awaitNewTerm(final long term) {
+        pendingTerm = term;
+    }
+
+    /**
+     * Returns true while readers wait for a writer to recover the queue: until the sync file holds a new term. Reads
+     * the term once per invocation while waiting, and allocates nothing.
+     *
+     * @return true if recovery by a writer is pending
+     */
+    boolean recoveryPending() {
+        final long term = pendingTerm;
+        if (term == QueueRecovery.NO_TERM) {
+            return false;
+        }
+        final QueueSyncFile file = syncFileIfSyncing();
+        if (file != null && file.term() == term) {
+            return true;
+        }
+        //NOTE: racing threads write the same value, and the term never returns to the one waited upon
+        pendingTerm = QueueRecovery.NO_TERM;
+        return false;
+    }
+
     @Override
     public SyncState syncState() {
         final QueueSyncFile file = syncFileIfSyncing();
         if (file == null) {
             return SyncState.OFF;
+        }
+        if (recoveryPending()) {
+            return SyncState.RECOVERY_PENDING;
         }
         if (file.failed()) {
             return SyncState.FAILED;
