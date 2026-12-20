@@ -36,6 +36,7 @@ import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Durability;
 import org.tools4j.mmap.queue.api.EntryIterator;
 import org.tools4j.mmap.queue.api.EntryReader;
+import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.IndexReader;
 import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
@@ -74,6 +75,8 @@ public final class QueueImpl implements Queue, Describable {
     /** ID pool of appenders, null in read-only mode; closed last, after appenders have released their IDs */
     private final AppenderIdPool idPool;
     private final DurabilityImpl durability;
+    /** The writer lock held shared while the queue instance is open for writing, null in read-only mode */
+    private final QueueWriterLock writerLock;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final java.util.Queue<Registration> registrations = new ConcurrentLinkedQueue<>();
 
@@ -82,11 +85,20 @@ public final class QueueImpl implements Queue, Describable {
         this.config = queueConfig.toImmutableQueueConfig();
         this.lifecycleListener = config.lifecycleListener();
         this.errorListener = config.errorListener();
-        this.effectiveConfig = new AtomicReference<>(openQueue(openMode));
+        final OpenedQueue opened = openQueue(openMode);
+        this.effectiveConfig = new AtomicReference<>(opened.config());
+        this.writerLock = opened.writerLock();
 
         final Supplier<QueueConfig> effectiveConfigSupplier = this::effectiveConfig;
-        this.durability = new DurabilityImpl(files, openMode.accessMode(), config.durabilityConfig(),
-                effectiveConfigSupplier, lifecycleListener, errorListener);
+        try {
+            this.durability = new DurabilityImpl(files, openMode.accessMode(), opened.syncIndex(),
+                    config.durabilityConfig(), effectiveConfigSupplier, lifecycleListener, errorListener);
+        } catch (final Throwable t) {
+            if (writerLock != null) {
+                Closeables.closeOnFailure(writerLock, t);
+            }
+            throw t;
+        }
         //NOTE: the durable limit is created before the mappings, so that a durable-only reader rejected leaks none
         this.pollerFactory = factory((pollerConfig, onClose) -> {
             final DurableLimit durableLimit = durableLimit(pollerConfig);
@@ -151,21 +163,29 @@ public final class QueueImpl implements Queue, Describable {
     }
 
     /**
-     * Opens or creates the queue as defined by the open mode, and returns the config in effect.
+     * The queue as opened.
+     *
+     * @param config     the config in effect, or null if the queue does not exist yet (lazy read-only only)
+     * @param writerLock the writer lock held shared, null in read-only mode
+     * @param syncIndex  the last entry kept by the recovery of the queue, to be synced, or {@link Index#NULL}
+     */
+    private record OpenedQueue(QueueConfig config, QueueWriterLock writerLock, long syncIndex) {}
+
+    /**
+     * Opens or creates the queue as defined by the open mode.
      *
      * @param openMode the open mode
-     * @return the config in effect, or null if the queue does not exist yet (lazy read-only only)
+     * @return the queue as opened
      */
-    private QueueConfig openQueue(final OpenMode openMode) {
-        final QueueLayoutConfig layout;
+    private OpenedQueue openQueue(final OpenMode openMode) {
         if (openMode instanceof ReadOnlyOpenMode readOnlyMode) {
-            layout = readLayout(readOnlyMode);
-        } else if (openMode instanceof ReadWriteOpenMode readWriteMode) {
-            layout = openLayout(readWriteMode);
-        } else {
-            throw new IllegalArgumentException("Unsupported open mode: " + openMode);
+            final QueueLayoutConfig layout = readLayout(readOnlyMode);
+            return new OpenedQueue(layout == null ? null : applyLayout(layout), null, Index.NULL);
         }
-        return layout == null ? null : applyLayout(layout);
+        if (openMode instanceof ReadWriteOpenMode readWriteMode) {
+            return openWriter(readWriteMode);
+        }
+        throw new IllegalArgumentException("Unsupported open mode: " + openMode);
     }
 
     private QueueLayoutConfig readLayout(final ReadOnlyOpenMode openMode) {
@@ -182,14 +202,51 @@ public final class QueueImpl implements Queue, Describable {
         };
     }
 
-    private QueueLayoutConfig openLayout(final ReadWriteOpenMode openMode) {
-        return switch (openMode) {
-            case READ_WRITE -> QueueMetaFile.open(files, openMode, config);
-            case CREATE, OPEN_OR_CREATE, RECREATE -> {
-                createQueueDir(files.metaFile().getParentFile());
-                yield QueueMetaFile.open(files, openMode, config);
+    /**
+     * Opens or creates the queue for writing while holding the open lock exclusively, and takes the writer lock: the
+     * first writer prepares the queue through {@link QueueRecovery#openFirstWriter}; recreating the queue fails while
+     * another writer is alive.
+     */
+    private OpenedQueue openWriter(final ReadWriteOpenMode openMode) {
+        if (openMode == ReadWriteOpenMode.READ_WRITE) {
+            if (!files.metaFile().isFile()) {
+                throw new IllegalArgumentException("Queue does not exist: " + files.directory());
             }
-        };
+        } else {
+            createQueueDir(files.directory());
+        }
+        try (final QueueOpenLock ignored = QueueOpenLock.lockExclusively(files.openLockFile())) {
+            final QueueWriterLock lock = QueueWriterLock.lock(files.writerLockFile());
+            try {
+                if (openMode == ReadWriteOpenMode.RECREATE && !lock.exclusive()) {
+                    throw new IllegalStateException("Queue " + files.queueName() + " cannot be recreated while " +
+                            "it is open for writing");
+                }
+                final QueueConfig effective = applyLayout(QueueMetaFile.open(files, openMode, config));
+                final long syncIndex = lock.exclusive() ?
+                        QueueRecovery.openFirstWriter(files, effective, this, errorListener) : Index.NULL;
+                lock.share();
+                return new OpenedQueue(effective, lock, syncIndex);
+            } catch (final Throwable t) {
+                Closeables.closeOnFailure(lock, t);
+                throw t;
+            }
+        }
+    }
+
+    /**
+     * Releases the writer lock while holding the open lock exclusively; the last writer ends the term of writing
+     * through {@link QueueRecovery#closeLastWriter}. Errors are reported, as closing goes on.
+     */
+    private void closeWriter() {
+        try (final QueueOpenLock ignored = QueueOpenLock.lockExclusively(files.openLockFile());
+             final QueueWriterLock lock = writerLock) {
+            if (lock.unlockAndTryLast()) {
+                QueueRecovery.closeLastWriter(files, effectiveConfig.get(), errorListener);
+            }
+        } catch (final RuntimeException e) {
+            errorListener.onError(this, "Closing the queue for writing failed", e);
+        }
     }
 
     /**
@@ -397,6 +454,9 @@ public final class QueueImpl implements Queue, Describable {
             }
             registrations.clear();
             closeReportingError(durability.closer());
+            if (writerLock != null) {
+                closeWriter();
+            }
             if (idPool != null) {
                 closeReportingError(idPool);
             }

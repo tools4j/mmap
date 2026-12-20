@@ -146,7 +146,7 @@ enum QueueMetaFile {
 
     /**
      * Opens the meta file for writing as defined by the open mode, and returns the existing or newly written queue
-     * layout.
+     * layout; to be invoked while holding the {@linkplain QueueOpenLock open lock} exclusively.
      *
      * @param files           the queue files, all but the meta and lock files deleted under the open lock if the
      *                        queue is recreated
@@ -163,8 +163,7 @@ enum QueueMetaFile {
         if (openMode == OpenMode.READ_WRITE && !file.isFile()) {
             throw new IllegalArgumentException("Queue does not exist: " + file.getParentFile());
         }
-        try (final QueueOpenLock ignored = QueueOpenLock.lockExclusively(files.openLockFile());
-             final RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
+        try (final RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
             return openLocked(files, raf.getChannel(), openMode, layoutToCreate);
         } catch (final IOException e) {
             throw new IllegalStateException("Opening queue meta file " + file + " failed: " + e, e);

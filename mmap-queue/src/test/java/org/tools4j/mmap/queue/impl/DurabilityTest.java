@@ -578,7 +578,7 @@ class DurabilityTest {
                 return SYNCING_ON_REQUEST;
             };
             final DurabilityImpl durability = new DurabilityImpl(new QueueFiles(dir()), AccessMode.READ_WRITE,
-                    DurabilityConfigurator.configure().syncerRuntimeSupplier(runtimeSupplier), config,
+                    Index.NULL, DurabilityConfigurator.configure().syncerRuntimeSupplier(runtimeSupplier), config,
                     LifecycleListener.NO_OP, errorListener);
             try {
                 assertEquals(SyncState.OK, durability.syncState());

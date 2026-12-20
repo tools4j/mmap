@@ -201,7 +201,8 @@ public interface Queue extends Closeable {
      *     <li>{@link OpenMode#CREATE CREATE}: the queue must not exist, and is created</li>
      *     <li>{@link OpenMode#OPEN_OR_CREATE OPEN_OR_CREATE}: the queue is opened if it exists, and created
      *         otherwise</li>
-     *     <li>{@link OpenMode#RECREATE RECREATE}: the queue is deleted if it exists, and created again</li>
+     *     <li>{@link OpenMode#RECREATE RECREATE}: the queue is deleted if it exists, and created again; fails while
+     *         another queue instance has it open for writing</li>
      * </ul>
      * A queue exists once it has been created, even if it is still empty. Creating a queue creates its directory if
      * necessary, which requires the parent directory to exist. The queue files are stored inside the directory and are
@@ -210,14 +211,22 @@ public interface Queue extends Closeable {
      * The {@link QueueLayoutConfig queue layout}, consisting of the settings that must be the same for all appenders
      * and readers, is fixed when the queue is created and stored with the queue. When an existing queue is opened, its
      * stored layout is used instead of the layout values of the given configuration.
+     * <p>
+     * The first queue instance to open the queue for writing, while no other is open for writing, releases the
+     * appender IDs of writers that ended without closing, and recovers the queue after a crash of a writer as defined
+     * by the {@link org.tools4j.mmap.queue.config.DurabilityConfig#recoveryMode() recovery mode}.
      *
      * @param directory the queue directory
      * @param openMode  the mode to open the queue with
      * @param config    the queue configuration
      * @return a new queue instance
-     * @throws IllegalArgumentException if the queue cannot be opened as defined by the open mode, for instance if it
-     *                                  must exist but does not, or if the parent directory does not exist
-     * @throws IllegalStateException    if the queue was created with an unsupported format version
+     * @throws IllegalArgumentException  if the queue cannot be opened as defined by the open mode, for instance if it
+     *                                   must exist but does not, or if the parent directory does not exist
+     * @throws IllegalStateException     if the queue was created with an unsupported format version, or if it is to
+     *                                   be recreated while another queue instance has it open for writing
+     * @throws RecoveryRequiredException if the queue requires recovery after a crash of a writer, which the
+     *                                   {@link org.tools4j.mmap.queue.config.RecoveryMode#MANUAL MANUAL} recovery
+     *                                   mode leaves to the application
      */
     static Queue open(final File directory, final OpenMode openMode, final QueueConfig config) {
         return new QueueImpl(directory, openMode, config);

@@ -25,6 +25,7 @@ package org.tools4j.mmap.queue.impl;
 
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.queue.config.DurabilityConfig;
+import org.tools4j.mmap.queue.config.RecoveryMode;
 
 import java.util.function.Supplier;
 
@@ -40,21 +41,23 @@ public record DurabilityConfigImpl(long syncIntervalNanos,
                                    Supplier<? extends AsyncRuntime> syncerRuntimeSupplier,
                                    long maxSyncLagNanos,
                                    long maxSyncRoundTimeNanos,
-                                   long closeTimeoutNanos) implements DurabilityConfig {
+                                   long closeTimeoutNanos,
+                                   RecoveryMode recoveryMode) implements DurabilityConfig {
     public DurabilityConfigImpl() {
         this(DURABILITY_CONFIG_DEFAULTS);
     }
 
     public DurabilityConfigImpl(final DurabilityConfig config) {
         this(config.syncIntervalNanos(), config.syncerRuntimeSupplier(), config.maxSyncLagNanos(),
-                config.maxSyncRoundTimeNanos(), config.closeTimeoutNanos());
+                config.maxSyncRoundTimeNanos(), config.closeTimeoutNanos(), config.recoveryMode());
     }
 
     public DurabilityConfigImpl(final long syncIntervalNanos,
                                 final Supplier<? extends AsyncRuntime> syncerRuntimeSupplier,
                                 final long maxSyncLagNanos,
                                 final long maxSyncRoundTimeNanos,
-                                final long closeTimeoutNanos) {
+                                final long closeTimeoutNanos,
+                                final RecoveryMode recoveryMode) {
         validateSyncInterval(syncIntervalNanos);
         validateMaxSyncLag(maxSyncLagNanos);
         validateMaxSyncRoundTime(maxSyncRoundTimeNanos);
@@ -64,6 +67,7 @@ public record DurabilityConfigImpl(long syncIntervalNanos,
         this.maxSyncLagNanos = maxSyncLagNanos;
         this.maxSyncRoundTimeNanos = maxSyncRoundTimeNanos;
         this.closeTimeoutNanos = closeTimeoutNanos;
+        this.recoveryMode = requireNonNull(recoveryMode);
     }
 
     @Override
@@ -78,6 +82,7 @@ public record DurabilityConfigImpl(long syncIntervalNanos,
                 "|syncerRuntimeSupplier=" + syncerRuntimeSupplier +
                 "|maxSyncLag=" + formatDurationNanos(maxSyncLagNanos) +
                 "|maxSyncRoundTime=" + formatDurationNanos(maxSyncRoundTimeNanos) +
-                "|closeTimeout=" + formatDurationNanos(closeTimeoutNanos);
+                "|closeTimeout=" + formatDurationNanos(closeTimeoutNanos) +
+                "|recoveryMode=" + recoveryMode;
     }
 }

@@ -40,6 +40,7 @@ import org.tools4j.mmap.queue.config.SyncMode;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
@@ -287,6 +288,42 @@ final class QueueSyncFile implements Closeable {
                 return;
             }
             current = witness;
+        }
+    }
+
+    /**
+     * Lowers the persisted and visible durable index to the given index unless they are lower already, when entries
+     * up to them were removed by recovering a copy of the queue, whose durable index may lie beyond its entries; to be
+     * invoked by the first writer to open, holding the open lock exclusively, and followed by
+     * {@linkplain #sync() syncing} the sync file.
+     *
+     * @param index the index of the last entry kept, {@link Index#NULL} if none is kept
+     * @throws IllegalStateException if the file was opened read-only
+     */
+    void lowerDurableIndex(final long index) {
+        final MutableMemoryBuffer writable = writableBuffer();
+        lower(writable, PERSISTED_INDEX_OFFSET, index + 1);
+        lower(writable, VISIBLE_INDEX_OFFSET, index + 1);
+    }
+
+    private static void lower(final MutableMemoryBuffer writable, final int offset, final long value) {
+        if (writable.getLong(offset) > value) {
+            writable.putLongRelease(offset, value);
+        }
+    }
+
+    /**
+     * Returns the ID of the sync file itself, to compare with the {@linkplain #fileId() stored one}; opens a channel
+     * on the file, which holds no lock, and allocates, once per check when a writer opens or a reader checks the queue.
+     *
+     * @return the ID of the sync file, see {@link FileChannels#fileId(FileChannel)}
+     * @throws UncheckedIOException if the file cannot be opened or identified
+     */
+    long idOfFile() {
+        try (final FileChannel channel = FileChannel.open(file.toPath())) {
+            return FileChannels.fileId(channel);
+        } catch (final IOException e) {
+            throw new UncheckedIOException("Identifying queue sync file " + file + " failed: " + e, e);
         }
     }
 

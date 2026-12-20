@@ -28,6 +28,7 @@ import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.config.SharingPolicy;
 import org.tools4j.mmap.queue.config.DurabilityConfig;
 import org.tools4j.mmap.queue.config.DurabilityConfigurator;
+import org.tools4j.mmap.queue.config.RecoveryMode;
 
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -37,6 +38,7 @@ import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxSyncLagNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxSyncRoundTimeNanos;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultRecoveryMode;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncCloseTimeoutNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncIntervalNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncerRuntimeSupplier;
@@ -52,6 +54,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     private long maxSyncLagNanos;
     private long maxSyncRoundTimeNanos;
     private long closeTimeoutNanos;
+    private RecoveryMode recoveryMode;
 
     public DurabilityConfiguratorImpl() {
         this(DURABILITY_CONFIG_DEFAULTS);
@@ -69,6 +72,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
         maxSyncLagNanos = -1;
         maxSyncRoundTimeNanos = -1;
         closeTimeoutNanos = 0;
+        recoveryMode = null;
         return this;
     }
 
@@ -183,6 +187,23 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     }
 
     @Override
+    public RecoveryMode recoveryMode() {
+        if (recoveryMode == null) {
+            recoveryMode = defaults.recoveryMode();
+        }
+        if (recoveryMode == null) {
+            recoveryMode = defaultRecoveryMode();
+        }
+        return recoveryMode;
+    }
+
+    @Override
+    public DurabilityConfigurator recoveryMode(final RecoveryMode recoveryMode) {
+        this.recoveryMode = requireNonNull(recoveryMode);
+        return this;
+    }
+
+    @Override
     public DurabilityConfig toImmutableDurabilityConfig() {
         return new DurabilityConfigImpl(this);
     }
@@ -196,6 +217,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
                 "|maxSyncRoundTime=" + (maxSyncRoundTimeNanos < 0 ? "unset" :
                 formatDurationNanos(maxSyncRoundTimeNanos)) +
                 "|closeTimeout=" + (closeTimeoutNanos <= 0 ? "unset" : formatDurationNanos(closeTimeoutNanos)) +
+                "|recoveryMode=" + (recoveryMode == null ? "unset" : recoveryMode) +
                 "|defaults=" + defaults;
     }
 }

@@ -263,6 +263,17 @@ public enum QueueConfigurations {
      */
     public static final long SYNC_CLOSE_TIMEOUT_DEFAULT = 10_000_000_000L;
     /**
+     * Name of the system property to override the default {@linkplain DurabilityConfig#recoveryMode() recovery mode},
+     * with the name of a {@link RecoveryMode}: {@code AUTO_TRUNCATE_AT_FIRST_INVALID}, {@code AUTO_TRUNCATE_TO_DURABLE}
+     * or {@code MANUAL}.
+     */
+    public static final String RECOVERY_MODE_PROPERTY = "mmap.queue.recoveryMode";
+    /**
+     * The default {@linkplain DurabilityConfig#recoveryMode() recovery mode}, used if system property
+     * {@value #RECOVERY_MODE_PROPERTY} is not set.
+     */
+    public static final RecoveryMode RECOVERY_MODE_DEFAULT = RecoveryMode.MANUAL;
+    /**
      * Name of the system property to override the idler of syncer runtimes created by default, with the name of an
      * {@link IdleMode} such as {@code BUSY_SPIN} or {@code BACKOFF}, or the class name of an {@link Idler} (with a
      * public no-arg constructor).
@@ -855,6 +866,17 @@ public enum QueueConfigurations {
     public static long defaultSyncCloseTimeoutNanos() {
         return durationNanosProperty(SYNC_CLOSE_TIMEOUT_PROPERTY, MappingValidations::validateCloseTimeout,
                 SYNC_CLOSE_TIMEOUT_DEFAULT);
+    }
+
+    /**
+     * Returns the default {@linkplain DurabilityConfig#recoveryMode() recovery mode}.
+     *
+     * @return the recovery mode named by system property {@value #RECOVERY_MODE_PROPERTY} if set, and
+     *         {@link #RECOVERY_MODE_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a {@link RecoveryMode} constant name
+     */
+    public static RecoveryMode defaultRecoveryMode() {
+        return enumProperty(RECOVERY_MODE_PROPERTY, RecoveryMode.class, RECOVERY_MODE_DEFAULT);
     }
 
     /**

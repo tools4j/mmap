@@ -112,37 +112,39 @@ class QueueSyncFileTest {
             assertTrue(reader.failed());
         }
         final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
-        expected.putLong(0, 6).putLong(8, 2).putLong(32, fileId(syncFile("queue"))).putInt(40, 1).putLong(64, 6);
+        expected.putLong(0, 6).putLong(8, 2).putLong(16, 1).putLong(24, 1).putLong(32, fileId(syncFile("queue")))
+                .putInt(40, 1).putLong(64, 6);
         assertArrayEquals(expected.array(), Files.readAllBytes(syncFile("queue").toPath()), "file format");
     }
 
     @Test
-    void createdFileIsCleanUntilNewTermAndAfterClosingIt() throws IOException {
+    void fileIsCleanAfterWriterClosedUntilNewTerm() throws IOException {
         createWithoutEntries(dir("queue"));
         final long fileId = fileId(syncFile("queue"));
         try (final QueueSyncFile syncFile = open("queue", AccessMode.READ_WRITE);
              final QueueSyncFile reader = open("queue", AccessMode.READ_ONLY)) {
-            assertEquals(0, reader.term());
-            assertEquals(0, reader.closedTerm());
+            assertEquals(1, reader.term(), "term of the creator");
+            assertEquals(1, reader.closedTerm(), "closed by the creator");
             assertEquals(fileId, reader.fileId());
+            assertEquals(fileId, reader.idOfFile());
             assertTrue(reader.clean(fileId), "created");
             assertFalse(reader.clean(fileId + 1), "copy");
 
-            assertEquals(1, syncFile.startTerm(fileId + 1));
-            assertEquals(1, reader.term());
+            assertEquals(2, syncFile.startTerm(fileId + 1));
+            assertEquals(2, reader.term());
             assertEquals(fileId + 1, reader.fileId());
             assertFalse(reader.clean(fileId + 1), "open term");
-            syncFile.closeTerm(1);
-            assertEquals(1, reader.closedTerm());
+            syncFile.closeTerm(2);
+            assertEquals(2, reader.closedTerm());
             assertTrue(reader.clean(fileId + 1), "closed term");
             assertFalse(reader.clean(fileId), "other file");
 
-            assertEquals(2, syncFile.startTerm(fileId));
+            assertEquals(3, syncFile.startTerm(fileId));
             assertFalse(reader.clean(fileId), "crashed term");
             syncFile.sync();
         }
         final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
-        expected.putLong(16, 2).putLong(24, 1).putLong(32, fileId);
+        expected.putLong(16, 3).putLong(24, 2).putLong(32, fileId);
         assertArrayEquals(expected.array(), Files.readAllBytes(syncFile("queue").toPath()), "file format");
     }
 
@@ -186,7 +188,7 @@ class QueueSyncFileTest {
         }
     }
 
-    /** Creates a queue that syncs, without entries, so that its sync file stays zero-filled */
+    /** Creates a queue that syncs, without entries, so that its durable index stays unset */
     private static void createWithoutEntries(final File dir) {
         Queue.open(dir, OpenMode.CREATE, QueueConfig.configure().syncMode(SyncMode.ON)).close();
     }
@@ -205,11 +207,13 @@ class QueueSyncFileTest {
 
     /**
      * Asserts that the sync file was created zero-filled but for its file ID, and then raised by one sync of the
-     * queue's single entry when it closed: persisted and visible durable index 0, stored as 1, and sync counter 1
+     * queue's single entry when it closed: persisted and visible durable index 0, stored as 1, and sync counter 1, and
+     * term 1, closed cleanly
      */
     private static void assertFresh(final File file) throws IOException {
         final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
-        expected.putLong(0, 1).putLong(8, 1).putLong(32, fileId(file)).putLong(64, 1);
+        expected.putLong(0, 1).putLong(8, 1).putLong(16, 1).putLong(24, 1).putLong(32, fileId(file))
+                .putLong(64, 1);
         assertArrayEquals(expected.array(), Files.readAllBytes(file.toPath()), file.getName());
     }
 }

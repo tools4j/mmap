@@ -370,7 +370,9 @@ class QueueMetaTest {
             final File dir = tempDir.resolve("queue_" + flags).toFile();
             assertTrue(dir.mkdir());
             final QueueFiles files = new QueueFiles(dir);
-            assertEquals(layout, QueueMetaFile.open(files, OpenMode.CREATE, layout));
+            try (final QueueOpenLock ignored = QueueOpenLock.lockExclusively(files.openLockFile())) {
+                assertEquals(layout, QueueMetaFile.open(files, OpenMode.CREATE, layout));
+            }
             assertEquals(layout, QueueMetaFile.read(files), "flags=" + flags);
         }
     }
