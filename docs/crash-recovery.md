@@ -9,6 +9,7 @@ Contents:
 * [Recovery](#recovery)
 * [Copies](#copies)
 * [Repair](#repair)
+  * [Command line tool](#command-line-tool)
   * [Interrupted repairs](#interrupted-repairs)
   * [After a failed sync](#after-a-failed-sync)
 * [Network file systems](#network-file-systems)
@@ -27,14 +28,14 @@ back as usual. Since the appender writes the payload and its checksum before it 
 entry is complete.
 
 So a queue is recovered after every writer crash, whatever the cause: the first writer to open validates the entries
-after the durable index and, depending on the recovery mode, truncates the queue at the first invalid entry. After a
-crash of the JVM, all entries are valid and nothing is removed. Readers opened before that wait until the queue is
-recovered.
+after the durable index and, depending on the recovery mode, truncates the queue at the first invalid entry, or, by
+default, fails if it would have to remove any, leaving the decision to a [repair](#repair). After a crash of the JVM,
+all entries are valid and nothing is removed. Readers opened before that wait until the queue is recovered.
 
 ## Quick example
 ```java
 QueueConfig config = QueueConfig.configure()
-        .durabilityConfig(DurabilityConfig.configure().recoveryMode(RecoveryMode.MANUAL));
+        .durabilityConfig(durability -> durability.recoveryMode(RecoveryMode.MANUAL));//the default
 try (Queue queue = Queue.open(new File("/data/orders"), OpenMode.READ_WRITE, config)) {
     //...
 } catch (RecoveryRequiredException e) {
@@ -42,7 +43,7 @@ try (Queue queue = Queue.open(new File("/data/orders"), OpenMode.READ_WRITE, con
 }
 ```
 ```
-mmap-admin /data/orders info                      # state, invalid entries, what each repair keeps
+mmap-admin /data/orders info                      # state, invalid entries, what each repair removes
 mmap-admin /data/orders dump --invalid --hex      # the bytes of the invalid entries
 mmap-admin /data/orders repair --interactive      # keep, remove or truncate at each invalid entry
 ```
@@ -227,16 +228,31 @@ order was removed; truncating at the first invalid entry keeps a consistent hist
 Only entries after the durable index are removed or moved: readers of durable entries only see no change, while
 readers open during a repair may find other entries at the indices they read after the durable index.
 
+### Command line tool
+The command line tool `mmap-admin` (see [Command line tool](queues.md#command-line-tool)) repairs from a shell:
+```
+mmap-admin <dir> info                                             # status, findings, what each strategy removes
+mmap-admin <dir> dump [<from> [<to>]] [--invalid] [--hex]         # entries with appender ID, position and finding
+mmap-admin <dir> repair --truncate-at-first-invalid [--dry-run]   # or --remove-invalid, --truncate-to-durable
+mmap-admin <dir> repair --interactive [--dry-run]                 # decides per entry, then asks before applying
+```
+A strategy, or `--interactive`, is required: the tool never picks one. `--dry-run` prints what a repair would remove
+and changes nothing. The interactive repair asks what to do with each entry with a finding, `[k]eep`, `[K]eep all
+following`, `[r]emove`, `[t]runcate here`, `[s]how` its data in hex, or `[q]uit`, then prints the plan and asks
+`Apply? [y/N]`. It decides in two phases, so that no lock is held while the user thinks: the questions read the
+entries without a lock, and applying replays the decisions through `repair(decider)`, which aborts, changing nothing,
+if it finds an entry other than the one decided, for instance as a writer appended meanwhile.
+
 ### Interrupted repairs
-Truncating clears the headers from the last one downwards, so the queue stays dense if this is interrupted, and the
-next repair completes it. Moving entries is written ahead: while deciding, the repair writes the new headers of all
-entries from the first one moved to the journal file `<name>_jrnl.mmq`, 8 bytes each, through a mapping with the system
-defaults of mappings (`mmap.mapping.*`), so that a large repair needs no memory for them; it then syncs the file and
-sets the repairing flag in the meta file, the commit point. Then it writes the headers, the checksums of the moved entries for their new indices (the checksum
-covers the index), clears the headers after them, finishes as above, clears the flag and deletes the journal. While
-the flag is set, the queue cannot be opened, also by older versions; the next operation of `QueueAdmin` with
-exclusive access completes the repair from the journal first, which is repeatable, as it never reads the headers it
-overwrites.
+Truncating clears the headers from the last one downwards, so the queue stays dense if this is interrupted, and the next
+repair completes it. Moving entries is written ahead: while deciding, the repair writes the new headers of all entries
+from the first one moved to the journal file `<name>_jrnl.mmq`, 8 bytes each, through a mapping with the system defaults
+of mappings (`mmap.mapping.*`), so that a large repair needs no memory for them; it then syncs the file and sets the
+repairing flag in the meta file, the commit point. Then it writes the headers, the checksums of the moved entries for
+their new indices (the checksum covers the index), clears the headers after them, finishes as above, clears the flag and
+deletes the journal. While the flag is set, the queue cannot be opened, also by older versions; the next operation of
+`QueueAdmin` with exclusive access completes the repair from the journal first, which is repeatable, as it never reads
+the headers it overwrites.
 
 ### After a failed sync
 Fix the cause of the failure first, for instance a full or failing disk. After a failed sync, the operating system may
