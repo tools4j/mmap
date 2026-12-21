@@ -121,7 +121,7 @@ public final class QueueAdminImpl implements QueueAdmin {
     public long validateChecksums(final LongConsumer invalidEntries) {
         requireNonNull(invalidEntries);
         if (layout().checksumMode() != ChecksumMode.ON) {
-            throw new IllegalStateException("Checksums are off for queue " + files.queueName());
+            throw new IllegalStateException("Checksums are off for queue '" + files.queueName() + "'");
         }
         //ends at the first gap, as a gap followed by an entry may be an append committing out of order meanwhile
         final long[] validated = {0};
@@ -139,7 +139,7 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     private IllegalArgumentException queueDoesNotExist() {
-        return new IllegalArgumentException("Queue does not exist: " + directory);
+        return new IllegalArgumentException("Queue does not exist: " + directory.getAbsolutePath());
     }
 
     @Override
@@ -184,7 +184,7 @@ public final class QueueAdminImpl implements QueueAdmin {
     private long copy(final File directory, final boolean exclusive, final QueueLayoutConfig layout,
                       final Predicate<? super Entry> filter, final LongConsumer removedEntries) {
         if (new QueueFiles(directory).metaFile().exists()) {
-            throw new IllegalArgumentException("Queue exists already: " + directory);
+            throw new IllegalArgumentException("Queue exists already: " + directory.getAbsolutePath());
         }
         if (exclusive) {
             try (final ExclusiveAccess access = exclusiveAccess()) {
@@ -221,12 +221,12 @@ public final class QueueAdminImpl implements QueueAdmin {
                                 return;
                             }
                             if (entry.storedChecksum() != entry.computeChecksum()) {
-                                throw new IllegalStateException("Entry " + index + " of queue " + files.queueName() +
-                                        " is corrupt: its checksums differ");
+                                throw new IllegalStateException("Entry " + index + " of queue '" + files.queueName() +
+                                        "' is corrupt: its checksums differ");
                             }
                             if (entry.length() > maxEntryLength) {
-                                throw new IllegalStateException("Entry " + index + " of queue " + files.queueName() +
-                                        " is longer than the max entry length " + maxEntryLength + " of the copy: " +
+                                throw new IllegalStateException("Entry " + index + " of queue '" + files.queueName() +
+                                        "' is longer than the max entry length " + maxEntryLength + " of the copy: " +
                                         entry.length());
                             }
                             appender.append(entry.buffer(), 0, entry.length());
@@ -341,14 +341,14 @@ public final class QueueAdminImpl implements QueueAdmin {
             move(copying, copied);
         }
         if (!copied.isDirectory()) {
-            throw new IllegalStateException("Compaction of queue " + files.queueName() + " cannot be completed, " +
+            throw new IllegalStateException("Compaction of queue '" + files.queueName() + "' cannot be completed, " +
                     "its copy is missing: " + copied);
         }
         final QueueFiles copy = new QueueFiles(copying);
         final QueueLayoutConfigImpl layout = QueueMetaFile.read(new File(copied, copy.metaFile().getName()),
                 new File(copied, copy.openLockFile().getName()), false);
         if (layout == null) {
-            throw new IllegalStateException("Compaction of queue " + files.queueName() + " cannot be completed, " +
+            throw new IllegalStateException("Compaction of queue '" + files.queueName() + "' cannot be completed, " +
                     "the meta file of its copy is missing in " + copied);
         }
         final String copyPrefix = copy.queueName() + "_";
@@ -441,8 +441,8 @@ public final class QueueAdminImpl implements QueueAdmin {
             final List<File> unused = unusedFiles(access.layout);
             for (final File file : unused) {
                 if (!file.delete()) {
-                    throw new IllegalStateException("Deleting unused file " + file + " of queue " +
-                            files.queueName() + " failed");
+                    throw new IllegalStateException("Deleting unused file " + file + " of queue '" +
+                            files.queueName() + "' failed");
                 }
             }
             return unused.toArray(new File[0]);
@@ -631,8 +631,8 @@ public final class QueueAdminImpl implements QueueAdmin {
                 throw t;
             }
             if (!locked) {
-                final IllegalStateException failure = new IllegalStateException("Queue " + files.queueName() +
-                        " is open for writing: close the queue instances opened for writing first");
+                final IllegalStateException failure = new IllegalStateException("Queue '" + files.queueName() +
+                        "' is open for writing: close the queue instances opened for writing first");
                 Closeables.closeOnFailure(lock, failure);
                 throw failure;
             }
@@ -794,7 +794,7 @@ public final class QueueAdminImpl implements QueueAdmin {
                 }
                 if (!payload.moveTo(position, DynamicMapping.STRETCH_LENGTH)) {
                     throw new IllegalStateException("Moving to payload position " + position + " of entry " + index +
-                            " failed for queue " + files.queueName());
+                            " failed for queue '" + files.queueName() + "'");
                 }
                 consumer.accept(payload, index);
                 index++;
@@ -826,7 +826,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         final int length = EntryHeaderFlyweight.validLength(buffer, maxEntryLength);
         if (length < 0) {
             throw new IllegalStateException("Invalid length " + buffer.getInt(EntryHeaderFlyweight.OFFSET_LENGTH) +
-                    " of entry " + index + " of queue " + files.queueName());
+                    " of entry " + index + " of queue '" + files.queueName() + "'");
         }
         final int checksum = EntryHeaderFlyweight.checksum(EntryHeaderFlyweight.dataChecksum(buffer, length), index,
                 indexBuffer, 0);

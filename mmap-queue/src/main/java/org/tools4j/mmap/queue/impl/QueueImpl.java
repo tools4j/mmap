@@ -151,8 +151,8 @@ public final class QueueImpl implements Queue, Describable {
         if (openMode.accessMode() == AccessMode.READ_ONLY) {
             this.idPool = null;
             this.appenderFactory = appenderConfig -> {
-                throw new IllegalStateException("Cannot open appender in read-only mode for queue " +
-                        queueNameIfNotClosed());
+                throw new IllegalStateException("Cannot open appender in read-only mode for queue '" +
+                        queueNameIfNotClosed() + "'");
             };
         } else {
             final QueueConfig writerConfig = effectiveConfig.get();
@@ -207,7 +207,7 @@ public final class QueueImpl implements Queue, Describable {
                 final QueueLayoutConfig existing = QueueMetaFile.read(files);
                 if (existing == null) {
                     throw new IllegalArgumentException("Queue does not exist: " +
-                            files.metaFile().getParentFile());
+                            files.directory().getAbsolutePath());
                 }
                 yield existing;
             }
@@ -223,7 +223,7 @@ public final class QueueImpl implements Queue, Describable {
     private OpenedQueue openWriter(final ReadWriteOpenMode openMode) {
         if (openMode == ReadWriteOpenMode.READ_WRITE) {
             if (!files.metaFile().isFile()) {
-                throw new IllegalArgumentException("Queue does not exist: " + files.directory());
+                throw new IllegalArgumentException("Queue does not exist: " + files.directory().getAbsolutePath());
             }
         } else {
             createQueueDir(files.directory());
@@ -232,7 +232,7 @@ public final class QueueImpl implements Queue, Describable {
             final QueueWriterLock lock = QueueWriterLock.lock(files.writerLockFile());
             try {
                 if (openMode == ReadWriteOpenMode.RECREATE && !lock.exclusive()) {
-                    throw new IllegalStateException("Queue " + files.queueName() + " cannot be recreated while " +
+                    throw new IllegalStateException("Queue '" + files.queueName() + "' cannot be recreated while " +
                             "it is open for writing");
                 }
                 final QueueConfig effective = applyLayout(QueueMetaFile.open(files, openMode, config));
@@ -281,8 +281,8 @@ public final class QueueImpl implements Queue, Describable {
         if (durableOnly) {
             final QueueConfig current = effectiveConfig();
             if (current != null && current.syncMode() != SyncMode.ON) {
-                throw new IllegalStateException("Durable-only reader for queue " + queueNameIfNotClosed() +
-                        ", which does not sync");
+                throw new IllegalStateException("Durable-only reader for queue '" + queueNameIfNotClosed() +
+                        "', which does not sync");
             }
         }
         return new DurableLimit(durability, durableOnly);
@@ -473,7 +473,7 @@ public final class QueueImpl implements Queue, Describable {
     }
 
     private IllegalStateException queueClosedException() {
-        return new IllegalStateException("Queue is closed: " + files.queueName());
+        return new IllegalStateException("Queue '" + files.queueName() + "' is closed");
     }
 
     @Override

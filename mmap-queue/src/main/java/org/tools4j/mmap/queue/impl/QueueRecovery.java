@@ -96,8 +96,8 @@ enum QueueRecovery {
         try (final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE,
                 config.lifecycleListener(), errorListener)) {
             if (syncFile.failed()) {
-                throw new IllegalStateException("Queue " + files.queueName() + " cannot be opened for writing, as a " +
-                        "sync to disk failed: fix the cause, then repair it through QueueAdmin");
+                throw new IllegalStateException("Queue '" + files.queueName() + "' cannot be opened for writing, " +
+                        "as a sync to disk failed: fix the cause, then repair it through QueueAdmin");
             }
             if (!first) {
                 requireSameHost(files, syncFile);
@@ -169,8 +169,8 @@ enum QueueRecovery {
                 case ALIVE -> {
                     final UUID bootId = syncFile.bootId();
                     if (otherBoot(bootId)) {
-                        errorListener.onWarning(source, "Queue " + files.queueName() + " has a writer alive, but its " +
-                                "term " + syncFile.term() + " was started on " + otherBootDescription(bootId) +
+                        errorListener.onWarning(source, "Queue '" + files.queueName() + "' has a writer alive, " +
+                                "but its term " + syncFile.term() + " was started on " + otherBootDescription(bootId) +
                                 ": a writer of another host, which is not supported, or a stale lock of a host that " +
                                 "crashed on a network file system; " + QueueLocks.breakLocksAdvice(files.directory()));
                     }
@@ -179,13 +179,13 @@ enum QueueRecovery {
                 case UNKNOWN -> {
                     final RecoveryScan.Result scan = checkEntries(files, config, syncFile, fileId, source,
                             errorListener);
-                    errorListener.onWarning(source, "Queue " + files.queueName() + " is not clean, as " +
+                    errorListener.onWarning(source, "Queue '" + files.queueName() + "' is not clean, as " +
                             notCleanCause(syncFile, fileId) + ", and its lock files are not writable: checked its " +
                             "entries read-only, all " + scan.entries() + " from index " + scan.fromIndex() + " valid");
                     yield NO_TERM;
                 }
                 case NONE -> {
-                    errorListener.onWarning(source, "Readers of queue " + files.queueName() + " wait for a writer " +
+                    errorListener.onWarning(source, "Readers of queue '" + files.queueName() + "' wait for a writer " +
                             "to recover it, as " + notCleanCause(syncFile, fileId) + ", and no writer is alive");
                     yield syncFile.term();
                 }
@@ -202,8 +202,8 @@ enum QueueRecovery {
     private static void requireSameHost(final QueueFiles files, final QueueSyncFile syncFile) {
         final UUID bootId = syncFile.bootId();
         if (otherBoot(bootId)) {
-            throw new IllegalStateException("Queue " + files.queueName() + " cannot be opened for writing: a writer " +
-                    "holds its writer lock, but its term " + syncFile.term() + " was started on " +
+            throw new IllegalStateException("Queue '" + files.queueName() + "' cannot be opened for writing: " +
+                    "a writer holds its writer lock, but its term " + syncFile.term() + " was started on " +
                     otherBootDescription(bootId) + ": a writer of another host, which is not supported, as " +
                     "memory-mapped files are not coherent across hosts, or a stale lock of a host that crashed on a " +
                     "network file system; " + QueueLocks.breakLocksAdvice(files.directory()));
@@ -240,8 +240,8 @@ enum QueueRecovery {
              final LockFile writerLock = LockFile.openReadWrite(files.writerLockFile())) {
             return writerAlive(readerLock, writerLock) ? WriterState.ALIVE : WriterState.NONE;
         } catch (final IOException e) {
-            throw new IllegalStateException("Opening or closing the lock files of queue " + files.queueName() +
-                    " failed: " + e, e);
+            throw new IllegalStateException("Opening or closing the lock files of queue '" + files.queueName() +
+                    "' failed: " + e, e);
         }
     }
 
@@ -305,8 +305,8 @@ enum QueueRecovery {
             released = idPool.releaseAll();
         }
         if (released.length > 0) {
-            errorListener.onWarning(source, "Released appender IDs " + Arrays.toString(released) + " of queue " +
-                    files.queueName() + ", held by writers that ended without closing");
+            errorListener.onWarning(source, "Released appender IDs " + Arrays.toString(released) + " of queue '" +
+                    files.queueName() + "', held by writers that ended without closing");
         }
     }
 
@@ -338,7 +338,7 @@ enum QueueRecovery {
         if (copy) {
             syncFile.lowerDurableIndex(Index.NULL);
         }
-        errorListener.onWarning(source, "Recovered queue " + files.queueName() + ", as " +
+        errorListener.onWarning(source, "Recovered queue '" + files.queueName() + "', as " +
                 notCleanCause(syncFile, fileId) + ": " + removal + ", " + kept + ", with recovery mode " +
                 config.durabilityConfig().recoveryMode());
         return keptEnd - 1 > durableIndex ? keptEnd - 1 : Index.NULL;
@@ -395,8 +395,8 @@ enum QueueRecovery {
                 scan.defects() + " invalid entries, the first at index " + scan.firstDefectIndex() :
                 (scan.endIndex() - durableIndex - 1) + " entries after the durable index, which cannot be checked " +
                         "without checksums";
-        final RecoveryRequiredException exception = new RecoveryRequiredException("Queue " + files.queueName() +
-                " requires recovery, as " + notCleanCause(syncFile, fileId) + ": " + found + ", with durable index " +
+        final RecoveryRequiredException exception = new RecoveryRequiredException("Queue '" + files.queueName() +
+                "' requires recovery, as " + notCleanCause(syncFile, fileId) + ": " + found + ", with durable index " +
                 durableIndex + " and end index " + scan.endIndex() + "; inspect and repair it through QueueAdmin",
                 durableIndex, scan.endIndex(), scan.defects(), scan.firstDefectIndex());
         errorListener.onWarning(source, exception.getMessage());

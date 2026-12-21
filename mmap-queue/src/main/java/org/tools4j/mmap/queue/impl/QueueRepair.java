@@ -92,11 +92,11 @@ enum QueueRepair {
                        final Runnable markRepairing,
                        final Runnable clearRepairing) {
         if (strategy == RepairStrategy.TRUNCATE_TO_DURABLE && config.syncMode() != SyncMode.ON) {
-            throw new IllegalStateException("Queue " + files.queueName() + " cannot be truncated to its durable " +
+            throw new IllegalStateException("Queue '" + files.queueName() + "' cannot be truncated to its durable " +
                     "index, as it does not sync");
         }
         if (strategy == RepairStrategy.REMOVE_INVALID && config.checksumMode() != ChecksumMode.ON) {
-            throw new IllegalStateException("The invalid entries of queue " + files.queueName() + " cannot be " +
+            throw new IllegalStateException("The invalid entries of queue '" + files.queueName() + "' cannot be " +
                     "removed, as without checksums, a torn payload with a valid length cannot be detected: decide " +
                     "for each entry with QueueAdmin.repair(RepairDecider)");
         }
@@ -368,7 +368,7 @@ enum QueueRepair {
 
         private void keep(final long index, final long header, final EntryFinding finding) {
             if (finding != null && !finding.keepable()) {
-                throw new IllegalArgumentException("Entry " + index + " of queue " + files.queueName() + " cannot " +
+                throw new IllegalArgumentException("Entry " + index + " of queue '" + files.queueName() + "' cannot " +
                         "be kept, as it has no data: " + finding);
             }
             if (journal == null && finding == EntryFinding.CHECKSUM) {
@@ -419,8 +419,8 @@ enum QueueRepair {
         /** Returns the header buffer of the index */
         MutableMemoryBuffer header(final long index) {
             if (!Headers.moveToHeaderIndex(header, index)) {
-                throw new IllegalStateException("Moving to header of entry " + index + " failed for queue " +
-                        files.queueName());
+                throw new IllegalStateException("Moving to header of entry " + index + " failed for queue '" +
+                        files.queueName() + "'");
             }
             return header.buffer();
         }
@@ -430,7 +430,7 @@ enum QueueRepair {
             final DynamicMutableMapping mapping = payloadMapping(Headers.appenderId(hdr));
             if (!mapping.moveTo(Headers.payloadPosition(hdr), DynamicMapping.STRETCH_LENGTH)) {
                 throw new IllegalStateException("Moving to payload position " + Headers.payloadPosition(hdr) +
-                        " of entry " + index + " failed for queue " + files.queueName());
+                        " of entry " + index + " failed for queue '" + files.queueName() + "'");
             }
             return mapping.buffer();
         }

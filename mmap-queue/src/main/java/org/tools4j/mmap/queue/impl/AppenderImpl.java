@@ -105,7 +105,7 @@ final class AppenderImpl implements Appender, Describable {
 
     private void checkIndexNotExceedingMax(final long index) {
         if (index > Index.MAX) {
-            throw new IllegalStateException("Max index " + Index.MAX + " exceeded for queue " + queueName);
+            throw new IllegalStateException("Max index " + Index.MAX + " exceeded for queue '" + queueName + "'");
         }
     }
 

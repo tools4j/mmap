@@ -78,7 +78,7 @@ enum QueueInspection {
             final FileChannel channel = metaFile.getChannel();
             final QueueLayoutConfigImpl layout = QueueMetaFile.read(files.metaFile(), channel, true);
             if (layout == null) {
-                throw new IllegalArgumentException("Queue does not exist: " + files.directory());
+                throw new IllegalArgumentException("Queue does not exist: " + files.directory().getAbsolutePath());
             }
             final InterruptedChange interruptedChange = QueueMetaFile.compacting(channel) ?
                     InterruptedChange.COMPACTION : QueueMetaFile.repairing(channel) ? InterruptedChange.REPAIR :
@@ -131,7 +131,7 @@ enum QueueInspection {
     static long size(final QueueFiles files, final QueueConfig defaults) {
         final QueueLayoutConfigImpl layout = QueueMetaFile.read(files);
         if (layout == null) {
-            throw new IllegalArgumentException("Queue does not exist: " + files.directory());
+            throw new IllegalArgumentException("Queue does not exist: " + files.directory().getAbsolutePath());
         }
         final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
         try (final DynamicMapping header = Mappings.dynamicMapping(files.headerFile(), OpenMode.READ_ONLY_LAZY,
@@ -162,7 +162,7 @@ enum QueueInspection {
         }
         final QueueLayoutConfigImpl layout = QueueMetaFile.read(files);
         if (layout == null) {
-            throw new IllegalArgumentException("Queue does not exist: " + files.directory());
+            throw new IllegalArgumentException("Queue does not exist: " + files.directory().getAbsolutePath());
         }
         final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
         final long uncheckedFrom = uncheckedFrom(files, config);

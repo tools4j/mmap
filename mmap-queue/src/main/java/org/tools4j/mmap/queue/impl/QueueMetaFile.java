@@ -166,7 +166,7 @@ enum QueueMetaFile {
                                   final QueueLayoutConfig layoutToCreate) {
         final File file = files.metaFile();
         if (openMode == OpenMode.READ_WRITE && !file.isFile()) {
-            throw new IllegalArgumentException("Queue does not exist: " + file.getParentFile());
+            throw new IllegalArgumentException("Queue does not exist: " + file.getAbsoluteFile().getParent());
         }
         try (final RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
             return openLocked(files, raf.getChannel(), openMode, layoutToCreate);
@@ -184,13 +184,13 @@ enum QueueMetaFile {
         switch (openMode) {
             case READ_WRITE -> {
                 if (existing == null) {
-                    throw new IllegalArgumentException("Queue does not exist: " + file.getParentFile());
+                    throw new IllegalArgumentException("Queue does not exist: " + file.getAbsoluteFile().getParent());
                 }
                 return existing;
             }
             case CREATE -> {
                 if (existing != null) {
-                    throw new IllegalArgumentException("Queue already exists: " + file.getParentFile());
+                    throw new IllegalArgumentException("Queue already exists: " + file.getAbsoluteFile().getParent());
                 }
             }
             case OPEN_OR_CREATE -> {
@@ -271,12 +271,12 @@ enum QueueMetaFile {
                     Integer.toHexString(flags & ~(ALL_FLAGS | CHANGING_FLAGS)) + " in queue meta file: " + file);
         }
         if (!changing && (flags & COMPACTING_FLAG) != 0) {
-            throw new IllegalStateException("Queue " + file.getParentFile() + " is being compacted, or its " +
-                    "compaction was interrupted: complete it with QueueAdmin.compact() or mmap-admin compact");
+            throw new IllegalStateException("Queue '" + file.getAbsoluteFile().getParent() + "' is being compacted, " +
+                    "or its compaction was interrupted: complete it with QueueAdmin.compact() or mmap-admin compact");
         }
         if (!changing && (flags & REPAIRING_FLAG) != 0) {
-            throw new IllegalStateException("Queue " + file.getParentFile() + " is being repaired, or its " +
-                    "repair was interrupted: complete it with QueueAdmin.repair(..) or mmap-admin repair");
+            throw new IllegalStateException("Queue '" + file.getAbsoluteFile().getParent() + "' is being repaired, " +
+                    "or its repair was interrupted: complete it with QueueAdmin.repair(..) or mmap-admin repair");
         }
         return new QueueLayoutConfigImpl(
                 buffer.getInt(HEADER_REGION_SIZE_OFFSET),

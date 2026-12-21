@@ -107,7 +107,7 @@ final class RepairJournal {
      */
     static RepairJournal read(final QueueFiles files, final QueueConfig queueConfig) {
         if (!files.repairJournalFile().isFile()) {
-            throw new IllegalStateException("Repair of queue " + files.queueName() + " cannot be completed, its " +
+            throw new IllegalStateException("Repair of queue '" + files.queueName() + "' cannot be completed, its " +
                     "journal file is missing: " + files.repairJournalFile());
         }
         final MappingConfig config = mappingConfig(files, queueConfig);
@@ -171,7 +171,7 @@ final class RepairJournal {
     }
 
     private static IllegalStateException invalid(final QueueFiles files) {
-        return new IllegalStateException("Invalid repair journal file of queue " + files.queueName() + ": " +
+        return new IllegalStateException("Invalid repair journal file of queue '" + files.queueName() + "': " +
                 files.repairJournalFile());
     }
 

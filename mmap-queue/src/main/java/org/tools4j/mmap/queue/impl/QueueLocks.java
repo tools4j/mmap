@@ -46,7 +46,7 @@ enum QueueLocks {
      * @return the advice to break the locks
      */
     static String breakLocksAdvice(final File directory) {
-        return "if no process on any host uses the queue any more, run 'mmap-admin " + directory +
+        return "if no process on any host uses the queue any more, run 'mmap-admin " + directory.getAbsolutePath() +
                 " break-locks'; see docs/crash-recovery.md";
     }
 
@@ -67,7 +67,7 @@ enum QueueLocks {
         try {
             for (final File file : lockFiles) {
                 if (LockFile.isOpen(file)) {
-                    throw new IllegalStateException("Locks of queue " + files.queueName() + " cannot be broken, " +
+                    throw new IllegalStateException("Locks of queue '" + files.queueName() + "' cannot be broken, " +
                             "as it is in use in this process: " + file);
                 }
             }
@@ -88,7 +88,7 @@ enum QueueLocks {
             files.createLockFiles();
             return locked.toArray(new File[0]);
         } catch (final IOException e) {
-            throw new IllegalStateException("Breaking the locks of queue " + files.queueName() + " failed: " + e, e);
+            throw new IllegalStateException("Breaking the locks of queue '" + files.queueName() + "' failed: " + e, e);
         }
     }
 

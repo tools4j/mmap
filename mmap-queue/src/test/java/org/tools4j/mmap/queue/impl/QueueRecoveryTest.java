@@ -139,7 +139,7 @@ class QueueRecoveryTest {
         }
         assertTerms(dir, 3, 3);
         assertEquals(ENTRIES - 1, durableIndex(dir), "valid entries kept are synced");
-        assertEquals(List.of("Recovered queue queue, as term 2 did not end cleanly: removed no entry, kept 50 " +
+        assertEquals(List.of("Recovered queue 'queue', as term 2 did not end cleanly: removed no entry, kept 50 " +
                 "entries after durable index 49, with recovery mode MANUAL"), warnings);
     }
 
@@ -241,7 +241,7 @@ class QueueRecoveryTest {
         assertEquals(0, exception.invalidEntries());
         assertEquals(Index.NULL, exception.firstInvalidIndex());
         assertEquals(ENTRIES, size(dir));
-        assertEquals(List.of("Queue queue requires recovery, as term 2 did not end cleanly: 50 entries after the " +
+        assertEquals(List.of("Queue 'queue' requires recovery, as term 2 did not end cleanly: 50 entries after the " +
                 "durable index, which cannot be checked without checksums, with durable index 49 and end index 100; " +
                 "inspect and repair it through QueueAdmin"), warnings);
     }
@@ -256,7 +256,7 @@ class QueueRecoveryTest {
         assertEquals(10, size(copy), "invalid entry before the durable index of the original");
         assertEquals(9, durableIndex(copy), "entries kept synced");
         assertTerms(copy, 2, 2);
-        assertEquals(List.of("Recovered queue copy, as it is a copy, made in term 1: removed the 90 entries from " +
+        assertEquals(List.of("Recovered queue 'copy', as it is a copy, made in term 1: removed the 90 entries from " +
                 "index 10, 1 of them invalid, kept 10 entries, to be synced, resetting durable index 99 of the copy, " +
                 "with recovery mode AUTO_TRUNCATE_AT_FIRST_INVALID"), warnings);
         try (final QueueSyncFile syncFile = openSyncFile(copy)) {
@@ -321,12 +321,12 @@ class QueueRecoveryTest {
             }
             assertEquals(Index.NULL, indexReader.lastIndex());
             assertEquals(Poller.PENDING_RECOVERY, poller.poll(HANDLER_NOT_INVOKED), "still pending");
-            assertEquals(List.of("Readers of queue queue wait for a writer to recover it, as term 2 did not end " +
+            assertEquals(List.of("Readers of queue 'queue' wait for a writer to recover it, as term 2 did not end " +
                     "cleanly, and no writer is alive"), warnings);
 
             open(dir, RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID).close();
             assertEquals(2, warnings.size(), warnings.toString());
-            assertTrue(warnings.get(1).startsWith("Recovered queue queue, as term 2"), warnings.get(1));
+            assertTrue(warnings.get(1).startsWith("Recovered queue 'queue', as term 2"), warnings.get(1));
             assertEquals(SyncState.OK, reader.durability().syncState());
             assertEquals(60, pollAll(poller), "recovered entries");
             try (final IterableContext context = iterator.readingFromFirst()) {
@@ -345,7 +345,7 @@ class QueueRecoveryTest {
             writeBootId(dir, otherBoot);
             final IllegalStateException e = assertThrows(IllegalStateException.class,
                     () -> open(dir, RecoveryMode.MANUAL));
-            assertTrue(e.getMessage().startsWith("Queue queue cannot be opened for writing: a writer holds its " +
+            assertTrue(e.getMessage().startsWith("Queue 'queue' cannot be opened for writing: a writer holds its " +
                     "writer lock, but its term 2 was started on another host, or this host before it rebooted (boot " +
                     "ID " + otherBoot + ", this host " + BootIds.current() + ")"), e.getMessage());
             assertTrue(e.getMessage().endsWith("run 'mmap-admin " + dir + " break-locks'; see " +
@@ -355,7 +355,7 @@ class QueueRecoveryTest {
                  final Poller poller = reader.createPoller()) {
                 assertEquals(ENTRIES, pollAll(poller), "reads, a writer being alive");
                 assertEquals(1, warnings.size(), warnings.toString());
-                assertTrue(warnings.get(0).startsWith("Queue queue has a writer alive, but its term 2 was started " +
+                assertTrue(warnings.get(0).startsWith("Queue 'queue' has a writer alive, but its term 2 was started " +
                         "on another host"), warnings.get(0));
             }
         }
@@ -398,7 +398,7 @@ class QueueRecoveryTest {
                  final Poller poller = reader.createPoller()) {
                 assertEquals(ENTRIES, pollAll(poller), "valid entries read without waiting");
             }
-            assertEquals(List.of("Queue queue is not clean, as term 2 did not end cleanly, and its lock files are " +
+            assertEquals(List.of("Queue 'queue' is not clean, as term 2 did not end cleanly, and its lock files are " +
                     "not writable: checked its entries read-only, all 50 from index 50 valid"), warnings);
             RecoveryScanTest.corruptData(dir, config, 60);
             final RecoveryRequiredException exception = assertThrows(RecoveryRequiredException.class,
@@ -474,7 +474,7 @@ class QueueRecoveryTest {
         }
         final IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> open(dir, RecoveryMode.MANUAL));
-        assertEquals("Queue queue cannot be opened for writing, as a sync to disk failed: fix the cause, then " +
+        assertEquals("Queue 'queue' cannot be opened for writing, as a sync to disk failed: fix the cause, then " +
                 "repair it through QueueAdmin", exception.getMessage());
         try (final Queue reader = openReader(dir, OpenMode.READ_ONLY);
              final Poller poller = reader.createPoller()) {
@@ -498,7 +498,7 @@ class QueueRecoveryTest {
             assertThrows(IllegalStateException.class, () -> open(dir, RecoveryMode.MANUAL));
             final IllegalStateException exception = assertThrows(IllegalStateException.class,
                     () -> QueueAdmin.of(dir).repair(RepairStrategy.TRUNCATE_AT_FIRST_INVALID));
-            assertTrue(exception.getMessage().startsWith("Queue queue is open for writing"), exception.getMessage());
+            assertTrue(exception.getMessage().startsWith("Queue 'queue' is open for writing"), exception.getMessage());
         }
     }
 
