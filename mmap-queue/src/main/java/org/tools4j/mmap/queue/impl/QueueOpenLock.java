@@ -79,10 +79,13 @@ final class QueueOpenLock implements AutoCloseable {
             throw new IllegalStateException("Opening queue open lock file " + file + " failed: " + e, e);
         }
         try {
-            if (shared) {
-                lock.lockShared();
-            } else {
-                lock.lock();
+            final boolean locked = shared ? lock.tryLockShared(LockFile.DEFAULT_MAX_WAIT_MILLIS) :
+                    lock.tryLock(LockFile.DEFAULT_MAX_WAIT_MILLIS);
+            if (!locked) {
+                throw new IllegalStateException("Timeout after " + LockFile.DEFAULT_MAX_WAIT_MILLIS + " ms while " +
+                        "waiting for the queue open lock " + file + ": another process holds it while it opens, " +
+                        "creates or changes the queue, or a host that crashed left a stale lock on a network file " +
+                        "system; " + QueueLocks.breakLocksAdvice(file.getParentFile()));
             }
         } catch (final Throwable t) {
             Closeables.closeOnFailure(lock, t);

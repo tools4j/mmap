@@ -71,7 +71,8 @@ import static java.util.Objects.requireNonNull;
 public final class LockFile implements Closeable {
     /** The file ending of lock files */
     public static final String ENDING = ".lck";
-    static final long DEFAULT_MAX_WAIT_MILLIS = 5_000;
+    /** The time {@link #lock()} and {@link #lockShared()} wait for the lock */
+    public static final long DEFAULT_MAX_WAIT_MILLIS = 5_000;
     private static final Idler BACKOFF = Idler.backoff();
 
     /** The guard shared by the handles of the lock file in this JVM */
@@ -105,6 +106,17 @@ public final class LockFile implements Closeable {
         final int dotIndex = name.lastIndexOf('.');
         final String stem = dotIndex < 0 ? name : name.substring(0, dotIndex);
         return new File(file.getParentFile(), stem + ENDING);
+    }
+
+    /**
+     * Returns whether a handle of the lock file is open in this JVM, locked or not.
+     *
+     * @param file the lock file
+     * @return true if a handle is open, false if none is or the file does not exist
+     * @throws IOException if the file cannot be identified
+     */
+    public static boolean isOpen(final File file) throws IOException {
+        return FileGuard.registered(file);
     }
 
     /**
@@ -186,19 +198,52 @@ public final class LockFile implements Closeable {
         return tryLock(true);
     }
 
+    /**
+     * Acquires an exclusive lock, waiting at most the given time, which requires a handle opened for reading and
+     * writing; released with {@link #unlock()}.
+     *
+     * @param maxWaitMillis the maximum time to wait, in milliseconds
+     * @return true if the lock was acquired, and false if it was not available in time
+     * @throws IllegalStateException if acquiring the lock failed, or the thread was interrupted while waiting, keeping
+     *                               its interrupt status
+     */
+    public boolean tryLock(final long maxWaitMillis) {
+        return tryLock(false, maxWaitMillis);
+    }
+
+    /**
+     * Acquires a shared lock, waiting at most the given time; released with {@link #unlock()}.
+     *
+     * @param maxWaitMillis the maximum time to wait, in milliseconds
+     * @return true if the lock was acquired, and false if it was not available in time
+     * @throws IllegalStateException if acquiring the lock failed, or the thread was interrupted while waiting, keeping
+     *                               its interrupt status
+     */
+    public boolean tryLockShared(final long maxWaitMillis) {
+        return tryLock(true, maxWaitMillis);
+    }
+
     private boolean tryLock(final boolean shared) {
         return guard.lock.tryLock(fd, dispatcher, shared);
     }
 
     void lock(final boolean shared, final long maxWaitMillis) {
+        if (!tryLock(shared, maxWaitMillis)) {
+            throw new IllegalStateException("Timeout after " + maxWaitMillis + " ms while waiting for file lock " +
+                    "for " + guard.file + ": another process holds the lock, or a host that crashed left a stale " +
+                    "lock on a network file system");
+        }
+    }
+
+    private boolean tryLock(final boolean shared, final long maxWaitMillis) {
         final long endTime = System.currentTimeMillis() + maxWaitMillis;
         int idleCount = 0;
         while (true) {
             if (tryLock(shared)) {
-                return;
+                return true;
             }
             if (System.currentTimeMillis() >= endTime) {
-                throw new IllegalStateException("Timeout while waiting for file lock for " + guard.file);
+                return false;
             }
             idleCount = BACKOFF.idle(idleCount);
             if (Thread.interrupted()) {

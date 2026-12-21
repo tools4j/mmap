@@ -133,11 +133,13 @@ final class QueueFiles {
     }
 
     /**
-     * Creates the writer and reader lock files unless they exist, while the queue is created holding the open lock.
+     * Creates the open, writer and reader lock files unless they exist, while the queue is created holding the open
+     * lock, or when its locks are broken.
      *
      * @throws IOException if a file cannot be created
      */
     public void createLockFiles() throws IOException {
+        createLockFile(openLockFile);
         createLockFile(writerLockFile);
         createLockFile(readerLockFile);
     }
@@ -230,6 +232,19 @@ final class QueueFiles {
      */
     public static File[] listFiles(final File directory) {
         final File[] files = directory.listFiles((dir, name) -> name.endsWith(FILE_ENDING));
+        return files == null ? new File[0] : files;
+    }
+
+    /**
+     * Returns the lock files of the queue: the open, writer and reader lock files, and the lock files guarding the
+     * growth of the header and payload files.
+     *
+     * @return the lock files, empty if there are none
+     */
+    public File[] listLockFiles() {
+        final String prefix = queueFile.getName() + "_";
+        final File[] files = queueFile.listFiles((dir, name) -> name.startsWith(prefix) &&
+                name.endsWith(LockFile.ENDING));
         return files == null ? new File[0] : files;
     }
 

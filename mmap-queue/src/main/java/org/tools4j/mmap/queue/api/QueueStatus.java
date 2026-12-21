@@ -28,6 +28,7 @@ import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.UUID;
 
 import static java.util.Objects.requireNonNull;
 
@@ -90,9 +91,13 @@ public record QueueStatus(QueueLayoutConfig layout,
      * @param copy         true if the queue is a copy, whose entries are not known to be on disk
      * @param failed       true if a sync to disk failed: writers are refused until the queue is repaired
      * @param clean        true if the last term ended cleanly, so that the queue needs no recovery
+     * @param bootId       the boot ID of the host that started the term, which changes with every boot; null if
+     *                     unknown or no term was started
+     * @param thisBoot     true if the term was started on this host since it booted, false if on another host,
+     *                     before a reboot, or unknown
      */
     public record SyncStatus(long term, long closedTerm, long durableIndex, boolean copy, boolean failed,
-                             boolean clean) {}
+                             boolean clean, UUID bootId, boolean thisBoot) {}
 
     /**
      * The findings of the entries after the durable index, all entries of a copy, as a repair finds them.

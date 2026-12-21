@@ -83,7 +83,7 @@ class QueueFilesTest {
     }
 
     @Test
-    void createLockFilesCreatesWriterAndReaderLockFilesUnlessTheyExist() throws IOException {
+    void createLockFilesCreatesOpenWriterAndReaderLockFilesUnlessTheyExist() throws IOException {
         final File dir = tempDir.resolve("queue").toFile();
         assertTrue(dir.mkdir());
         final QueueFiles files = new QueueFiles(dir);
@@ -93,8 +93,8 @@ class QueueFilesTest {
         files.createLockFiles();
         files.createLockFiles();
 
-        assertEquals(Set.of(files.writerLockFile().getName(), files.readerLockFile().getName()),
-                names(dir.listFiles()));
+        assertEquals(Set.of(files.openLockFile().getName(), files.writerLockFile().getName(),
+                files.readerLockFile().getName()), names(dir.listFiles()));
         assertEquals(writerLockFileKey, fileKey(files.writerLockFile()), "existing file kept");
         assertEquals(0, files.readerLockFile().length());
     }

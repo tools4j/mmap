@@ -25,6 +25,7 @@ package org.tools4j.mmap.queue.impl;
 
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.internal.BootIds;
 import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
@@ -44,6 +45,7 @@ import org.tools4j.mmap.queue.config.SyncMode;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.UUID;
 
 import static org.tools4j.mmap.queue.impl.Headers.NULL_HEADER;
 import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.headerMappingConfig;
@@ -98,6 +100,7 @@ enum QueueRecovery {
                         "sync to disk failed: fix the cause, then repair it through QueueAdmin");
             }
             if (!first) {
+                requireSameHost(files, syncFile);
                 return Index.NULL;
             }
             releaseAppenderIds(files, config, source, errorListener);
@@ -163,7 +166,16 @@ enum QueueRecovery {
                 return NO_TERM;
             }
             return switch (writerState(files)) {
-                case ALIVE -> NO_TERM;
+                case ALIVE -> {
+                    final UUID bootId = syncFile.bootId();
+                    if (otherBoot(bootId)) {
+                        errorListener.onWarning(source, "Queue " + files.queueName() + " has a writer alive, but its " +
+                                "term " + syncFile.term() + " was started on " + otherBootDescription(bootId) +
+                                ": a writer of another host, which is not supported, or a stale lock of a host that " +
+                                "crashed on a network file system; " + QueueLocks.breakLocksAdvice(files.directory()));
+                    }
+                    yield NO_TERM;
+                }
                 case UNKNOWN -> {
                     final RecoveryScan.Result scan = checkEntries(files, config, syncFile, fileId, source,
                             errorListener);
@@ -179,6 +191,34 @@ enum QueueRecovery {
                 }
             };
         }
+    }
+
+    /**
+     * Requires the term of the writers alive to be started on this host since it booted, as writers of several hosts
+     * are not supported: memory-mapped files are not coherent across hosts. Passes if the boot ID of either is unknown.
+     *
+     * @throws IllegalStateException if the term was started on another host or before a reboot
+     */
+    private static void requireSameHost(final QueueFiles files, final QueueSyncFile syncFile) {
+        final UUID bootId = syncFile.bootId();
+        if (otherBoot(bootId)) {
+            throw new IllegalStateException("Queue " + files.queueName() + " cannot be opened for writing: a writer " +
+                    "holds its writer lock, but its term " + syncFile.term() + " was started on " +
+                    otherBootDescription(bootId) + ": a writer of another host, which is not supported, as " +
+                    "memory-mapped files are not coherent across hosts, or a stale lock of a host that crashed on a " +
+                    "network file system; " + QueueLocks.breakLocksAdvice(files.directory()));
+        }
+    }
+
+    /** Returns whether the boot ID is known and differs from this host's, if known */
+    private static boolean otherBoot(final UUID bootId) {
+        final UUID current = BootIds.current();
+        return bootId != null && current != null && !bootId.equals(current);
+    }
+
+    private static String otherBootDescription(final UUID bootId) {
+        return "another host, or this host before it rebooted (boot ID " + bootId + ", this host " +
+                BootIds.current() + ")";
     }
 
     /**

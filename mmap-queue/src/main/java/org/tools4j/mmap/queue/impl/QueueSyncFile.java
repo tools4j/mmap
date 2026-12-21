@@ -28,6 +28,7 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.core.internal.BootIds;
 import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FixedMapping;
@@ -44,6 +45,7 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
+import java.util.UUID;
 
 import static java.util.Objects.requireNonNull;
 
@@ -62,7 +64,9 @@ import static java.util.Objects.requireNonNull;
  *         32     8  file ID of the sync file, see {@link FileChannels#fileId(FileChannel)}, written when the file is
  *                   created and with every new term, so that it differs in a copy of the file
  *         40     4  flags: bit 0 failed, set when a sync fails, cleared only by a repair; other bits zero
- *         44    20  reserved, zero
+ *         44     4  reserved, zero
+ *         48    16  boot ID of the host whose first writer started the term, see {@link BootIds}, most significant
+ *                   bits first, written with every new term; zero if unknown or no term was started
  *         64     8  visible durable index + 1, zero if nothing is durable; written after the file is synced
  *         72    56  reserved, zero
  * </pre>
@@ -84,6 +88,7 @@ final class QueueSyncFile implements Closeable {
     private static final int CLOSED_TERM_OFFSET = 24;
     private static final int FILE_ID_OFFSET = 32;
     private static final int FLAGS_OFFSET = 40;
+    private static final int BOOT_ID_OFFSET = 48;
     private static final int VISIBLE_INDEX_OFFSET = 64;
     private static final int FAILED_FLAG = 1;
 
@@ -226,10 +231,23 @@ final class QueueSyncFile implements Closeable {
     }
 
     /**
-     * Starts a new term: stores the file ID, then the incremented term with release semantics, so that a reader seeing
-     * the new term also sees the file ID; to be invoked by the first writer to open, holding the open lock
-     * exclusively, after any recovery, and followed by {@linkplain #sync() syncing} the sync file before any entry is
-     * appended.
+     * Returns the boot ID of the host whose first writer started the term. Allocates the ID, once per call, invoked
+     * when a writer or reader opens.
+     *
+     * @return the boot ID, null if unknown
+     */
+    UUID bootId() {
+        final long mostSignificantBits = buffer.getLongAcquire(BOOT_ID_OFFSET);
+        final long leastSignificantBits = buffer.getLongAcquire(BOOT_ID_OFFSET + Long.BYTES);
+        return mostSignificantBits == 0 && leastSignificantBits == 0 ? null :
+                new UUID(mostSignificantBits, leastSignificantBits);
+    }
+
+    /**
+     * Starts a new term: stores the file ID and the boot ID of this host, then the incremented term with release
+     * semantics, so that a reader seeing the new term also sees both IDs; to be invoked by the first writer to open,
+     * holding the open lock exclusively, after any recovery, and followed by {@linkplain #sync() syncing} the sync file
+     * before any entry is appended.
      *
      * @param fileId the ID of the sync file, see {@link FileChannels#fileId(FileChannel)}
      * @return the new term
@@ -238,7 +256,10 @@ final class QueueSyncFile implements Closeable {
     long startTerm(final long fileId) {
         final MutableMemoryBuffer writable = writableBuffer();
         final long term = writable.getLong(TERM_OFFSET) + 1;
+        final UUID bootId = BootIds.current();
         writable.putLong(FILE_ID_OFFSET, fileId);
+        writable.putLong(BOOT_ID_OFFSET, bootId == null ? 0 : bootId.getMostSignificantBits());
+        writable.putLong(BOOT_ID_OFFSET + Long.BYTES, bootId == null ? 0 : bootId.getLeastSignificantBits());
         writable.putLongRelease(TERM_OFFSET, term);
         return term;
     }

@@ -100,11 +100,27 @@ class LockFileTest {
         try {
             final IllegalStateException e = assertThrows(IllegalStateException.class,
                     () -> lock2.lock(false, SHORT_WAIT_MILLIS));
-            assertTrue(e.getMessage().startsWith("Timeout while waiting for file lock"), e.getMessage());
+            assertTrue(e.getMessage().startsWith("Timeout after " + SHORT_WAIT_MILLIS + " ms while waiting for " +
+                    "file lock"), e.getMessage());
             assertThrows(IllegalStateException.class, () -> lock2.lock(true, SHORT_WAIT_MILLIS));
+            assertFalse(lock2.tryLock(SHORT_WAIT_MILLIS));
+            assertFalse(lock2.tryLockShared(SHORT_WAIT_MILLIS));
         } finally {
             lock1.unlock();
         }
+        assertTrue(lock2.tryLockShared(SHORT_WAIT_MILLIS));
+        lock2.unlock();
+    }
+
+    @Test
+    void isOpenWhileAHandleIsOpenInThisJvm() throws IOException {
+        assertTrue(LockFile.isOpen(lockFile));
+        assertFalse(LockFile.isOpen(newLockFile), "missing");
+        try (final LockFile lock = LockFile.openReadWrite(newLockFile)) {
+            assertTrue(LockFile.isOpen(newLockFile));
+            assertFalse(lock.isClosed());
+        }
+        assertFalse(LockFile.isOpen(newLockFile), "closed");
     }
 
     @Test

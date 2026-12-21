@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.internal.BootIds;
 import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
@@ -45,6 +46,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -114,6 +116,7 @@ class QueueSyncFileTest {
         final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
         expected.putLong(0, 6).putLong(8, 2).putLong(16, 1).putLong(24, 1).putLong(32, fileId(syncFile("queue")))
                 .putInt(40, 1).putLong(64, 6);
+        putBootId(expected);
         assertArrayEquals(expected.array(), Files.readAllBytes(syncFile("queue").toPath()), "file format");
     }
 
@@ -145,6 +148,7 @@ class QueueSyncFileTest {
         }
         final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
         expected.putLong(16, 3).putLong(24, 2).putLong(32, fileId);
+        putBootId(expected);
         assertArrayEquals(expected.array(), Files.readAllBytes(syncFile("queue").toPath()), "file format");
     }
 
@@ -214,6 +218,15 @@ class QueueSyncFileTest {
         final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
         expected.putLong(0, 1).putLong(8, 1).putLong(16, 1).putLong(24, 1).putLong(32, fileId(file))
                 .putLong(64, 1);
+        putBootId(expected);
         assertArrayEquals(expected.array(), Files.readAllBytes(file.toPath()), file.getName());
+    }
+
+    /** Puts the boot ID of this host, written with the term */
+    private static void putBootId(final ByteBuffer expected) {
+        final UUID bootId = BootIds.current();
+        if (bootId != null) {
+            expected.putLong(48, bootId.getMostSignificantBits()).putLong(56, bootId.getLeastSignificantBits());
+        }
     }
 }

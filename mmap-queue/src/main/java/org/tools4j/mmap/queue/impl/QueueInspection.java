@@ -23,6 +23,7 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.core.internal.BootIds;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.queue.api.EntryFinding;
 import org.tools4j.mmap.queue.api.EntryInspector;
@@ -42,6 +43,7 @@ import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.UUID;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.queue.impl.Headers.NULL_HEADER;
@@ -90,9 +92,10 @@ enum QueueInspection {
             try (final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_ONLY,
                     config.lifecycleListener(), config.errorListener())) {
                 final long fileId = syncFile.idOfFile();
+                final UUID bootId = syncFile.bootId();
                 final SyncStatus syncStatus = new SyncStatus(syncFile.term(), syncFile.closedTerm(),
                         syncFile.persistedIndex(), syncFile.fileId() != fileId, syncFile.failed(),
-                        syncFile.clean(fileId));
+                        syncFile.clean(fileId), bootId, bootId != null && bootId.equals(BootIds.current()));
                 final long fromIndex = QueueRecovery.trustedDurableIndex(syncFile, fileId) + 1;
                 final boolean checksums = config.checksumMode() == ChecksumMode.ON;
                 if (writerState == WriterState.ALIVE) {

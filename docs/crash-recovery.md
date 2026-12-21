@@ -11,6 +11,8 @@ Contents:
 * [Repair](#repair)
   * [Interrupted repairs](#interrupted-repairs)
   * [After a failed sync](#after-a-failed-sync)
+* [Network file systems](#network-file-systems)
+  * [Stale locks](#stale-locks)
 * [Why it is safe](#why-it-is-safe)
 
 ## Introduction
@@ -55,6 +57,7 @@ The sync file of the queue (`<name>_sync.mmq`) holds the state that recovery rel
 | term | the first writer, when it opens, after any recovery | the current period of writing: first open to last close |
 | closed term | the last writer, when it closes with all entries durable | the last term that ended cleanly |
 | file ID | the creator of the queue, and the first writer with the term | ID of the sync file: inode (Linux, macOS), file index (Windows) |
+| boot ID | the first writer with the term | the host and boot that started the term, see [Network file systems](#network-file-systems) |
 
 The queue is **clean** if the closed term equals the term and the file ID is that of the sync file: no writer has
 opened since the last clean close, the queue is not a copy, and there are no entries after the durable index. A new
@@ -243,6 +246,45 @@ after the durable index, and of their headers, once more, with an atomic write o
 page dirty, before syncing them. If the page cache still holds the entries, they now reach the disk; if they were
 evicted and read back from disk, the repair checked them as they are on disk; and if the disk still fails, the sync
 fails again, and so does the repair.
+
+## Network file systems
+Use a queue on a local file system. On a network file system, such as NFS or SMB, use it from one host only:
+memory-mapped files are not coherent across hosts, as each host has its own page cache, so a reader on another host
+may see entries late, partly, or out of order, and writers of two hosts corrupt the queue. Opening a queue on a known
+network file system warns of this. On Windows, a network drive reports the file system of the server, so that it is
+not detected.
+
+Each term stores the boot ID of the host whose first writer started it: on Linux the kernel's boot ID, shared by the
+containers of a kernel, on macOS the boot session UUID, and on Windows a UUID made of the machine GUID and the boot
+count. A writer that would join a writer alive refuses to open if the term was started on another host, or on this
+host before it rebooted, and a reader warns of it: either a writer of another host is alive, which is not supported,
+or the writer lock is stale. The boot ID is no liveness check, the writer lock still decides whether a writer is
+alive; and the check is skipped if a boot ID is unknown.
+
+### Stale locks
+A process releases its locks when it ends, also when it crashes, but a host that crashes, or loses its connection,
+may leave its locks on the file server until the server times them out: with NFSv4 when the client's lease expires,
+about 90 seconds; with NFSv3 (the lock manager) only once the client reboots or the server clears its locks; with SMB
+when the session times out, or later for durable handles. Until then, queue instances of other hosts fail to open,
+after waiting for the open lock, or refuse to join a writer of another host, with a message naming the cause.
+
+The gentlest ways out first:
+1. Wait until the server times out the locks, for instance the NFSv4 lease.
+2. Clear the locks of the crashed host on the server, for instance with `clear_locks` (NFSv3 on Linux) or by closing
+   its open files (SMB).
+3. Break the locks: `mmap-admin <dir> break-locks`, or `QueueAdmin.breakLocks()`.
+
+**Only break the locks if no process on any host uses the queue any more.** The locks exclude writers from each other
+and from admin changes, and a process holding a lock looks the same as a stale lock. Breaking the locks tries each
+lock file of the queue, to list the locked ones, then deletes them all and creates the open, writer and reader lock
+files anew, so that locks held on the deleted files no longer exclude anyone. It does not recover the queue: the next
+writer to open recovers it as defined by its recovery mode, and releases the appender IDs of the crashed host. If
+the server refuses to delete a lock file, for instance as it keeps it open for a durable handle, close it on the
+server. Deleting all `<name>_*.lck` files of the queue by hand does the same, as long as no process uses the queue.
+
+A stale writer lock held shared, without the boot ID check, would let the next writer join instead of recovering the
+queue: its syncer would then move the durable index past the possibly torn entries of the crashed host, so that no
+later recovery ever checks them.
 
 ## Why it is safe
 * Writers open and close with the open lock held exclusively, and readers open with it held shared, so nobody
