@@ -102,7 +102,7 @@ public class BufferAccessBenchmark {
     public void setup() {
         backend.select();
         buffer = memory == BenchMemory.DIRECT ? MemoryBuffers.allocateDirect(CAPACITY) :
-                MemoryBuffers.allocate(CAPACITY);
+                MemoryBuffers.allocateHeap(CAPACITY);
         backend.check();
     }
 
@@ -306,7 +306,7 @@ public class BufferAccessBenchmark {
     @Benchmark
     public MutableMemoryBuffer grow() {
         final MutableMemoryBuffer expandable = memory == BenchMemory.DIRECT ? MemoryBuffers.expandableDirect(CAPACITY) :
-                MemoryBuffers.expandable(CAPACITY);
+                MemoryBuffers.expandableHeap(CAPACITY);
         expandable.ensureCapacity(GROWN_CAPACITY);
         return expandable;
     }

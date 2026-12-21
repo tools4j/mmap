@@ -70,7 +70,7 @@ public class RangeChecksumBenchmark {
     public void setup() {
         final byte[] bytes = new byte[length];
         new SplittableRandom(42).nextBytes(bytes);
-        heap = MemoryBuffers.allocate(length);
+        heap = MemoryBuffers.allocateHeap(length);
         direct = MemoryBuffers.allocateDirect(length);
         heap.putBytes(0, bytes);
         direct.putBytes(0, bytes);

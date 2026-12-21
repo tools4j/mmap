@@ -36,7 +36,7 @@ import java.nio.ByteBuffer;
  *         <th scope="col">Ordered access and atomics</th></tr>
  *     </thead>
  *     <tbody>
- *     <tr><th scope="row">{@link #allocate(int) allocate(..)}</th><td>new {@code long[]}</td>
+ *     <tr><th scope="row">{@link #allocateHeap(int) allocateHeap(..)}</th><td>new {@code long[]}</td>
  *         <td>{@link MemoryBinding#FIXED FIXED}</td><td>yes</td></tr>
  *     <tr><th scope="row">{@link #allocateDirect(int) allocateDirect(..)}</th><td>new direct memory, aligned</td>
  *         <td>{@code FIXED}</td><td>yes</td></tr>
@@ -46,7 +46,7 @@ import java.nio.ByteBuffer;
  *         <td>{@code FIXED}</td><td>single bytes only</td></tr>
  *     <tr><th scope="row">{@link #wrap(ByteBuffer) wrap(ByteBuffer, ..)}</th><td>existing byte buffer</td>
  *         <td>{@code FIXED}</td><td>direct: where aligned; heap: single bytes only</td></tr>
- *     <tr><th scope="row">{@link #expandable(int) expandable(..)}</th><td>new {@code long[]}, growing</td>
+ *     <tr><th scope="row">{@link #expandableHeap(int) expandableHeap(..)}</th><td>new {@code long[]}, growing</td>
  *         <td>{@link MemoryBinding#EXPANDABLE EXPANDABLE}</td><td>yes</td></tr>
  *     <tr><th scope="row">{@link #expandableDirect(int) expandableDirect(..)}</th>
  *         <td>new direct memory, aligned, growing</td><td>{@code EXPANDABLE}</td><td>yes</td></tr>
@@ -93,13 +93,13 @@ public enum MemoryBuffers {
      * @param capacity the capacity in bytes, rounded up to a multiple of 8 for the array, but not for the buffer
      * @return the buffer, zeroed
      */
-    public static MutableMemoryBuffer allocate(final int capacity) {
-        return MemoryBufferImpl.allocate(capacity);
+    public static MutableMemoryBuffer allocateHeap(final int capacity) {
+        return MemoryBufferImpl.allocateHeap(capacity);
     }
 
     /**
      * Returns a new {@linkplain MemoryBinding#FIXED fixed} heap buffer over an existing {@code long[]}, sharing it
-     * without copying, which supports ordered access and atomic operations like an {@linkplain #allocate(int)
+     * without copying, which supports ordered access and atomic operations like an {@linkplain #allocateHeap(int)
      * allocated} heap buffer.
      * <p>
      * Unlike wrapping a flyweight, this allocates: the buffer, and for some memory access mechanisms its view of the
@@ -116,7 +116,7 @@ public enum MemoryBuffers {
     /**
      * Returns a new {@linkplain MemoryBinding#FIXED fixed} heap buffer over a range of elements of an existing
      * {@code long[]}, sharing it without copying, which supports ordered access and atomic operations like an
-     * {@linkplain #allocate(int) allocated} heap buffer. Index 0 of the buffer is the first byte of element
+     * {@linkplain #allocateHeap(int) allocated} heap buffer. Index 0 of the buffer is the first byte of element
      * {@code offset}, and the capacity is 8 bytes per element.
      * <p>
      * Unlike wrapping a flyweight, this allocates: the buffer, and for some memory access mechanisms its view of the
@@ -138,7 +138,7 @@ public enum MemoryBuffers {
      * Returns a new {@linkplain MemoryBinding#FIXED fixed} heap buffer over an existing {@code byte[]}, sharing it
      * without copying. Ordered access and atomic operations on values of more than one byte throw
      * {@link UnsupportedOperationException}, since the elements of a {@code byte[]} have no guaranteed alignment; for
-     * them, use {@link #wrap(long[])} or {@link #allocate(int)}.
+     * them, use {@link #wrap(long[])} or {@link #allocateHeap(int)}.
      * <p>
      * Unlike wrapping a flyweight, this allocates the buffer. To access ranges of the array without allocating, wrap
      * a {@link #flyweight()} around it.
@@ -253,8 +253,8 @@ public enum MemoryBuffers {
      * @param initialCapacity the initial capacity in bytes
      * @return the buffer, zeroed
      */
-    public static MutableMemoryBuffer expandable(final int initialCapacity) {
-        return MemoryBufferImpl.expandable(initialCapacity);
+    public static MutableMemoryBuffer expandableHeap(final int initialCapacity) {
+        return MemoryBufferImpl.expandableHeap(initialCapacity);
     }
 
     /**

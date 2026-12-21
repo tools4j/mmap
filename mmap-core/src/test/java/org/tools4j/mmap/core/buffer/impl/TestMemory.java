@@ -38,7 +38,7 @@ import java.util.function.IntFunction;
  * with a given capacity, a multiple of 8.
  */
 enum TestMemory {
-    HEAP(true, false, MemoryBuffers::allocate),
+    HEAP(true, false, MemoryBuffers::allocateHeap),
     DIRECT(true, false, MemoryBuffers::allocateDirect),
     LONG_ARRAY_RANGE(true, false, capacity -> MemoryBuffers.wrap(new long[capacity / 8 + 2], 1, capacity / 8)),
     BYTE_ARRAY_RANGE(false, false, capacity -> flyweight(buffer -> buffer.wrap(new byte[capacity + 5], 3, capacity))),
@@ -50,9 +50,9 @@ enum TestMemory {
         final MutableMemoryBuffer memory = keepAlive(MemoryBuffers.allocateDirect(capacity));
         return flyweight(buffer -> buffer.wrap(memory.address(), capacity));
     }),
-    HEAP_RANGE(true, false, capacity -> flyweight(buffer -> buffer.wrap(MemoryBuffers.allocate(capacity + 16), 8,
+    HEAP_RANGE(true, false, capacity -> flyweight(buffer -> buffer.wrap(MemoryBuffers.allocateHeap(capacity + 16), 8,
             capacity))),
-    EXPANDABLE(true, true, MemoryBuffers::expandable),
+    EXPANDABLE(true, true, MemoryBuffers::expandableHeap),
     EXPANDABLE_DIRECT(true, true, MemoryBuffers::expandableDirect);
 
     private static final List<Object> KEEP_ALIVE = new ArrayList<>();

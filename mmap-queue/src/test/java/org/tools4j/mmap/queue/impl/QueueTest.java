@@ -312,7 +312,7 @@ class QueueTest {
 
     /** Appends the string with a length prefix */
     private static long append(final Appender appender, final String string) {
-        final MutableMemoryBuffer buffer = MemoryBuffers.expandable(Integer.BYTES);
+        final MutableMemoryBuffer buffer = MemoryBuffers.expandableHeap(Integer.BYTES);
         final int len = buffer.putTextUtf8(Integer.BYTES, string);
         buffer.putInt(0, len);
         return appender.append(buffer, 0, Integer.BYTES + len);

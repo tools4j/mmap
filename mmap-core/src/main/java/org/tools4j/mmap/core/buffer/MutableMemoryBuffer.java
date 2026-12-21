@@ -30,7 +30,7 @@ import java.nio.ByteOrder;
  * Read and write access to a range of bytes in direct or heap memory, with the byte order, alignment and bounds rules
  * described in {@link MemoryBuffer}; ordered writes and atomic operations follow the rules of ordered access.
  * <p>
- * Expandable buffers ({@link MemoryBuffers#expandable(int)}, {@link MemoryBuffers#expandableDirect(int)}) grow on
+ * Expandable buffers ({@link MemoryBuffers#expandableHeap(int)}, {@link MemoryBuffers#expandableDirect(int)}) grow on
  * writes beyond their capacity instead of throwing, or in advance with {@link #ensureCapacity(int)}; reads beyond the
  * capacity throw as for any buffer.
  * <p>

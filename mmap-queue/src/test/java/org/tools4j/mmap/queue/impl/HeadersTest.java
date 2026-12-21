@@ -268,7 +268,7 @@ public class HeadersTest {
     public void binarySearchLastIndexEndsAtMaxIndexIfAllHeadersArePresent() {
         //not reachable with a real header file, but probing must neither exceed Index.MAX nor loop forever
         final DynamicMapping header = mock(DynamicMapping.class);
-        final MutableMemoryBuffer buffer = MemoryBuffers.allocate(Headers.HEADER_LENGTH);
+        final MutableMemoryBuffer buffer = MemoryBuffers.allocateHeap(Headers.HEADER_LENGTH);
         buffer.putLong(0, Headers.header(0, 0));
         when(header.moveToExisting(anyLong(), eq(Headers.HEADER_LENGTH))).thenReturn(true);
         when(header.buffer()).thenReturn(buffer);
@@ -301,7 +301,7 @@ public class HeadersTest {
         //regions beyond the last header are not mapped, as they do not exist
         final long lastIndex = 1000;
         final DynamicMapping header = mock(DynamicMapping.class);
-        final MutableMemoryBuffer buffer = MemoryBuffers.allocate(Headers.HEADER_LENGTH);
+        final MutableMemoryBuffer buffer = MemoryBuffers.allocateHeap(Headers.HEADER_LENGTH);
         buffer.putLong(0, Headers.header(0, 0));
         when(header.moveToExisting(anyLong(), eq(Headers.HEADER_LENGTH))).thenAnswer(invocation ->
                 Headers.indexForHeaderPosition(invocation.getArgument(0)) <= lastIndex);
@@ -314,7 +314,7 @@ public class HeadersTest {
     /** Header mapping with non-empty headers for indices up to and including lastIndex */
     private static DynamicMapping headersUpToIndex(final long lastIndex) {
         final DynamicMapping header = mock(DynamicMapping.class);
-        final MutableMemoryBuffer buffer = MemoryBuffers.allocate(Headers.HEADER_LENGTH);
+        final MutableMemoryBuffer buffer = MemoryBuffers.allocateHeap(Headers.HEADER_LENGTH);
         when(header.moveToExisting(anyLong(), eq(Headers.HEADER_LENGTH))).thenAnswer(invocation -> {
             final long index = Headers.indexForHeaderPosition(invocation.getArgument(0));
             buffer.putLong(0, index <= lastIndex ? Headers.header(0, 0) : Headers.NULL_HEADER);
