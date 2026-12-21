@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.queue.api;
+package org.tools4j.mmap.queue.admin;
 
 /**
  * How {@link QueueAdmin#repair(RepairStrategy)} repairs a queue: which entries it removes after the durable index, the

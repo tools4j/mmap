@@ -21,21 +21,33 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.queue.api;
+package org.tools4j.mmap.queue.admin;
 
 /**
- * What the repair of a queue does with an entry, as a {@link RepairDecider} decides it.
+ * What the repair of a queue found for an entry it passes to a {@link RepairDecider}: why the entry is invalid, or
+ * that it cannot be checked.
  */
-public enum RepairDecision {
+public enum EntryFinding {
+    /** The header of the entry is missing while the header of a later entry is not: there is no entry to keep */
+    GAP,
+    /** The payload of the entry is missing, its file missing or ending before it, for instance in a copy */
+    MISSING_PAYLOAD,
+    /** The data length stored with the entry is invalid, as in a torn payload */
+    INVALID_LENGTH,
+    /** The checksum stored with the entry differs from the one computed: its data, or its length, may be torn */
+    CHECKSUM,
     /**
-     * Keeps the entry; after a failed checksum, stores the checksum computed, so that the entry is valid. Only for
-     * entries with data, see {@link EntryFinding#keepable()}.
+     * The entry follows the durable index of a queue that syncs but has no checksums, so that a torn payload with a
+     * valid length cannot be detected: whether it is valid is up to the decider.
      */
-    KEEP,
-    /** Removes the entry, or the gap; the entries after it move down by one index */
-    REMOVE,
-    /** Removes the entry, or the gap, and all entries after it, without passing them to the decider */
-    TRUNCATE,
-    /** Ends the repair without changing the queue */
-    ABORT
+    UNCHECKED;
+
+    /**
+     * Returns whether the entry can be kept, which needs its data: true for {@link #CHECKSUM} and {@link #UNCHECKED}.
+     *
+     * @return true if the entry has data that can be kept
+     */
+    public boolean keepable() {
+        return this == CHECKSUM || this == UNCHECKED;
+    }
 }

@@ -21,8 +21,12 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.queue.api;
+package org.tools4j.mmap.queue.admin;
 
+import org.tools4j.mmap.queue.api.Entry;
+import org.tools4j.mmap.queue.api.EntryHeader;
+import org.tools4j.mmap.queue.api.Queue;
+import org.tools4j.mmap.queue.api.RecoveryRequiredException;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.impl.QueueAdminImpl;
 

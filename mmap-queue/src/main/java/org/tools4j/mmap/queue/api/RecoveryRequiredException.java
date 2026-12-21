@@ -23,6 +23,8 @@
  */
 package org.tools4j.mmap.queue.api;
 
+import org.tools4j.mmap.queue.admin.QueueAdmin;
+
 import java.io.Serial;
 
 /**

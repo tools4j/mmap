@@ -21,8 +21,9 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.queue.api;
+package org.tools4j.mmap.queue.admin;
 
+import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
 import java.util.Collections;
@@ -54,6 +55,11 @@ public record QueueStatus(QueueLayoutConfig layout,
                           long endIndex,
                           Findings findings) {
 
+    /**
+     * Creates a queue status.
+     *
+     * @throws NullPointerException if the layout, interrupted change, writer state or appender IDs are null
+     */
     public QueueStatus {
         requireNonNull(layout);
         requireNonNull(interruptedChange);
@@ -112,6 +118,9 @@ public record QueueStatus(QueueLayoutConfig layout,
     public record Findings(long fromIndex, long endIndex, Map<EntryFinding, Long> counts, long firstInvalidIndex,
                            boolean checksums) {
 
+        /**
+         * Creates findings, copying the counts.
+         */
         public Findings {
             final Map<EntryFinding, Long> copy = new EnumMap<>(EntryFinding.class);
             copy.putAll(counts);

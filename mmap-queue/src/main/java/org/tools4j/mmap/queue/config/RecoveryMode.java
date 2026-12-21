@@ -51,7 +51,7 @@ public enum RecoveryMode {
     /**
      * Keeps all entries if all are valid, and otherwise fails to open the queue with a
      * {@link org.tools4j.mmap.queue.api.RecoveryRequiredException RecoveryRequiredException}, changing nothing, so
-     * that the queue can be inspected and repaired through {@link org.tools4j.mmap.queue.api.QueueAdmin QueueAdmin};
+     * that the queue can be inspected and repaired through {@link org.tools4j.mmap.queue.admin.QueueAdmin QueueAdmin};
      * without checksums, it fails if there are any entries after the durable index; the default, as removing entries
      * is a decision for the application.
      */

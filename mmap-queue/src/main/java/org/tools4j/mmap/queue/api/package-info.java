@@ -23,6 +23,7 @@
  */
 /**
  * Public API for an off-heap, memory-mapped queue: {@code Appender}, {@code Poller}, {@code EntryReader},
- * {@code EntryIterator} and {@code IndexReader}.
+ * {@code EntryIterator} and {@code IndexReader}. The administration of a queue is in
+ * {@link org.tools4j.mmap.queue.admin}.
  */
 package org.tools4j.mmap.queue.api;

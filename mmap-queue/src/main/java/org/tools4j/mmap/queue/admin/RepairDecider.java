@@ -21,33 +21,26 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.queue.api;
+package org.tools4j.mmap.queue.admin;
+
+import org.tools4j.mmap.queue.api.Entry;
 
 /**
- * What the repair of a queue found for an entry it passes to a {@link RepairDecider}: why the entry is invalid, or
- * that it cannot be checked.
+ * Decides what {@link QueueAdmin#repair(RepairDecider)} does with an entry it found invalid, or could not check, for
+ * instance by asking the user, or by validating the data as the application defines it, which also works for queues
+ * without checksums. The repair passes the entries to the decider in index order, and changes the queue only once
+ * all are decided, so that the decider may take its time, and the queue is unchanged if it aborts or throws.
  */
-public enum EntryFinding {
-    /** The header of the entry is missing while the header of a later entry is not: there is no entry to keep */
-    GAP,
-    /** The payload of the entry is missing, its file missing or ending before it, for instance in a copy */
-    MISSING_PAYLOAD,
-    /** The data length stored with the entry is invalid, as in a torn payload */
-    INVALID_LENGTH,
-    /** The checksum stored with the entry differs from the one computed: its data, or its length, may be torn */
-    CHECKSUM,
+@FunctionalInterface
+public interface RepairDecider {
     /**
-     * The entry follows the durable index of a queue that syncs but has no checksums, so that a torn payload with a
-     * valid length cannot be detected: whether it is valid is up to the decider.
-     */
-    UNCHECKED;
-
-    /**
-     * Returns whether the entry can be kept, which needs its data: true for {@link #CHECKSUM} and {@link #UNCHECKED}.
+     * Returns what to do with the entry.
      *
-     * @return true if the entry has data that can be kept
+     * @param index   the index of the entry
+     * @param finding why the entry is invalid, or that it cannot be checked
+     * @param entry   the entry, valid only during the call, if its data is readable, that is if the finding is
+     *                {@linkplain EntryFinding#keepable() keepable}, null otherwise
+     * @return the decision, {@link RepairDecision#KEEP KEEP} only for a keepable finding
      */
-    public boolean keepable() {
-        return this == CHECKSUM || this == UNCHECKED;
-    }
+    RepairDecision decide(long index, EntryFinding finding, Entry entry);
 }
