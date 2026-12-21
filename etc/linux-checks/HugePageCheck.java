@@ -219,10 +219,10 @@ public enum HugePageCheck {
 
     private static String fallocateHuge(final Path file, final long hugePageSize) throws Throwable {
         final long before = freeHugePages();
-        final String result = Native.fallocateResult(file, 2 * hugePageSize);
+        final String result = Native.fallocateKeeping(file, 2 * hugePageSize);
         final long after = freeHugePages();
         Files.deleteIfExists(file);
-        return result + ": " + before + " → " + after;
+        return result + ": " + before + " → " + after + ", " + freeHugePages() + " after deleting the file";
     }
 
     //--- populate and touch ---
@@ -684,12 +684,20 @@ public enum HugePageCheck {
         }
 
         static String fallocateResult(final Path file, final long length) throws Throwable {
+            try {
+                return fallocateKeeping(file, length);
+            } finally {
+                Files.deleteIfExists(file);
+            }
+        }
+
+        /** Allocates the file's space, keeping the file, so that its huge pages can be counted */
+        static String fallocateKeeping(final Path file, final long length) throws Throwable {
             final int fd = open(file, O_RDWR | O_CREAT);
             try {
                 return (int) FALLOCATE.invoke(STATE, fd, 0, 0L, length) == 0 ? "ok" : result(errno());
             } finally {
                 close(fd);
-                Files.deleteIfExists(file);
             }
         }
 
