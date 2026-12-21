@@ -21,24 +21,8 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.queue.api;
-
 /**
- * Decides what {@link QueueAdmin#repair(RepairDecider)} does with an entry it found invalid, or could not check, for
- * instance by asking the user, or by validating the data as the application defines it, which also works for queues
- * without checksums. The repair passes the entries to the decider in index order, and changes the queue only once
- * all are decided, so that the decider may take its time, and the queue is unchanged if it aborts or throws.
+ * Administration of an existing queue through {@code QueueAdmin}: its status and entries, checksums, copies,
+ * compaction, truncation, repairs after a crash, and breaking stale locks.
  */
-@FunctionalInterface
-public interface RepairDecider {
-    /**
-     * Returns what to do with the entry.
-     *
-     * @param index   the index of the entry
-     * @param finding why the entry is invalid, or that it cannot be checked
-     * @param entry   the entry, valid only during the call, if its data is readable, that is if the finding is
-     *                {@linkplain EntryFinding#keepable() keepable}, null otherwise
-     * @return the decision, {@link RepairDecision#KEEP KEEP} only for a keepable finding
-     */
-    RepairDecision decide(long index, EntryFinding finding, Entry entry);
-}
+package org.tools4j.mmap.queue.admin;

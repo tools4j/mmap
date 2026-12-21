@@ -19,7 +19,8 @@ Contents:
 
 ## Introduction
 Package `org.tools4j.mmap.queue.api` contains the queue types, with `Queue.open(..)` as the main entry point.
-Configuration is in `org.tools4j.mmap.queue.config`.
+Configuration is in `org.tools4j.mmap.queue.config`, and the administration of a queue, with `QueueAdmin` as its
+entry point, in `org.tools4j.mmap.queue.admin`.
 
 Main classes:
 

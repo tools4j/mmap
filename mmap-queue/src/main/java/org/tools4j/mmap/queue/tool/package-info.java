@@ -23,6 +23,6 @@
  */
 /**
  * The command line tool {@code mmap-admin}, {@link org.tools4j.mmap.queue.tool.QueueAdminTool}, administering existing
- * queues through {@link org.tools4j.mmap.queue.api.QueueAdmin}; an application, not exported to OSGi.
+ * queues through {@link org.tools4j.mmap.queue.admin.QueueAdmin}; an application, not exported to OSGi.
  */
 package org.tools4j.mmap.queue.tool;

@@ -27,9 +27,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.internal.OS;
 import org.tools4j.mmap.mapping.api.OpenMode;
+import org.tools4j.mmap.queue.admin.QueueAdmin;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Queue;
-import org.tools4j.mmap.queue.api.QueueAdmin;
 
 import java.io.BufferedReader;
 import java.io.File;

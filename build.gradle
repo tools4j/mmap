@@ -262,12 +262,13 @@ subprojects {
             options.addBooleanOption 'html5', true
             options.links("https://docs.oracle.com/en/java/javase/${buildJavaVersion}/docs/api/")
         }
-        //doclint checks the packages that application code uses: in mmap-mapping and mmap-queue the api and config
-        //packages, in mmap-core all packages but internal and impl ones, and all of mmap-perf
+        //doclint checks the packages that application code uses: in mmap-mapping the api and config packages, in
+        //mmap-queue also admin, in mmap-core all packages but internal and impl ones, and all of mmap-perf
         def basePackage = 'org.tools4j.' + project.name.replace('-', '.')
         def doclintPackages = [
                 'mmap-perf': basePackage,
-                'mmap-core': "${basePackage}.*,-${basePackage}.internal,-${basePackage}.buffer.impl"
+                'mmap-core': "${basePackage}.*,-${basePackage}.internal,-${basePackage}.buffer.impl",
+                'mmap-queue': "${basePackage}.api,${basePackage}.config,${basePackage}.admin"
         ].getOrDefault(project.name, "${basePackage}.api,${basePackage}.config")
         options.addBooleanOption('Xdoclint:all', true)
         options.addBooleanOption("Xdoclint/package:${doclintPackages}", true)

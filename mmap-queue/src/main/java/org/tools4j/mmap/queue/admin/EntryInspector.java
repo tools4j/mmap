@@ -21,7 +21,9 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.queue.api;
+package org.tools4j.mmap.queue.admin;
+
+import org.tools4j.mmap.queue.api.Entry;
 
 /**
  * Receives the entries passed by {@link QueueAdmin#inspect(long, EntryInspector)}, in index order, the invalid ones
