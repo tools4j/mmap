@@ -17,8 +17,8 @@ The project has three library modules, and a benchmark:
 * **mmap-mapping**: memory-mapped file regions exposed as memory buffers, with region caching, files rolling over when
   reaching a maximum size, and mapping/unmapping in a background thread; see [Mappings](docs/mappings.md)
 * **mmap-queue**: a persistent off-heap queue built on mmap-mapping, with concurrent appenders and any number of
-  pollers and readers, entries synced to disk in the background or on request, optionally checksummed, and an admin
-  tool; see [Queues](docs/queues.md)
+  pollers and readers, entries synced to disk in the background or on request, optionally checksummed, recovered after
+  a crash, and an admin tool; see [Queues](docs/queues.md) and [Crash recovery](docs/crash-recovery.md)
 * **mmap-perf**: a command line benchmark comparing the latency of the mmap queue with Chronicle Queue, and (from
   source, not published) microbenchmarks of the memory buffers, see [Benchmarks](docs/benchmarks.md)
 
@@ -41,8 +41,8 @@ try (Queue queue = Queue.open(new File("/tmp/myQueue"))) {
     }) > 0);
 }
 ```
-More in [Mappings](docs/mappings.md), [Queues](docs/queues.md), [Memory buffers](docs/memory-buffers.md),
-[JVM options](docs/jvm-options.md) and [Benchmarks](docs/benchmarks.md).
+More in [Mappings](docs/mappings.md), [Queues](docs/queues.md), [Crash recovery](docs/crash-recovery.md),
+[Memory buffers](docs/memory-buffers.md), [JVM options](docs/jvm-options.md) and [Benchmarks](docs/benchmarks.md).
 
 ### Maven/Gradle
 

@@ -91,6 +91,28 @@ Notable changes per release. Entries are curated from the commits since the prev
   extends the file as needed, `MAP_AND_TOUCH` also touches the pages (the former pre-touch), and the new
   `MAP_IF_EXISTS` maps only what exists, returning `NULL_ADDRESS` instead of creating or extending the file; read-only
   mappers ignore it.
+- Queues that sync, the default on a disk, are recovered after a crash (see Added): with the default recovery mode
+  `MANUAL`, **opening a queue for writing after a crash fails with `RecoveryRequiredException`** if invalid entries
+  would have to be removed, until the queue is repaired with `QueueAdmin` or `mmap-admin`, or opened with an automatic
+  recovery mode; readers opened meanwhile wait for the recovery.
+- `Poller.poll(..)` returns the new `Poller.PENDING_RECOVERY` (-4) while the queue awaits recovery, and
+  `HANDLER_ERROR`, `UNKNOWN_ERROR` and `CLOSED` move from -4, -5 and -6 to -5, -6 and -7: recompile code using them,
+  as the compiler inlines the constants.
+- **File locking and the names of queue files changed: processes of 2.x and 3.0 must never use the same files at the
+  same time**, as neither sees the locks of the other.
+  - Data files are never locked any more, as on Linux and macOS, closing any descriptor of a file releases all locks
+    of the process on it, also one held through another descriptor. Read-write file mappers lock an empty lock file
+    next to the data file instead, while they create, initialise or extend it: named like it, with its ending replaced
+    by `.lck`, or `.lck` appended if it has none, for instance `data.lck` for `data.map`; the files of a stream of
+    rolling files share the lock file of their base file. Lock files are only ever locked, never read or written, and
+    stay next to the data files.
+  - The queue files are renamed: `<name>_meta.mmq`, `<name>_head.mmq`, `<name>_apid.mmq` and `<name>_data_<id>.mmq`
+    (were `_met`, `_hdr`, `_ids` and `_dat_<id>`), next to the new sync file `<name>_sync.mmq`. A queue is locked
+    through lock files created with it: the open lock `<name>_open.lck`, held while opening, closing and creating the
+    queue (it replaces the lock on the meta file), the writer lock `<name>_writ.lck`, held by every queue instance
+    open for writing, and the reader lock `<name>_read.lck`, besides one lock file per growing file stream, for
+    instance `<name>_head.lck`; see [Locks](docs/crash-recovery.md#locks).
+  - Queues of earlier versions can't be opened anyway, as the queue format version is 2.
 
 ### Added
 - Memory buffers in `mmap-core` (`org.tools4j.mmap.core.buffer`, entry point `MemoryBuffers`), to replace Agrona's
@@ -146,10 +168,31 @@ Notable changes per release. Entries are curated from the commits since the prev
   `ChecksumMode` `ON`, `OFF` or `AUTO` (the default, following the sync mode), set with
   `QueueConfigurator.checksumMode(..)` or `mmap.queue.checksums`. `Checksums` in `mmap-core` computes CRC-32 and
   CRC-32C over a range of a `MemoryBuffer` without allocating.
-- `QueueAdmin` and its command line tool `mmap-admin` (published as `mmap-queue-<version>-admin.zip`), maintaining an
-  existing queue: layout and size, validating, enabling and disabling checksums, copying (`copyTo(..)`, also with
-  another layout and a filter removing entries), compacting, deleting entries, truncating, deleting unused files and
-  releasing the appender IDs of crashed processes; see [Queue admin](docs/queues.md#queue-admin).
+- **Crash recovery:** a queue that syncs is recovered after a crash, see [Crash recovery](docs/crash-recovery.md). The
+  first writer to open after a writer crashed validates the entries after the durable index, an entry being invalid if
+  its header is missing before a later one (a gap), its payload is missing, its length invalid or its checksum fails,
+  and acts as the `RecoveryMode` defines: `AUTO_TRUNCATE_AT_FIRST_INVALID`, `AUTO_TRUNCATE_TO_DURABLE`, or `MANUAL`
+  (the default), which throws `RecoveryRequiredException` instead of removing entries; set with
+  `DurabilityConfigurator.recoveryMode(..)` or `mmap.queue.recoveryMode`. Readers of a queue awaiting recovery wait
+  for it, allocating nothing: pollers return `Poller.PENDING_RECOVERY`, and `syncState()` returns the new
+  `SyncState.RECOVERY_PENDING`; without write access to the lock files, a reader checks the entries itself. A copy of
+  a queue is recovered as a queue without durable entries, as it is not known to be on disk. After a failed sync, the
+  queue cannot be opened for writing until it is repaired. Recoveries are reported as warnings.
+- Queues on network file systems: opening one warns, as memory-mapped files are not coherent across hosts; a writer
+  refuses to join a writer that started on another host, or on this host before it rebooted, through the boot ID
+  stored with each term; lock timeouts name a stale lock of a crashed host as a cause, with the advice to break the
+  locks.
+- `QueueAdmin` (package `org.tools4j.mmap.queue.admin`) and its command line tool `mmap-admin` (published as
+  `mmap-queue-<version>-admin.zip`), maintaining an existing queue: layout and size, validating, enabling and disabling
+  checksums, copying (`copyTo(..)`, also with another layout and a filter removing entries), compacting, deleting
+  entries, truncating, deleting unused files and releasing the appender IDs of crashed processes; see
+  [Queue admin](docs/queues.md#queue-admin). For crash recovery, `status()` returns a `QueueStatus`, with whether a
+  writer is alive, the terms, the durable index and the findings after it with the entries each repair strategy would
+  remove, and `inspect(..)` passes every entry with its finding, both reading the queue without opening it;
+  `repair(RepairStrategy)` (`TRUNCATE_AT_FIRST_INVALID`, `REMOVE_INVALID` or `TRUNCATE_TO_DURABLE`) and
+  `repair(RepairDecider)`, deciding per entry, repair a queue, completed by the next admin operation if interrupted;
+  `breakLocks()` breaks the stale locks of a crashed host on a network file system. The tool has the commands `info`,
+  `dump`, `repair`, with `--dry-run` and `--interactive`, and `break-locks`.
 - `MutableMapping.sync()`, `sync(position)` and `sync(position, length)` write the modified pages of a mapping to disk
   and wait until they are written: `msync` on Linux and macOS, `FlushViewOfFile` and `FlushFileBuffers` on Windows.
 - Close timeouts for async mapping and unmapping: closing finishes the pending work of the background task during the
@@ -169,8 +212,8 @@ Notable changes per release. Entries are curated from the commits since the prev
   region crossing with three region mapper types: the region mappers declare all methods themselves rather than
   sharing default methods, as the new annotation `@OverrideAll` (`org.tools4j.mmap.core.base`) on `RegionMapper` asks
   of all its implementations.
-- File locks, taken when files are opened and extended, allocate nothing any more, and closing a file no longer
-  releases a lock that another mapping of the same file in the JVM holds at the time.
+- File locks allocate nothing any more, and closing a mapping no longer releases a lock that another mapping of the
+  same file in the JVM holds at the time, as the handles of a lock file in the JVM share its channels.
 - `AppendingContext.commit(length)` with an invalid length throws without closing the context, so that the entry can
   still be committed with a valid length or aborted; it used to abort the entry.
 - An appender that fell behind other appenders catches up with a galloping search for the end of the queue, reading
@@ -260,7 +303,7 @@ and there is no migration, since 1.0 is considered a draft release that is not p
 ### Breaking changes
 - Module `mmap-region` renamed to `mmap-mapping`, packages `org.tools4j.mmap.region.*` to
   `org.tools4j.mmap.mapping.*`.
-- New queue file format: a meta file (`<name>_meta.mmq`) stores the queue layout (region and file sizes, expand and
+- New queue file format: a meta file (`<name>_met.mmq`) stores the queue layout (region and file sizes, expand and
   roll flags), which applies to everyone opening the queue later.
 - The method `Queue.create(..)` was renamed to `Queue.open(..)`. Mappings and queues are opened with an `OpenMode`
   (`READ_ONLY`, `READ_ONLY_LAZY`, `READ_WRITE`, `CREATE`, `OPEN_OR_CREATE`, `RECREATE`) instead of an `AccessMode`.

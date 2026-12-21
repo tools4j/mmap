@@ -15,6 +15,7 @@ Contents:
   * [Validating and switching checksums](#validating-and-switching-checksums)
   * [Copying and compacting](#copying-and-compacting)
   * [Truncating and deleting unused files](#truncating-and-deleting-unused-files)
+  * [Repairing after a crash](#repairing-after-a-crash)
   * [Command line tool](#command-line-tool)
 
 ## Introduction
@@ -262,9 +263,9 @@ almost nothing in memory (`ChecksumMode.resolve(syncMode)`). `Queue.layout().che
 [Queue admin](#queue-admin).
 
 ## Queue admin
-`QueueAdmin` maintains an existing queue: it validates and switches checksums, copies, compacts and truncates the
-queue, and deletes unused files. It holds nothing between operations; each operation takes the access it needs while
-it runs:
+`QueueAdmin` (package `org.tools4j.mmap.queue.admin`) maintains an existing queue: it shows its status, validates and
+switches checksums, copies, compacts, truncates and repairs the queue, deletes unused files, and breaks stale locks. It
+holds nothing between operations; each operation takes the access it needs while it runs:
 ```java
 QueueAdmin admin = QueueAdmin.of(new File("/tmp/myQueue"));
 QueueLayoutConfig layout = admin.layout();
@@ -272,7 +273,8 @@ long size = admin.size();
 admin.validateChecksums(index -> System.out.println("invalid entry: " + index));
 admin.enableChecksums();//or disableChecksums()
 ```
-`layout()`, `size()` and `validateChecksums(..)` only read the queue, also while appenders are running. The operations
+`layout()`, `size()`, `status()`, `inspect(..)` and `validateChecksums(..)` only read the queue, also while appenders
+are running, or if it requires recovery after a crash, without opening it, and need no write access. The operations
 changing the queue do so with exclusive access: they hold the queue's open lock (`<name>_open.lck`), so that opening
 the queue waits until they are done, and its writer lock (`<name>_writ.lck`), so that they fail if a queue instance is
 open for writing; instances opened read-only may stay open. An appender that crashed keeps its ID until the first writer
@@ -281,9 +283,10 @@ to open after all writers are gone releases all IDs: while other writers are run
 running, as two appenders with the same ID corrupt the queue.
 
 ### Validating and switching checksums
-`validateChecksums(..)` reports each entry whose stored and computed checksums differ. It only reads the queue, also
-while appenders are running: readers see complete entries only, as the appender writes length and checksum before
-publishing the entry, so it validates the entries appended so far.
+`validateChecksums(..)` reports each entry whose stored and computed checksums differ, or whose length or payload is
+invalid. It only reads the queue, also while appenders are running, as the appender writes length and checksum before
+publishing the entry, so it validates the entries appended so far. It ends at the first missing header, as an entry
+after it may be one whose append commits out of order; `inspect(..)` passes the entries after it too.
 
 `enableChecksums()` and `disableChecksums()` change the queue with exclusive access. Queue instances opened for
 writing afterwards use the new mode, but the layout and the readers of instances opened read-only before keep the
@@ -314,11 +317,25 @@ the layout of the copy, clearing the flag. While the flag is set, the queue cann
 exclusive access, for instance `compact()` again, completes it.
 
 ### Truncating and deleting unused files
-`truncate(size)` removes the entries from the given size on, with exclusive access, for instance those of a crash
-that were appended but not synced to disk; the other entries keep their indices. Their files are kept and used again
-by the entries appended next; `deleteUnusedFiles()` deletes the files no entry refers to, with exclusive access: the
-payload files of appender IDs without entries, and the rolled payload and header files after the last one an entry
-refers to.
+`truncate(size)` removes the entries from the given size on, with exclusive access; the other entries keep their
+indices. After a crash, [repair](#repairing-after-a-crash) the queue instead: a repair finds the invalid entries itself,
+and marks the queue clean, so that the next writer opens without recovery. The files of removed entries are kept and
+used again by the entries appended next; `deleteUnusedFiles()` deletes the files no entry refers to, with exclusive
+access: the payload files of appender IDs without entries, and the rolled payload and header files after the last one an
+entry refers to.
+
+### Repairing after a crash
+After a crash, the first writer to open the queue recovers it, or, with the default recovery mode `MANUAL`, fails with
+a `RecoveryRequiredException` if it would have to remove entries; then the queue is repaired with `QueueAdmin`:
+```java
+QueueStatus status = admin.status();//writer alive, terms, durable index, findings after it
+Findings findings = status.findings();//null if the queue does not sync, or a writer is alive
+long removed = findings.removedBy(RepairStrategy.TRUNCATE_AT_FIRST_INVALID);//what this repair would remove
+admin.repair(RepairStrategy.TRUNCATE_AT_FIRST_INVALID);//or REMOVE_INVALID, TRUNCATE_TO_DURABLE, or a RepairDecider
+```
+`inspect(fromIndex, inspector)` passes the entries one by one, invalid ones and gaps included, and `breakLocks()`
+breaks the locks a crashed host left on a network file system. See [crash recovery](crash-recovery.md), which
+describes the recovery modes, the repair strategies and deciders, and what to do on a network file system.
 
 ### Command line tool
 The command line tool `mmap-admin` does the same from a shell, one command per `QueueAdmin` operation. Its distribution,

@@ -27,14 +27,20 @@ The option gives mmap access to `jdk.internal.misc.Unsafe`, used for:
 | `sun.nio.ch.FileChannelImpl.initIDs()` | the granularity of mappings, which region sizes must be a multiple of | 17 |
 | `sun.nio.ch.FileDispatcher.allocationGranularity()` | ditto | 21+ |
 | `sun.nio.ch.FileDispatcher.lock` and `release`, reached through the fields `fd` and `nd` of `FileChannelImpl` | locking files without allocating, the same OS lock as `FileChannel.lock` | 17+ |
+| `sun.nio.ch.FileKey.create` and its fields `st_ino` (Linux, macOS) or `nFileIndexHigh` and `nFileIndexLow` (Windows, `long` before Java 25, `int` since) | the ID of a queue's sync file, to detect a copy of the queue when it is opened (see [crash recovery](crash-recovery.md#copies)) | 17+ |
 | `java.nio.MappedMemoryUtils.force` | syncing a range of a mapping to disk without allocating (`MutableMapping.sync`), as `MappedByteBuffer.force(..)` does | 17+ |
-| `sun.nio.ch.FileKey.create` and its fields `st_ino` (Linux, macOS) or `nFileIndexHigh` and `nFileIndexLow` (Windows) | the ID of a queue's sync file, to detect a copy of the queue when it is opened (see [crash recovery](crash-recovery.md#copies)) | 17+ |
 | `java.io.FileDescriptor.fd` | the file descriptor number, for allocating file space with `fallocate` (see [Zero fill](#zero-fill)) | 22+, Linux |
 | `java.util.zip.CRC32.updateByteBuffer0` and `CRC32C.updateDirectByteBuffer` | CRC-32 and CRC-32C checksums of direct memory (`Checksums`) through the JIT compiler's intrinsics, without allocating; without access, computed in Java, about 10 times slower | 17+ |
 
 The option is required also when memory is accessed through the Foreign Function and Memory API (FFM, see below). Not
 needing JDK internals at all with FFM on Java 22 or later is planned for a 3.x release, mapping files through the public
 `FileChannel.map(.., Arena)` and querying the page size through FFM; only the native access option would then be needed.
+
+Besides, mmap reads the boot ID of the host once per JVM, to detect a queue writer of another host, or a stale lock, on
+a network file system (see [crash recovery](crash-recovery.md#network-file-systems)): from
+`/proc/sys/kernel/random/boot_id` on Linux, by running `sysctl -n kern.bootsessionuuid` on macOS, and `reg query`
+of the machine GUID and the boot count on Windows. It needs no JVM option; if the boot ID cannot be read, the check is
+skipped.
 
 ## Optional features
 
