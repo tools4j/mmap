@@ -147,7 +147,7 @@ interface ReaderMappings extends Closeable {
         }
         final QueueConfig queueCfg = queueConfig.get();
         if (queueCfg == null) {
-            throw new IllegalStateException("Queue " + queueFiles.queueName() + " does not exist in open mode " +
+            throw new IllegalStateException("Queue '" + queueFiles.queueName() + "' does not exist in open mode " +
                     openMode);
         }
         return new EagerReaderMappings(queueFiles, queueCfg, headerConfig, payloadConfig);

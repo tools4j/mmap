@@ -165,7 +165,7 @@ class QueueAdminTest {
             admin = QueueAdmin.of(dir);
             final IllegalStateException exception = assertThrows(IllegalStateException.class,
                     admin::enableChecksums);
-            assertEquals("Queue queue is open for writing: close the queue instances opened for writing first",
+            assertEquals("Queue 'queue' is open for writing: close the queue instances opened for writing first",
                     exception.getMessage());
             assertEquals(ChecksumMode.OFF, admin.layout().checksumMode());
         }

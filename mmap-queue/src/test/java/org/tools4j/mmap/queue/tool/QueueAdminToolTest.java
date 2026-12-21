@@ -186,7 +186,7 @@ class QueueAdminToolTest {
         try (final Queue ignored = Queue.open(queueDir(), OpenMode.CREATE,
                 QueueConfig.configure().checksumMode(ChecksumMode.OFF))) {
             assertEquals(QueueAdminTool.ERROR, run(dir, "enable-checksums"));
-            assertTrue(err().startsWith("Error: Queue queue is open for writing"), err());
+            assertTrue(err().startsWith("Error: Queue 'queue' is open for writing"), err());
         }
         assertEquals(QueueAdminTool.OK, run(dir, "enable-checksums"));
     }
@@ -237,7 +237,7 @@ class QueueAdminToolTest {
         try (final Queue queue = Queue.open(queueDir(), OpenMode.READ_WRITE);
              final Appender ignored = queue.createAppender()) {
             assertEquals(QueueAdminTool.ERROR, run(queueDir().getPath(), "copy", copy));
-            assertTrue(err().startsWith("Error: Queue queue is open for writing"), err());
+            assertTrue(err().startsWith("Error: Queue 'queue' is open for writing"), err());
             assertEquals(QueueAdminTool.OK, run(queueDir().getPath(), "copy", "--live", copy));
             assertEquals("Copied " + ENTRIES + " entries to " + copy + System.lineSeparator(), out());
         }
@@ -472,7 +472,7 @@ class QueueAdminToolTest {
             }
         };
         assertEquals(QueueAdminTool.ERROR, run(queueDir().getPath(), "repair", "--interactive"));
-        assertTrue(err().startsWith("Error: Queue " + queueDir() + " changed since its entries were decided"), err());
+        assertTrue(err().startsWith("Error: Queue '" + queueDir() + "' changed since its entries were decided"), err());
         assertUnrepaired();
     }
 

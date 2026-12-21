@@ -171,7 +171,7 @@ final class QueueSyncer implements Closeable, Describable {
     boolean sync() {
         validateNotClosed(this);
         if (syncFile.failed()) {
-            throw new UncheckedIOException(new IOException("A sync of queue " + files.queueName() + " failed: " +
+            throw new UncheckedIOException(new IOException("A sync of queue '" + files.queueName() + "' failed: " +
                     "its entries are synced no more until it is repaired"));
         }
         durableIndex = Math.max(durableIndex, syncFile.persistedIndex());
@@ -415,7 +415,7 @@ final class QueueSyncer implements Closeable, Describable {
             final DynamicMutableMapping payload = payload(appenderId);
             if (!payload.moveToExisting(last, EntryHeader.HEADER_LENGTH)) {
                 throw new IllegalStateException("Payload of entry at position " + last + " of appender " +
-                        appenderId + " does not exist in queue " + files.queueName());
+                        appenderId + " does not exist in queue '" + files.queueName() + "'");
             }
             final int length = Math.max(0, payload.buffer().getInt(EntryHeaderFlyweight.OFFSET_LENGTH));
             final long end = Headers.nextPayloadPosition(last, EntryHeader.HEADER_LENGTH + length);

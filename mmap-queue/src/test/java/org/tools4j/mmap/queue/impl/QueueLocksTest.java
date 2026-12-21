@@ -129,7 +129,7 @@ class QueueLocksTest {
         try (final Queue ignored = Queue.open(dir, OpenMode.READ_WRITE)) {
             final IllegalStateException e = assertThrows(IllegalStateException.class,
                     () -> QueueAdmin.of(dir).breakLocks());
-            assertTrue(e.getMessage().startsWith("Locks of queue queue cannot be broken, as it is in use in this " +
+            assertTrue(e.getMessage().startsWith("Locks of queue 'queue' cannot be broken, as it is in use in this " +
                     "process"), e.getMessage());
         }
         assertArrayEquals(new File[0], QueueAdmin.of(dir).breakLocks(), "none locked once closed");

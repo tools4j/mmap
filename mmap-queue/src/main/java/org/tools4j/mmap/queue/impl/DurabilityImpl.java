@@ -318,13 +318,13 @@ final class DurabilityImpl implements Durability, Describable {
     /** Returns the sync file of a queue instance that can append and syncs, throwing otherwise */
     private QueueSyncFile writableSyncFile() {
         if (accessMode == AccessMode.READ_ONLY) {
-            throw new IllegalStateException("Queue " + files.queueName() + " is read-only, its entries are synced " +
+            throw new IllegalStateException("Queue '" + files.queueName() + "' is read-only, its entries are synced " +
                     "by queue instances that can append");
         }
         //NOTE: a read-write queue exists, so null means that it does not sync
         final QueueSyncFile file = syncFileIfSyncing();
         if (file == null) {
-            throw new IllegalStateException("Queue " + files.queueName() + " does not sync its entries, " +
+            throw new IllegalStateException("Queue '" + files.queueName() + "' does not sync its entries, " +
                     "its sync mode is " + SyncMode.OFF);
         }
         return file;
@@ -334,21 +334,21 @@ final class DurabilityImpl implements Durability, Describable {
         validateNotFailed(file);
         final Throwable failure = abortedBy();
         if (failure != null) {
-            throw new IllegalStateException("Syncing of queue " + files.queueName() + " was aborted after an " +
+            throw new IllegalStateException("Syncing of queue '" + files.queueName() + "' was aborted after an " +
                     "error, until it is started again", failure);
         }
     }
 
     private void validateNotFailed(final QueueSyncFile file) {
         if (file.failed()) {
-            throw new UncheckedIOException(new IOException("A sync of queue " + files.queueName() + " failed: " +
+            throw new UncheckedIOException(new IOException("A sync of queue '" + files.queueName() + "' failed: " +
                     "its entries are synced no more until it is repaired"));
         }
     }
 
     private void validateNotClosed() {
         if (closed) {
-            throw new IllegalStateException("Queue is closed: " + files.queueName());
+            throw new IllegalStateException("Queue '" + files.queueName() + "' is closed");
         }
     }
 

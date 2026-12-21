@@ -455,7 +455,7 @@ public enum QueueAdminTool {
                                     final RepairStrategy strategy) {
         final long removed = findings.removedBy(strategy);
         if (removed < 0) {
-            throw new IllegalStateException("The invalid entries of queue " + dir + " cannot be removed, as " +
+            throw new IllegalStateException("The invalid entries of queue '" + dir + "' cannot be removed, as " +
                     "without checksums, a torn payload with a valid length cannot be detected: decide for each " +
                     "entry with repair " + INTERACTIVE);
         }
@@ -485,7 +485,7 @@ public enum QueueAdminTool {
         }
         final long removed = admin.repair((index, finding, entry) -> repair.replay(index, finding));
         if (repair.changed()) {
-            throw new IllegalStateException("Queue " + dir + " changed since its entries were decided, and is " +
+            throw new IllegalStateException("Queue '" + dir + "' changed since its entries were decided, and is " +
                     "unchanged by the repair: run repair " + INTERACTIVE + " again");
         }
         out.println("Repaired, " + removed + " entries removed");
@@ -498,15 +498,15 @@ public enum QueueAdminTool {
     private static Findings findingsToRepair(final PrintStream out, final File dir, final QueueAdmin admin) {
         final QueueStatus status = admin.status();
         switch (status.interruptedChange()) {
-            case COMPACTION -> throw new IllegalStateException("A compaction of queue " + dir + " was " +
+            case COMPACTION -> throw new IllegalStateException("A compaction of queue '" + dir + "' was " +
                     "interrupted: complete it first with compact");
-            case REPAIR -> throw new IllegalStateException("A repair of queue " + dir + " was interrupted: complete " +
-                    "it first with repair " + option(RepairStrategy.TRUNCATE_AT_FIRST_INVALID) + ", which then " +
-                    "finds the queue repaired");
+            case REPAIR -> throw new IllegalStateException("A repair of queue '" + dir + "' was interrupted: " +
+                    "complete it first with repair " + option(RepairStrategy.TRUNCATE_AT_FIRST_INVALID) +
+                    ", which then finds the queue repaired");
             case NONE -> {}
         }
         if (status.writerState() == WriterState.ALIVE) {
-            throw new IllegalStateException("Queue " + dir + " is open for writing: close the queue instances " +
+            throw new IllegalStateException("Queue '" + dir + "' is open for writing: close the queue instances " +
                     "opened for writing first");
         }
         final SyncStatus sync = status.syncStatus();

@@ -222,8 +222,8 @@ enum Headers {
                              final String queueName) {
         for (long index = lastIndex; index >= firstIndex; index--) {
             if (!moveToHeaderIndex(header, index)) {
-                throw new IllegalStateException("Moving to header of entry " + index + " failed for queue " +
-                        queueName);
+                throw new IllegalStateException("Moving to header of entry " + index + " failed for queue '" +
+                        queueName + "'");
             }
             header.buffer().putLongRelease(0, NULL_HEADER);
             if (index == firstIndex || (index & (BIJECTION_BLOCK_SIZE - 1)) == 0) {
