@@ -69,6 +69,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -153,7 +154,7 @@ class QueueRecoveryTest {
         try (final Queue ignored = open(dir, RecoveryMode.MANUAL);
              final AppenderIdPool idPool = new AppenderIdPool(idPoolFile)) {
             assertEquals(0, idPool.acquired());
-            assertEquals(1, warnings.size());
+            assertEquals(1, warnings.size(), warnings.toString());
             assertTrue(warnings.get(0).startsWith("Released appender IDs [0, 1] of queue"), warnings.get(0));
             assertEquals(0, idPool.acquire());
             try (final Queue ignoredSecond = open(dir, RecoveryMode.MANUAL)) {
@@ -183,7 +184,7 @@ class QueueRecoveryTest {
         assertEquals(kept, size(dir), "up to the first invalid entry, the gap without checksums");
         assertEquals(kept - 1, durableIndex(dir), "entries kept synced");
         assertTerms(dir, 3, 3);
-        assertEquals(1, warnings.size());
+        assertEquals(1, warnings.size(), warnings.toString());
         final int invalid = checksumMode == ChecksumMode.ON ? 2 : 1;
         assertTrue(warnings.get(0).contains("as term 2 did not end cleanly: removed the " + (ENTRIES - kept) +
                 " entries from index " + kept + ", " + invalid + " of them invalid, kept " +
@@ -198,7 +199,7 @@ class QueueRecoveryTest {
         assertEquals(DURABLE_INDEX + 1, size(dir));
         assertEquals(DURABLE_INDEX, durableIndex(dir));
         assertTerms(dir, 3, 3);
-        assertEquals(1, warnings.size());
+        assertEquals(1, warnings.size(), warnings.toString());
     }
 
     @Test
@@ -227,7 +228,7 @@ class QueueRecoveryTest {
         assertEquals(ENTRIES, size(dir));
         assertEquals(ENTRIES - 1, durableIndex(dir));
         assertTerms(dir, 3, 3);
-        assertEquals(1, warnings.size());
+        assertEquals(1, warnings.size(), warnings.toString());
         assertTrue(warnings.get(0).contains("removed no entry, kept 50 entries after"), warnings.get(0));
     }
 
@@ -272,7 +273,7 @@ class QueueRecoveryTest {
         }
         assertEquals(ENTRIES - 1, durableIndex(copy), "all entries synced");
         assertTerms(copy, 2, 2);
-        assertEquals(1, warnings.size());
+        assertEquals(1, warnings.size(), warnings.toString());
         assertTrue(warnings.get(0).contains("removed no entry, kept 100 entries, to be synced"), warnings.get(0));
     }
 
@@ -324,7 +325,7 @@ class QueueRecoveryTest {
                     "cleanly, and no writer is alive"), warnings);
 
             open(dir, RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID).close();
-            assertEquals(2, warnings.size());
+            assertEquals(2, warnings.size(), warnings.toString());
             assertTrue(warnings.get(1).startsWith("Recovered queue queue, as term 2"), warnings.get(1));
             assertEquals(SyncState.OK, reader.durability().syncState());
             assertEquals(60, pollAll(poller), "recovered entries");
@@ -353,7 +354,7 @@ class QueueRecoveryTest {
             try (final Queue reader = openReader(dir, OpenMode.READ_ONLY);
                  final Poller poller = reader.createPoller()) {
                 assertEquals(ENTRIES, pollAll(poller), "reads, a writer being alive");
-                assertEquals(1, warnings.size());
+                assertEquals(1, warnings.size(), warnings.toString());
                 assertTrue(warnings.get(0).startsWith("Queue queue has a writer alive, but its term 2 was started " +
                         "on another host"), warnings.get(0));
             }
@@ -661,7 +662,10 @@ class QueueRecoveryTest {
                 .rollPayloadFiles(false)
                 .syncMode(SyncMode.ON)
                 .checksumMode(checksumMode)
-                .durabilityConfig(durability -> durability.recoveryMode(recoveryMode))
+                //no warnings of slow syncing, as on CI runners, only those of recovery
+                .durabilityConfig(durability -> durability.recoveryMode(recoveryMode)
+                        .maxSyncLag(0, TimeUnit.NANOSECONDS)
+                        .maxSyncRoundTime(0, TimeUnit.NANOSECONDS))
                 .errorListener(errorListener)
                 .toImmutableQueueConfig();
     }
@@ -696,7 +700,7 @@ class QueueRecoveryTest {
         try (final RandomAccessFile file = new RandomAccessFile(new QueueFiles(dir).syncFile(), "rw")) {
             final ByteBuffer bytes = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
                     .putLong(bootId.getMostSignificantBits()).putLong(bootId.getLeastSignificantBits()).flip();
-            file.getChannel().write(bytes, 48);
+            assertEquals(16, file.getChannel().write(bytes, 48));
         }
     }
 

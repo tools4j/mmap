@@ -449,10 +449,8 @@ public enum FileChannels {
                     idOfKey = lookup.findGetter(fileKeyClass, "st_ino", long.class);
                 } else {
                     //Windows: the two halves of the file index
-                    //noinspection JavaLangInvokeHandleSignature
-                    final MethodHandle high = lookup.findGetter(fileKeyClass, "nFileIndexHigh", long.class);
-                    //noinspection JavaLangInvokeHandleSignature
-                    final MethodHandle low = lookup.findGetter(fileKeyClass, "nFileIndexLow", long.class);
+                    final MethodHandle high = longGetter(lookup, fileKeyClass, "nFileIndexHigh");
+                    final MethodHandle low = longGetter(lookup, fileKeyClass, "nFileIndexLow");
                     final MethodHandle fileIndex = MethodHandles.filterArguments(
                             MethodHandles.lookup().findStatic(FileIds.class, "fileIndex",
                                     MethodType.methodType(long.class, long.class, long.class)), 0, high, low);
@@ -473,6 +471,18 @@ public enum FileChannels {
             } catch (final NoSuchFieldException e) {
                 return false;
             }
+        }
+
+        /**
+         * Returns a getter of the field as a long: the fields of the Windows file key are long before Java 25, int from
+         * Java 25 on, an int widened with its sign, which the file index masks off
+         */
+        private static MethodHandle longGetter(final MethodHandles.Lookup lookup,
+                                               final Class<?> fileKeyClass,
+                                               final String name) throws ReflectiveOperationException {
+            final Class<?> type = fileKeyClass.getDeclaredField(name).getType();
+            return lookup.findGetter(fileKeyClass, name, type)
+                    .asType(MethodType.methodType(long.class, fileKeyClass));
         }
 
         /** The file index of Windows from its high and low halves, each an unsigned 32-bit value */
