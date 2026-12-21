@@ -28,22 +28,40 @@ import org.tools4j.mmap.core.buffer.impl.MemoryBufferImpl;
 import java.nio.ByteBuffer;
 
 /**
- * Creates buffers and flyweights, each with its {@link MemoryBinding}:
- * <ul>
- *     <li>{@link MemoryBinding#WRAPPABLE WRAPPABLE}: {@link #flyweight()}, wrapping any memory, as often as needed,
- *     without allocating</li>
- *     <li>{@link MemoryBinding#FIXED FIXED}: {@link #allocate(int)}, {@link #allocateDirect(int)},
- *     {@link #allocateDirect(int, int)}, {@link #wrap(long[])}, {@link #wrap(long[], int, int)},
- *     {@link #wrap(byte[])}, {@link #wrap(byte[], int, int)}, {@link #wrap(ByteBuffer)},
- *     {@link #wrap(ByteBuffer, int, int)}, and {@link #EMPTY}</li>
- *     <li>{@link MemoryBinding#EXPANDABLE EXPANDABLE}: {@link #expandable(int)}, {@link #expandableDirect(int)},
- *     {@link #expandableDirect(int, int)}</li>
- * </ul>
+ * Creates buffers and flyweights:
+ * <table class="striped">
+ *     <caption>Buffers by memory</caption>
+ *     <thead>
+ *     <tr><th scope="col">Factory</th><th scope="col">Memory</th><th scope="col">Binding</th>
+ *         <th scope="col">Ordered access and atomics</th></tr>
+ *     </thead>
+ *     <tbody>
+ *     <tr><th scope="row">{@link #allocate(int) allocate(..)}</th><td>new {@code long[]}</td>
+ *         <td>{@link MemoryBinding#FIXED FIXED}</td><td>yes</td></tr>
+ *     <tr><th scope="row">{@link #allocateDirect(int) allocateDirect(..)}</th><td>new direct memory, aligned</td>
+ *         <td>{@code FIXED}</td><td>yes</td></tr>
+ *     <tr><th scope="row">{@link #wrap(long[]) wrap(long[], ..)}</th><td>existing {@code long[]}</td>
+ *         <td>{@code FIXED}</td><td>yes</td></tr>
+ *     <tr><th scope="row">{@link #wrap(byte[]) wrap(byte[], ..)}</th><td>existing {@code byte[]}</td>
+ *         <td>{@code FIXED}</td><td>single bytes only</td></tr>
+ *     <tr><th scope="row">{@link #wrap(ByteBuffer) wrap(ByteBuffer, ..)}</th><td>existing byte buffer</td>
+ *         <td>{@code FIXED}</td><td>direct: where aligned; heap: single bytes only</td></tr>
+ *     <tr><th scope="row">{@link #expandable(int) expandable(..)}</th><td>new {@code long[]}, growing</td>
+ *         <td>{@link MemoryBinding#EXPANDABLE EXPANDABLE}</td><td>yes</td></tr>
+ *     <tr><th scope="row">{@link #expandableDirect(int) expandableDirect(..)}</th>
+ *         <td>new direct memory, aligned, growing</td><td>{@code EXPANDABLE}</td><td>yes</td></tr>
+ *     <tr><th scope="row">{@link #flyweight()}</th><td>any, wrapped as often as needed without allocating</td>
+ *         <td>{@link MemoryBinding#WRAPPABLE WRAPPABLE}</td><td>as the wrapped memory</td></tr>
+ *     <tr><th scope="row">{@link #EMPTY}</th><td>none, capacity 0, shareable</td>
+ *         <td>{@code FIXED}</td><td>n/a</td></tr>
+ *     </tbody>
+ * </table>
  * <p>
+ * The factories with a range, alignment or capacity overload are listed once; see each for its variants.
  * All buffers are instances of one internal class, so that call sites using them stay monomorphic, whatever memory
  * they access. Which mechanism accesses the memory is chosen once per JVM, see {@link MemoryAccessMode}. Only
- * {@linkplain MemoryBinding#WRAPPABLE flyweights} can be wrapped and unwrapped: the other buffers throw
- * {@link UnsupportedOperationException}, even when cast to {@link MemoryBufferFlyweight}.
+ * flyweights can be wrapped and unwrapped: the other buffers throw {@link UnsupportedOperationException}, even when
+ * cast to {@link MemoryBufferFlyweight}.
  */
 public enum MemoryBuffers {
     ;
