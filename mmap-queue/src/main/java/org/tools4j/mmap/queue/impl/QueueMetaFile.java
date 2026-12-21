@@ -45,7 +45,8 @@ import java.nio.charset.StandardCharsets;
  *          0     8  magic, the ASCII bytes "t4jmmapq"
  *          8     4  format version
  *         12     4  flags: bit 0 expand header file, bit 1 expand payload files, bit 2 roll header file,
- *                   bit 3 roll payload files, bit 4 sync, bit 5 checksums, bit 31 compacting; other bits zero
+ *                   bit 3 roll payload files, bit 4 sync, bit 5 checksums, bit 30 compacting, bit 31
+ *                   repairing; other bits zero
  *         16     4  header region size
  *         20     4  payload region size
  *         24     8  min header file size
@@ -64,8 +65,10 @@ import java.nio.charset.StandardCharsets;
  * number is incomplete, for instance because its creator crashed, and is treated as if the queue did not exist, unless
  * it is longer than a meta file, which makes it a foreign file.
  * <p>
- * The compacting flag is not part of the layout: it is set while a compaction replaces the queue files, so that the
- * queue cannot be opened, also by library versions not knowing the flag, until the compaction is complete.
+ * The compacting and repairing flags are not part of the layout: they are set while a compaction replaces the queue
+ * files, and while a repair moves entries, so that the queue cannot be opened, also by library versions not knowing
+ * the flags, until the compaction or repair is complete. They are mutually exclusive: setting one rewrites the flags
+ * without the other.
  */
 enum QueueMetaFile {
     ;
@@ -92,7 +95,9 @@ enum QueueMetaFile {
     static final int SYNC_FLAG = 1 << 4;
     static final int CHECKSUMS_FLAG = 1 << 5;
     static final int ALL_FLAGS = (CHECKSUMS_FLAG << 1) - 1;
-    private static final int COMPACTING_FLAG = 1 << 31;
+    private static final int COMPACTING_FLAG = 1 << 30;
+    private static final int REPAIRING_FLAG = 1 << 31;
+    private static final int CHANGING_FLAGS = COMPACTING_FLAG | REPAIRING_FLAG;
 
     /**
      * Reads the queue layout from the meta file of the given queue files, if it exists and is complete.
@@ -111,13 +116,13 @@ enum QueueMetaFile {
      * the queue is being compacted.
      *
      * @param files      the queue files
-     * @param compacting true to read the layout also if the queue is being compacted
+     * @param changing true to read the layout also if the queue is being compacted or repaired
      * @return the queue layout, or null if the meta file does not exist or is incomplete
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
-     *                               queue is being compacted and compacting is false
+     *                               queue is being compacted or repaired and changing is false
      */
-    static QueueLayoutConfigImpl read(final QueueFiles files, final boolean compacting) {
-        return read(files.metaFile(), files.openLockFile(), compacting);
+    static QueueLayoutConfigImpl read(final QueueFiles files, final boolean changing) {
+        return read(files.metaFile(), files.openLockFile(), changing);
     }
 
     /**
@@ -126,19 +131,19 @@ enum QueueMetaFile {
      *
      * @param file         the meta file
      * @param openLockFile the open lock file of the queue
-     * @param compacting   true to read the layout also if the queue is being compacted
+     * @param changing     true to read the layout also if the queue is being compacted or repaired
      * @return the queue layout, or null if the meta file does not exist or is incomplete
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, the
-     *                               queue is being compacted and compacting is false, or the open lock file is
-     *                               missing
+     *                               queue is being compacted or repaired and changing is false, or the open lock
+     *                               file is missing
      */
-    static QueueLayoutConfigImpl read(final File file, final File openLockFile, final boolean compacting) {
+    static QueueLayoutConfigImpl read(final File file, final File openLockFile, final boolean changing) {
         if (!file.isFile()) {
             return null;
         }
         try (final QueueOpenLock ignored = QueueOpenLock.lockShared(openLockFile);
              final RandomAccessFile raf = new RandomAccessFile(file, "r")) {
-            return read(file, raf.getChannel(), compacting);
+            return read(file, raf.getChannel(), changing);
         } catch (final IOException e) {
             throw new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
         }
@@ -228,13 +233,13 @@ enum QueueMetaFile {
      *
      * @param file       the meta file, used in exceptions
      * @param channel    the channel of the meta file
-     * @param compacting true to read the layout also if the queue is being compacted
+     * @param changing true to read the layout also if the queue is being compacted or repaired
      * @return the queue layout, or null if the file is incomplete
      * @throws IOException if reading fails
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
-     *                               queue is being compacted and compacting is false
+     *                               queue is being compacted or repaired and changing is false
      */
-    static QueueLayoutConfigImpl read(final File file, final FileChannel channel, final boolean compacting)
+    static QueueLayoutConfigImpl read(final File file, final FileChannel channel, final boolean changing)
             throws IOException {
         final long length = channel.size();
         final ByteBuffer buffer = ByteBuffer.allocate(LENGTH).order(ByteOrder.LITTLE_ENDIAN);
@@ -261,13 +266,17 @@ enum QueueMetaFile {
             throw invalidLength(file, length);
         }
         final int flags = buffer.getInt(FLAGS_OFFSET);
-        if ((flags & ~(ALL_FLAGS | COMPACTING_FLAG)) != 0) {
+        if ((flags & ~(ALL_FLAGS | CHANGING_FLAGS)) != 0) {
             throw new IllegalStateException("Unknown flags 0x" +
-                    Integer.toHexString(flags & ~(ALL_FLAGS | COMPACTING_FLAG)) + " in queue meta file: " + file);
+                    Integer.toHexString(flags & ~(ALL_FLAGS | CHANGING_FLAGS)) + " in queue meta file: " + file);
         }
-        if (!compacting && (flags & COMPACTING_FLAG) != 0) {
+        if (!changing && (flags & COMPACTING_FLAG) != 0) {
             throw new IllegalStateException("Queue " + file.getParentFile() + " is being compacted, or its " +
                     "compaction was interrupted: complete it with QueueAdmin.compact() or mmap-admin compact");
+        }
+        if (!changing && (flags & REPAIRING_FLAG) != 0) {
+            throw new IllegalStateException("Queue " + file.getParentFile() + " is being repaired, or its " +
+                    "repair was interrupted: complete it with QueueAdmin.repair(..) or mmap-admin repair");
         }
         return new QueueLayoutConfigImpl(
                 buffer.getInt(HEADER_REGION_SIZE_OFFSET),
@@ -318,8 +327,22 @@ enum QueueMetaFile {
      * @throws IOException if writing fails
      */
     static void rewriteFlags(final FileChannel channel, final QueueLayoutConfig layout) throws IOException {
+        rewriteFlags(channel, layout, false);
+    }
+
+    /**
+     * Rewrites the flags of the given layout like {@link #rewriteFlags(FileChannel, QueueLayoutConfig)}, with or
+     * without the repairing flag.
+     *
+     * @param channel   the channel of the meta file
+     * @param layout    the layout with the flags to write
+     * @param repairing true to set the repairing flag
+     * @throws IOException if writing fails
+     */
+    static void rewriteFlags(final FileChannel channel, final QueueLayoutConfig layout, final boolean repairing)
+            throws IOException {
         final ByteBuffer buffer = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        buffer.putInt(0, flags(layout));
+        buffer.putInt(0, flags(layout) | (repairing ? REPAIRING_FLAG : 0));
         while (buffer.hasRemaining()) {
             channel.write(buffer, FLAGS_OFFSET + buffer.position());
         }
@@ -335,12 +358,28 @@ enum QueueMetaFile {
      * @throws IOException if reading fails
      */
     static boolean compacting(final FileChannel channel) throws IOException {
+        return (readFlags(channel) & COMPACTING_FLAG) != 0;
+    }
+
+    /**
+     * Returns whether the repairing flag is set in the given channel of an existing meta file, while the caller holds
+     * the open lock.
+     *
+     * @param channel the channel of the meta file
+     * @return true if the queue is being repaired
+     * @throws IOException if reading fails
+     */
+    static boolean repairing(final FileChannel channel) throws IOException {
+        return (readFlags(channel) & REPAIRING_FLAG) != 0;
+    }
+
+    private static int readFlags(final FileChannel channel) throws IOException {
         final ByteBuffer buffer = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
         int read;
         do {
             read = channel.read(buffer, FLAGS_OFFSET + buffer.position());
         } while (read >= 0 && buffer.hasRemaining());
-        return (buffer.getInt(0) & COMPACTING_FLAG) != 0;
+        return buffer.getInt(0);
     }
 
     /**

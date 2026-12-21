@@ -43,6 +43,7 @@ import org.tools4j.mmap.queue.api.IndexReader;
 import org.tools4j.mmap.queue.api.IterableContext;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.QueueAdmin;
+import org.tools4j.mmap.queue.api.RepairDecider;
 import org.tools4j.mmap.queue.api.RepairStrategy;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
@@ -419,7 +420,17 @@ public final class QueueAdminImpl implements QueueAdmin {
     public long repair(final RepairStrategy strategy) {
         requireNonNull(strategy);
         try (final ExclusiveAccess access = exclusiveAccess()) {
-            return QueueRecovery.repair(files, QueueLayoutConfigs.applyLayout(defaults, access.layout), strategy);
+            return QueueRepair.repair(files, QueueLayoutConfigs.applyLayout(defaults, access.layout), strategy,
+                    access::markRepairing, access::clearRepairing);
+        }
+    }
+
+    @Override
+    public long repair(final RepairDecider decider) {
+        requireNonNull(decider);
+        try (final ExclusiveAccess access = exclusiveAccess()) {
+            return QueueRepair.repair(files, QueueLayoutConfigs.applyLayout(defaults, access.layout), decider,
+                    access::markRepairing, access::clearRepairing);
         }
     }
 
@@ -526,19 +537,29 @@ public final class QueueAdminImpl implements QueueAdmin {
 
     /**
      * Returns exclusive access to the queue, after completing a compaction that was interrupted after its copy was
-     * complete.
+     * complete, or a repair that was interrupted after its journal was complete. Their flags are mutually exclusive;
+     * if both were set, the compaction would win, as it replaces the queue files, the repair journal included.
      */
     private ExclusiveAccess exclusiveAccess() {
         final ExclusiveAccess access = new ExclusiveAccess();
-        if (access.compacting) {
-            try {
+        try {
+            if (access.compacting) {
                 completeCompaction(access);
-            } catch (final Throwable t) {
-                Closeables.closeOnFailure(access, t);
-                throw t;
+            } else if (access.repairing) {
+                QueueRepair.complete(files, QueueLayoutConfigs.applyLayout(defaults, access.layout),
+                        access::clearRepairing);
             }
+        } catch (final Throwable t) {
+            Closeables.closeOnFailure(access, t);
+            throw t;
         }
         return access;
+    }
+
+    /** Reads a flag of the meta file from its channel */
+    @FunctionalInterface
+    private interface FlagReader {
+        boolean read(FileChannel channel) throws IOException;
     }
 
     /**
@@ -551,6 +572,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         final RandomAccessFile metaFile;
         QueueLayoutConfigImpl layout;
         boolean compacting;
+        boolean repairing;
 
         ExclusiveAccess() {
             final File file = files.metaFile();
@@ -574,7 +596,8 @@ public final class QueueAdminImpl implements QueueAdmin {
             }
             try {
                 this.layout = readLayout(metaFile.getChannel(), file);
-                this.compacting = readCompacting(metaFile.getChannel(), file);
+                this.compacting = readFlag(QueueMetaFile::compacting, file);
+                this.repairing = readFlag(QueueMetaFile::repairing, file);
             } catch (final Throwable t) {
                 Closeables.closeOnFailure(metaFile, t);
                 unlockOnFailure(t);
@@ -620,9 +643,9 @@ public final class QueueAdminImpl implements QueueAdmin {
             return stored;
         }
 
-        private boolean readCompacting(final FileChannel channel, final File file) {
+        private boolean readFlag(final FlagReader reader, final File file) {
             try {
-                return QueueMetaFile.compacting(channel);
+                return reader.read(metaFile.getChannel());
             } catch (final IOException e) {
                 throw new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
             }
@@ -663,6 +686,26 @@ public final class QueueAdminImpl implements QueueAdmin {
             writeLayout(newLayout);
             layout = newLayout;
             compacting = false;
+            repairing = false;
+        }
+
+        /** Rewrites the flags with the repairing flag set, the commit point of a repair moving entries */
+        void markRepairing() {
+            rewriteRepairing(true);
+        }
+
+        /** Rewrites the flags with the repairing flag cleared, completing a repair moving entries */
+        void clearRepairing() {
+            rewriteRepairing(false);
+        }
+
+        private void rewriteRepairing(final boolean set) {
+            try {
+                QueueMetaFile.rewriteFlags(metaFile.getChannel(), layout, set);
+            } catch (final IOException e) {
+                throw new IllegalStateException("Writing queue meta file " + files.metaFile() + " failed: " + e, e);
+            }
+            repairing = set;
         }
 
         private void rewriteCompacting(final QueueLayoutConfig newLayout) {

@@ -9,6 +9,8 @@ Contents:
 * [Recovery](#recovery)
 * [Copies](#copies)
 * [Repair](#repair)
+  * [Interrupted repairs](#interrupted-repairs)
+  * [After a failed sync](#after-a-failed-sync)
 * [Why it is safe](#why-it-is-safe)
 
 ## Introduction
@@ -190,22 +192,50 @@ recovery read the queue. A queue that is clean, and whose sync did not fail, is 
 
 | Strategy | Repair |
 |---|---|
-| `TRUNCATE_AT_FIRST_INVALID` (default) | removes the first invalid entry and all after it |
-| `REMOVE_INVALID` | removes the invalid entries only; the entries after them move down, and get new indices |
-| `TRUNCATE_TO_DURABLE` | removes all entries after the durable index |
+| `TRUNCATE_AT_FIRST_INVALID` | removes the first invalid entry and all after it |
+| `REMOVE_INVALID` | removes the invalid entries only; the entries after them move down, and get new indices; only with checksums |
+| `TRUNCATE_TO_DURABLE` | removes all entries after the durable index; only for a queue that syncs |
 
-With an `InvalidEntryDecider`, each entry failing its checksum is decided first: accepted, which stores its checksum
-anew, so the entry counts as valid; rejected; or the repair is aborted without changes. The decisions are applied
-after the last one. The command line tool decides interactively with `repair --interactive`, showing the bytes of each
-entry.
+`REMOVE_INVALID` requires checksums, as without them, a torn entry with a valid length cannot be detected.
+`QueueAdmin.repair(decider)` asks a `RepairDecider` instead, for instance the user, or code validating the data as the
+application defines it, which also works without checksums. It gets each invalid entry with its finding: `GAP`,
+`MISSING_PAYLOAD`, `INVALID_LENGTH`, or `CHECKSUM`; in a queue that syncs without checksums also every other entry
+after the durable index, as `UNCHECKED`. Entries with data, those failing their checksum and unchecked ones, are passed
+for inspection.
 
-Removing an entry while keeping a later one may break the order of events an application relies on, for instance a
-cancel whose order was removed; truncating at the first invalid entry keeps a consistent history.
+| Decision | For | Repair |
+|---|---|---|
+| `KEEP` | `CHECKSUM`, `UNCHECKED` | keeps the entry; a failed checksum is stored anew, so the entry counts as valid |
+| `REMOVE` | all | removes the entry, or the gap; the entries after it move down |
+| `TRUNCATE` | all | removes the entry and all after it, without asking for them |
+| `ABORT` | all | ends the repair, changing nothing |
 
-After a failed sync, fix its cause first, for instance a full or failing disk. The repair checks the entries as they
-are in the page cache of the operating system, which may differ from those on disk after a failed sync, as the
-operating system may drop the error and mark the pages written; restart the machine before repairing to check the
-entries as they are on disk.
+The decisions are applied once all are made, so that the queue is unchanged if the decider aborts or fails. Removing
+an entry while keeping a later one may break the order of events an application relies on, for instance a cancel whose
+order was removed; truncating at the first invalid entry keeps a consistent history.
+
+Only entries after the durable index are removed or moved: readers of durable entries only see no change, while
+readers open during a repair may find other entries at the indices they read after the durable index.
+
+### Interrupted repairs
+Truncating clears the headers from the last one downwards, so the queue stays dense if this is interrupted, and the
+next repair completes it. Moving entries is written ahead: while deciding, the repair writes the new headers of all
+entries from the first one moved to the journal file `<name>_jrnl.mmq`, 8 bytes each, through a mapping with the system
+defaults of mappings (`mmap.mapping.*`), so that a large repair needs no memory for them; it then syncs the file and
+sets the repairing flag in the meta file, the commit point. Then it writes the headers, the checksums of the moved entries for their new indices (the checksum
+covers the index), clears the headers after them, finishes as above, clears the flag and deletes the journal. While
+the flag is set, the queue cannot be opened, also by older versions; the next operation of `QueueAdmin` with
+exclusive access completes the repair from the journal first, which is repeatable, as it never reads the headers it
+overwrites.
+
+### After a failed sync
+Fix the cause of the failure first, for instance a full or failing disk. After a failed sync, the operating system may
+drop the error and mark the pages clean, although they are not on disk: the page cache still holds the entries as
+written, so a repair finds them valid, and a sync writes nothing. So the repair writes every page of the entries kept
+after the durable index, and of their headers, once more, with an atomic write of the value it holds, marking the
+page dirty, before syncing them. If the page cache still holds the entries, they now reach the disk; if they were
+evicted and read back from disk, the repair checked them as they are on disk; and if the disk still fails, the sync
+fails again, and so does the repair.
 
 ## Why it is safe
 * Writers open and close with the open lock held exclusively, and readers open with it held shared, so nobody

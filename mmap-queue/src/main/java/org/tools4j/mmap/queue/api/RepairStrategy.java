@@ -35,6 +35,13 @@ public enum RepairStrategy {
      */
     TRUNCATE_AT_FIRST_INVALID,
     /**
+     * Removes the invalid entries only; the entries after an invalid entry move down by one index, their checksums
+     * stored anew, as the checksum of an entry covers its index. Only for queues with checksums, as without, a torn
+     * payload with a valid length cannot be detected: to remove entries of a queue without checksums, decide for each
+     * entry through {@link QueueAdmin#repair(RepairDecider)}.
+     */
+    REMOVE_INVALID,
+    /**
      * Removes all entries after the durable index, also valid ones; all entries of a copy, whose durable index is not
      * trusted, as a copy is not known to be on disk.
      */

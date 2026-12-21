@@ -31,6 +31,7 @@ import org.tools4j.mmap.mapping.api.Mappings;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.queue.api.EntryFinding;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
@@ -45,29 +46,17 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConf
  * The scan of a queue for crash recovery: finds the invalid entries from a start index to the end of the header
  * files, as an invalid entry may be followed by valid ones, through read-only mappings with a synchronous mapping
  * strategy, changing nothing. An entry is invalid if its header is missing while a later one is not (a
- * {@link Defect#GAP gap}), if its payload is missing ({@link Defect#MISSING_PAYLOAD}), if its data length is invalid
- * ({@link Defect#INVALID_LENGTH}), or if it fails its checksum ({@link Defect#CHECKSUM}), checked only if the queue
- * has checksums. Without checksums, a torn payload with a valid length cannot be detected.
+ * {@link EntryFinding#GAP gap}), if its payload is missing ({@link EntryFinding#MISSING_PAYLOAD}), if its data length
+ * is invalid ({@link EntryFinding#INVALID_LENGTH}), or if it fails its checksum ({@link EntryFinding#CHECKSUM}),
+ * checked only if the queue has checksums. Without checksums, a torn payload with a valid length cannot be detected.
  * <p>
  * The queue must not be appended to while it is scanned, or appends committing out of order may show as gaps.
  * <p>
- * Allocates the mappings, one per appender ID found, and a buffer for checksums, once per scan, which runs once when
- * a queue is recovered or checked, not on a hot path.
+ * Allocates the mappings, one per appender ID found, a buffer for checksums and a handler, once per scan, which runs
+ * once when a queue is recovered, checked or repaired, not on a hot path.
  */
 enum RecoveryScan {
     ;
-
-    /** Why an entry is invalid */
-    enum Defect {
-        /** The header is missing while the header of a later entry is not */
-        GAP,
-        /** The payload of the entry is missing: its file is missing or ends before it, for instance in a copy */
-        MISSING_PAYLOAD,
-        /** The data length stored with the entry is invalid, as in a torn payload */
-        INVALID_LENGTH,
-        /** The checksum stored with the entry differs from the one computed */
-        CHECKSUM
-    }
 
     /** Receives the invalid entries in index order */
     @FunctionalInterface
@@ -76,19 +65,52 @@ enum RecoveryScan {
          * Invoked for an invalid entry.
          *
          * @param index  the index of the entry
-         * @param defect why the entry is invalid
+         * @param defect why the entry is invalid, never {@link EntryFinding#UNCHECKED}
          */
-        void onDefect(long index, Defect defect);
+        void onDefect(long index, EntryFinding defect);
+    }
+
+    /** How a scan goes on after an index passed to its {@link ScanHandler} */
+    enum ScanControl {
+        /** Goes on checking the entries */
+        CHECK,
+        /**
+         * Only finds the end index from here on, reading the headers only: no payload is checked, and no further index
+         * passed to the handler
+         */
+        FIND_END,
+        /** Ends the scan at once, its result incomplete */
+        ABORT
     }
 
     /**
-     * The result of a scan.
+     * Receives every index from the start index to the end, the gaps included, in index order, until it returns other
+     * than {@link ScanControl#CHECK}
+     */
+    @FunctionalInterface
+    interface ScanHandler {
+        /**
+         * Invoked for an index, returning how the scan goes on.
+         *
+         * @param index   the index
+         * @param header  the header of the entry, {@link Headers#NULL_HEADER} for a gap
+         * @param defect  why the entry is invalid, never {@link EntryFinding#UNCHECKED}, or null if it is valid
+         * @param payload the payload buffer at the start of the entry if its data is readable, that is if it is valid
+         *                or fails its checksum, valid only during the call, null otherwise
+         * @return how the scan goes on
+         */
+        ScanControl onIndex(long index, long header, EntryFinding defect, MemoryBuffer payload);
+    }
+
+    /**
+     * The result of a scan. The counts and the first defect cover only the entries checked, all of them unless the
+     * handler returned {@link ScanControl#FIND_END}; after {@link ScanControl#ABORT}, the result is incomplete.
      *
      * @param fromIndex        the index the scan started at
      * @param endIndex         the index after the last entry with a header, the start index if there is none
-     * @param entries          the number of entries with a header from the start index
-     * @param defects          the number of invalid entries, including the indices of gaps
-     * @param firstDefectIndex the index of the first invalid entry, {@link Index#NULL} if all are valid
+     * @param entries          the number of entries checked
+     * @param defects          the number of invalid entries checked, including the indices of gaps
+     * @param firstDefectIndex the index of the first invalid entry, {@link Index#NULL} if all checked are valid
      */
     record Result(long fromIndex, long endIndex, long entries, long defects, long firstDefectIndex) {}
 
@@ -107,6 +129,29 @@ enum RecoveryScan {
                        final long fromIndex,
                        final DefectHandler handler) {
         requireNonNull(handler);
+        return scan(files, config, fromIndex, (index, header, defect, payload) -> {
+            if (defect != null) {
+                handler.onDefect(index, defect);
+            }
+            return ScanControl.CHECK;
+        });
+    }
+
+    /**
+     * Scans the entries of the queue from the given index to the end of its header files, passing every index to the
+     * handler until it returns other than {@link ScanControl#CHECK}.
+     *
+     * @param files     the queue files
+     * @param config    the queue config with the layout of the queue applied
+     * @param fromIndex the index to start at, the one after the durable index, or the first index for a copy
+     * @param handler   the handler receiving each index
+     * @return the result of the scan
+     * @throws IllegalStateException if mapping fails
+     */
+    static Result scan(final QueueFiles files,
+                       final QueueConfig config,
+                       final long fromIndex,
+                       final ScanHandler handler) {
         try (final DynamicMapping header = Mappings.dynamicMapping(files.headerFile(), OpenMode.READ_ONLY_LAZY,
                 headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
                         config.pollerConfig().maxOpenHeaderFiles(), 0, false));
@@ -115,6 +160,7 @@ enum RecoveryScan {
             long entries = 0;
             long defects = 0;
             long firstDefectIndex = Index.NULL;
+            ScanControl control = ScanControl.CHECK;
             for (long index = fromIndex; index <= Index.MAX; index++) {
                 if (!header.moveToExisting(Headers.headerPositionForIndex(index), HEADER_LENGTH)) {
                     break;
@@ -123,23 +169,30 @@ enum RecoveryScan {
                 if (hdr == NULL_HEADER) {
                     continue;
                 }
-                for (long gap = endIndex; gap < index; gap++) {
-                    handler.onDefect(gap, Defect.GAP);
-                }
-                final Defect defect = payloads.check(hdr, index);
-                if (defect != null) {
-                    handler.onDefect(index, defect);
-                }
-                if (firstDefectIndex == Index.NULL) {
-                    if (index > endIndex) {
-                        firstDefectIndex = endIndex;
-                    } else if (defect != null) {
-                        firstDefectIndex = index;
+                for (long gap = endIndex; gap < index && control == ScanControl.CHECK; gap++) {
+                    if (firstDefectIndex == Index.NULL) {
+                        firstDefectIndex = gap;
                     }
+                    defects++;
+                    control = handler.onIndex(gap, NULL_HEADER, EntryFinding.GAP, null);
                 }
-                defects += index - endIndex + (defect != null ? 1 : 0);
+                if (control == ScanControl.CHECK) {
+                    final MemoryBuffer payload = payloads.moveToPayload(hdr);
+                    final EntryFinding defect = payloads.check(payload, index);
+                    if (defect != null) {
+                        if (firstDefectIndex == Index.NULL) {
+                            firstDefectIndex = index;
+                        }
+                        defects++;
+                    }
+                    entries++;
+                    control = handler.onIndex(index, hdr, defect,
+                            defect == null || defect == EntryFinding.CHECKSUM ? payload : null);
+                }
                 endIndex = index + 1;
-                entries++;
+                if (control == ScanControl.ABORT) {
+                    break;
+                }
             }
             return new Result(fromIndex, endIndex, entries, defects, firstDefectIndex);
         }
@@ -163,25 +216,27 @@ enum RecoveryScan {
                     MemoryBuffers.allocateDirect(Long.BYTES) : null;
         }
 
-        /** Checks the payload of the entry with the given header, returning the defect, or null if it is valid */
-        Defect check(final long hdr, final long index) {
-            final MemoryBuffer buffer = moveToPayload(hdr);
+        /**
+         * Checks the payload of the entry at the given index, given its buffer at the entry start or null if it is
+         * missing, returning the defect, or null if it is valid
+         */
+        EntryFinding check(final MemoryBuffer buffer, final long index) {
             if (buffer == null) {
-                return Defect.MISSING_PAYLOAD;
+                return EntryFinding.MISSING_PAYLOAD;
             }
             final int length = EntryHeaderFlyweight.validLength(buffer, maxEntryLength);
             if (length < 0) {
-                return Defect.INVALID_LENGTH;
+                return EntryFinding.INVALID_LENGTH;
             }
             if (indexBuffer != null && buffer.getInt(EntryHeaderFlyweight.OFFSET_CHECKSUM) != EntryHeaderFlyweight
                     .checksum(EntryHeaderFlyweight.dataChecksum(buffer, length), index, indexBuffer, 0)) {
-                return Defect.CHECKSUM;
+                return EntryFinding.CHECKSUM;
             }
             return null;
         }
 
         /** Returns the buffer of the payload at the entry start, or null if the payload does not exist */
-        private MemoryBuffer moveToPayload(final long hdr) {
+        MemoryBuffer moveToPayload(final long hdr) {
             final int appenderId = Headers.appenderId(hdr);
             DynamicMapping mapping = mappings[appenderId];
             if (mapping == null) {
