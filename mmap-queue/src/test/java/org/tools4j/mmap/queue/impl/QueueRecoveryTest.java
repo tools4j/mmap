@@ -33,7 +33,10 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.api.ReadOnlyOpenMode;
+import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.queue.api.Appender;
+import org.tools4j.mmap.queue.api.Entry;
+import org.tools4j.mmap.queue.api.EntryFinding;
 import org.tools4j.mmap.queue.api.EntryHandler;
 import org.tools4j.mmap.queue.api.EntryIterator;
 import org.tools4j.mmap.queue.api.EntryReader;
@@ -46,6 +49,7 @@ import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.QueueAdmin;
 import org.tools4j.mmap.queue.api.ReadingContext;
 import org.tools4j.mmap.queue.api.RecoveryRequiredException;
+import org.tools4j.mmap.queue.api.RepairDecision;
 import org.tools4j.mmap.queue.api.RepairStrategy;
 import org.tools4j.mmap.queue.api.SyncState;
 import org.tools4j.mmap.queue.config.ChecksumMode;
@@ -55,21 +59,25 @@ import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
 /**
- * Unit test for {@link QueueRecovery} and {@link QueueWriterLock}, through queues opened with {@link QueueImpl}, and
- * repaired through {@link QueueAdminImpl}.
+ * Unit test for {@link QueueRecovery}, {@link QueueRepair} and {@link QueueWriterLock}, through queues opened with
+ * {@link QueueImpl}, and repaired through {@link QueueAdminImpl}.
  */
 class QueueRecoveryTest {
 
@@ -461,6 +469,143 @@ class QueueRecoveryTest {
         assertEquals(ENTRIES, size(dir));
     }
 
+    @Test
+    void repairRemovesInvalidEntriesMovingLaterOnesDown() throws IOException {
+        final File dir = crashedWithInvalidEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        assertEquals(2, QueueAdmin.of(dir).repair(RepairStrategy.REMOVE_INVALID));
+        assertEquals(ENTRIES - 2, size(dir));
+        assertEquals(ENTRIES - 3, durableIndex(dir), "entries kept synced");
+        assertTerms(dir, 3, 3);
+        assertFalse(new QueueFiles(dir).repairJournalFile().exists(), "journal deleted");
+        assertEquals(entriesWithout(60, 70), entries(dir));
+        assertEquals(ENTRIES - 2, QueueAdmin.of(dir).validateChecksums(index -> fail("invalid entry " + index)),
+                "checksums stored for the new indices");
+        open(dir, RecoveryMode.MANUAL).close();
+        assertEquals(List.of(), warnings, "clean");
+    }
+
+    @Test
+    void repairCannotRemoveInvalidEntriesWithoutChecksums() throws IOException {
+        final File dir = crashedWithInvalidEntries(config(RecoveryMode.MANUAL, ChecksumMode.OFF));
+        assertThrows(IllegalStateException.class, () -> QueueAdmin.of(dir).repair(RepairStrategy.REMOVE_INVALID));
+        assertEquals(ENTRIES, size(dir));
+    }
+
+    @Test
+    void repairAsksDeciderForInvalidEntries() throws IOException {
+        final File dir = crashedWithInvalidEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        final List<String> asked = new ArrayList<>();
+        assertEquals(1, QueueAdmin.of(dir).repair((index, finding, entry) -> {
+            asked.add(index + ":" + finding + ":" + (entry == null ? null : entry.index()));
+            return finding == EntryFinding.CHECKSUM ? RepairDecision.KEEP : RepairDecision.REMOVE;
+        }));
+        assertEquals(List.of("60:CHECKSUM:60", "70:GAP:null"), asked);
+        final List<String> expected = entriesWithout(70);
+        expected.set(60, entries(dir).get(60));
+        assertEquals(expected, entries(dir), "corrupt entry kept");
+        assertEquals(ENTRIES - 1, QueueAdmin.of(dir).validateChecksums(index -> fail("invalid entry " + index)),
+                "checksum of the entry kept stored anew");
+        open(dir, RecoveryMode.MANUAL).close();
+    }
+
+    @Test
+    void repairWithoutChecksumsAsksDeciderForEveryEntryAfterTheDurableIndex() throws IOException {
+        final File dir = crashedWithInvalidEntries(config(RecoveryMode.MANUAL, ChecksumMode.OFF));
+        final List<String> asked = new ArrayList<>();
+        assertEquals(2, QueueAdmin.of(dir).repair((index, finding, entry) -> {
+            asked.add(index + ":" + finding);
+            assertEquals(finding == EntryFinding.UNCHECKED, entry != null, "entry passed if it has data");
+            return index == 60 || finding == EntryFinding.GAP ? RepairDecision.REMOVE : RepairDecision.KEEP;
+        }));
+        assertEquals(IntStream.range((int) DURABLE_INDEX + 1, ENTRIES)
+                .mapToObj(i -> i + ":" + (i == 70 ? EntryFinding.GAP : EntryFinding.UNCHECKED))
+                .collect(Collectors.toList()), asked);
+        assertEquals(entriesWithout(60, 70), entries(dir, ChecksumMode.OFF));
+        open(dir, RecoveryMode.MANUAL, ChecksumMode.OFF).close();
+        assertEquals(List.of(), warnings, "clean");
+    }
+
+    @Test
+    void repairChangesNothingIfDeciderAbortsOrKeepsGap() throws IOException {
+        final File dir = crashedWithInvalidEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        assertEquals(0, admin.repair((index, finding, entry) ->
+                finding == EntryFinding.GAP ? RepairDecision.ABORT : RepairDecision.REMOVE));
+        assertThrows(IllegalArgumentException.class, () -> admin.repair((index, finding, entry) ->
+                finding == EntryFinding.GAP ? RepairDecision.KEEP : RepairDecision.REMOVE));
+        assertEquals(ENTRIES, size(dir));
+        assertEquals(DURABLE_INDEX, durableIndex(dir));
+        assertThrows(RecoveryRequiredException.class, () -> open(dir, RecoveryMode.MANUAL), "still to be repaired");
+    }
+
+    @Test
+    void interruptedRepairIsCompletedFromItsJournal() throws IOException {
+        final QueueConfig config = config(RecoveryMode.MANUAL, ChecksumMode.ON);
+        final File dir = crashedWithInvalidEntries(config);
+        final QueueFiles files = new QueueFiles(dir);
+        final QueueConfig layoutConfig = QueueLayoutConfigs.applyLayout(config, QueueMetaFile.read(files));
+        final IllegalStateException crash = new IllegalStateException("crash");
+        assertThrows(IllegalStateException.class, () -> QueueRepair.repair(files, layoutConfig,
+                RepairStrategy.REMOVE_INVALID, () -> {
+                    markRepairing(files);
+                    throw crash;
+                }, () -> fail("not cleared")));
+        assertTrue(files.repairJournalFile().exists(), "journal written");
+        final IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> open(dir, RecoveryMode.MANUAL));
+        assertTrue(exception.getMessage().contains("is being repaired"), exception.getMessage());
+        assertThrows(IllegalStateException.class, () -> openReader(dir, OpenMode.READ_ONLY));
+        assertEquals(0, QueueAdmin.of(dir).repair(RepairStrategy.TRUNCATE_AT_FIRST_INVALID),
+                "completed first, then nothing left to repair");
+        assertFalse(files.repairJournalFile().exists(), "journal deleted");
+        assertEquals(entriesWithout(60, 70), entries(dir));
+        assertEquals(ENTRIES - 3, durableIndex(dir));
+        open(dir, RecoveryMode.MANUAL).close();
+        assertEquals(List.of(), warnings, "clean");
+    }
+
+    @Test
+    void repairJournalSpansRegions() throws IOException {
+        final int entries = (int) (4 * REGION_SIZE_GRANULARITY / Long.BYTES);
+        final QueueConfig config = config(RecoveryMode.MANUAL, ChecksumMode.ON);
+        final File dir = appendEntries(config, entries);
+        crash(dir);
+        RecoveryScanTest.corruptData(dir, config, 60);
+        final String regionSize = System.getProperty(MappingConfigurations.REGION_SIZE_PROPERTY);
+        System.setProperty(MappingConfigurations.REGION_SIZE_PROPERTY, String.valueOf(REGION_SIZE_GRANULARITY));
+        try {
+            assertEquals(1, QueueAdmin.of(dir).repair(RepairStrategy.REMOVE_INVALID));
+        } finally {
+            if (regionSize == null) {
+                System.clearProperty(MappingConfigurations.REGION_SIZE_PROPERTY);
+            } else {
+                System.setProperty(MappingConfigurations.REGION_SIZE_PROPERTY, regionSize);
+            }
+        }
+        assertEquals(entries - 1, size(dir));
+        assertEquals(entries - 1, QueueAdmin.of(dir).validateChecksums(index -> fail("invalid entry " + index)));
+        final List<String> read = entries(dir);
+        assertEquals(entry(59), read.get(59));
+        assertEquals(entry(61), read.get(60), "moved down");
+        assertEquals(entry(entries - 1), read.get(entries - 2));
+    }
+
+    @Test
+    void repairAfterFailedSyncKeepsValidEntriesAfterTheDurableIndex() {
+        final File dir = appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        crash(dir);
+        try (final QueueSyncFile syncFile = openSyncFile(dir)) {
+            syncFile.markFailed();
+        }
+        assertEquals(0, QueueAdmin.of(dir).repair(RepairStrategy.TRUNCATE_AT_FIRST_INVALID));
+        assertEquals(ENTRIES - 1, durableIndex(dir), "entries written once more and synced");
+        assertEquals(entriesWithout(), entries(dir));
+        try (final Queue queue = open(dir, RecoveryMode.MANUAL)) {
+            assertEquals(SyncState.OK, queue.durability().syncState());
+        }
+        assertEquals(List.of(), warnings);
+    }
+
     private QueueConfig config(final RecoveryMode recoveryMode, final ChecksumMode checksumMode) {
         return QueueConfig.configure()
                 .headerRegionSize(REGION_SIZE)
@@ -506,14 +651,17 @@ class QueueRecoveryTest {
 
     /** Creates the queue and appends entries of two appenders in turn, all durable once closed */
     private File appendEntries(final QueueConfig config) {
+        return appendEntries(config, ENTRIES);
+    }
+
+    private File appendEntries(final QueueConfig config, final int entries) {
         final File dir = tempDir.resolve("queue").toFile();
         try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config);
              final Appender appender0 = queue.createAppender();
              final Appender appender1 = queue.createAppender()) {
-            for (int i = 0; i < ENTRIES; i++) {
-                final String entry = "entry " + i + (i % 3 == 0 ? "" : " with a few more bytes");
+            for (int i = 0; i < entries; i++) {
                 assertEquals(i, (i % 2 == 0 ? appender0 : appender1)
-                        .append(entry.getBytes(StandardCharsets.US_ASCII)));
+                        .append(entry(i).getBytes(StandardCharsets.US_ASCII)));
             }
         }
         return dir;
@@ -539,6 +687,44 @@ class QueueRecoveryTest {
         RecoveryScanTest.corruptData(dir, config, 60);
         RecoveryScanTest.clearHeader(dir, config, 70);
         return dir;
+    }
+
+    private static String entry(final int index) {
+        return "entry " + index + (index % 3 == 0 ? "" : " with a few more bytes");
+    }
+
+    /** Returns the entries appended, without those at the given indices */
+    private static List<String> entriesWithout(final int... indices) {
+        return IntStream.range(0, ENTRIES)
+                .filter(i -> IntStream.of(indices).noneMatch(removed -> removed == i))
+                .mapToObj(QueueRecoveryTest::entry)
+                .collect(Collectors.toList());
+    }
+
+    private List<String> entries(final File dir) {
+        return entries(dir, ChecksumMode.ON);
+    }
+
+    private List<String> entries(final File dir, final ChecksumMode checksumMode) {
+        final List<String> entries = new ArrayList<>();
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY, config(RecoveryMode.MANUAL, checksumMode));
+             final EntryIterator iterator = queue.createEntryIterator();
+             final IterableContext context = iterator.readingFromFirst()) {
+            for (final Entry entry : context) {
+                final byte[] data = new byte[entry.buffer().capacity()];
+                entry.buffer().getBytes(0, data);
+                entries.add(new String(data, StandardCharsets.US_ASCII));
+            }
+        }
+        return entries;
+    }
+
+    private static void markRepairing(final QueueFiles files) {
+        try (final RandomAccessFile metaFile = new RandomAccessFile(files.metaFile(), "rw")) {
+            QueueMetaFile.rewriteFlags(metaFile.getChannel(), QueueMetaFile.read(files), true);
+        } catch (final IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Leaves the queue as a writer crashing after the durable index would: its term open */

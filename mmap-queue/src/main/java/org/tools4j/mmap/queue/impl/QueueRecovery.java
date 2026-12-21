@@ -35,7 +35,6 @@ import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.RecoveryRequiredException;
-import org.tools4j.mmap.queue.api.RepairStrategy;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.RecoveryMode;
@@ -50,10 +49,11 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.headerMappingConfi
 
 /**
  * What the first writer to open a queue and the last writer to close it do, while holding the open lock and the
- * {@linkplain QueueWriterLock writer lock} exclusively, how a reader checks whether it may read the queue, and how the
- * admin repairs it, see docs/crash-recovery.md. The first writer releases all appender IDs, as no appender is running,
- * and, if the queue syncs, recovers it unless it is clean, then starts a new term; the last writer ends the term
- * cleanly if all entries are durable. A queue whose sync failed cannot be opened for writing until it is repaired.
+ * {@linkplain QueueWriterLock writer lock} exclusively, and how a reader checks whether it may read the queue, see
+ * docs/crash-recovery.md; the admin repairs a queue through {@link QueueRepair}. The first writer releases all
+ * appender IDs, as no appender is running, and, if the queue syncs, recovers it unless it is clean, then starts a new
+ * term; the last writer ends the term cleanly if all entries are durable. A queue whose sync failed cannot be opened
+ * for writing until it is repaired.
  * <p>
  * Allocates mappings, lock files, the ID pool and messages, once per first or last writer, and once per reader queue
  * instance opening a queue that is not clean, not on a hot path. Recoveries, and readers waiting for one or checking
@@ -222,7 +222,7 @@ enum QueueRecovery {
      * Returns the durable index recovery relies on: none for a copy, as a copy is not known to be on disk, and may
      * have been copied file by file while writers were appending, so that entries before its durable index are torn
      */
-    private static long trustedDurableIndex(final QueueSyncFile syncFile, final long fileId) {
+    static long trustedDurableIndex(final QueueSyncFile syncFile, final long fileId) {
         return syncFile.fileId() != fileId ? Index.NULL : syncFile.persistedIndex();
     }
 
@@ -299,54 +299,6 @@ enum QueueRecovery {
     /** Returns the index of the first invalid entry, the end index if all are valid */
     private static long validEnd(final RecoveryScan.Result scan) {
         return scan.firstDefectIndex() == Index.NULL ? scan.endIndex() : scan.firstDefectIndex();
-    }
-
-    /**
-     * Repairs the queue, also after a failed sync, while holding the open lock and the writer lock exclusively, so
-     * that no writer is alive: scans the entries after the {@linkplain #trustedDurableIndex trusted durable index}, all
-     * entries if the queue does not sync, and removes entries from the first one the strategy does not keep. If the
-     * queue syncs, it then syncs the queue files to disk, sets the durable index to the last entry kept, clears the
-     * failed flag and starts a term and ends it at once, synced, so that the queue is clean and readers waiting for its
-     * recovery read it. A queue that syncs, is clean and whose sync did not fail is left as it is.
-     *
-     * @param files    the queue files
-     * @param config   the queue config with the layout of the queue applied
-     * @param strategy the repair strategy
-     * @return the number of entries removed
-     * @throws IllegalStateException if truncating to the durable index a queue that does not sync, which has no
-     *                               durable index, or if mapping or syncing fails
-     */
-    static long repair(final QueueFiles files, final QueueConfig config, final RepairStrategy strategy) {
-        if (config.syncMode() != SyncMode.ON) {
-            if (strategy == RepairStrategy.TRUNCATE_TO_DURABLE) {
-                throw new IllegalStateException("Queue " + files.queueName() + " cannot be truncated to its durable " +
-                        "index, as it does not sync");
-            }
-            final RecoveryScan.Result scan = RecoveryScan.scan(files, config, Index.FIRST, (index, defect) -> {});
-            return removeEntriesFrom(files, config, scan, validEnd(scan));
-        }
-        try (final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE,
-                config.lifecycleListener(), config.errorListener())) {
-            final long fileId = syncFile.idOfFile();
-            if (!syncFile.failed() && syncFile.clean(fileId)) {
-                return 0;
-            }
-            final long durableIndex = trustedDurableIndex(syncFile, fileId);
-            final RecoveryScan.Result scan = RecoveryScan.scan(files, config, durableIndex + 1, (index, defect) -> {});
-            final long keptEnd = strategy == RepairStrategy.TRUNCATE_TO_DURABLE ? durableIndex + 1 : validEnd(scan);
-            final long removed = removeEntriesFrom(files, config, scan, keptEnd);
-            final long lastKept = keptEnd - 1;
-            if (lastKept > durableIndex) {
-                files.syncFiles();
-            }
-            syncFile.lowerDurableIndex(lastKept);
-            syncFile.persist(lastKept);
-            syncFile.clearFailed();
-            syncFile.closeTerm(syncFile.startTerm(fileId));
-            syncFile.sync();
-            syncFile.publish(lastKept);
-            return removed;
-        }
     }
 
     /** Removes the entries from the given index to the end of the scan, if any, and returns their number */

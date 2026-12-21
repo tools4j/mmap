@@ -103,8 +103,10 @@ import java.util.function.Predicate;
  * <a href="#exclusive-access">exclusive access</a>: in {@link org.tools4j.mmap.queue.config.RecoveryMode#MANUAL
  * MANUAL} recovery mode, a queue with invalid entries, or without checksums with entries after the durable index,
  * cannot be opened for writing, failing with {@link RecoveryRequiredException}, nor can a queue whose sync to disk
- * failed. The strategy decides which entries are removed; then the entries kept are synced to disk, so that the queue
- * is clean, and opens again without recovery. Readers waiting for the recovery of the queue then read it.
+ * failed. The strategy, or a decider asked for each entry, decides which entries are removed; then the entries kept are
+ * synced to disk, so that the queue is clean, and opens again without recovery. Readers waiting for the recovery of
+ * the queue then read it. Only entries after the durable index are removed or move, so readers of durable entries
+ * only are not affected, while readers open meanwhile may find other entries at the indices they read after it.
  *
  * <h2 id="unused-files">Unused files</h2>
  * {@link #deleteUnusedFiles()} deletes the queue files no entry refers to, with exclusive access: the payload files of
@@ -290,22 +292,42 @@ public interface QueueAdmin {
      * Repairs the queue with exclusive access, see <a href="#repair">Repair</a>: finds the invalid entries after the
      * durable index, all entries of a copy, whose durable index is not trusted, or of a queue that does not sync, as
      * the first writer recovering the queue does, removes entries as defined by the strategy, and, if the queue syncs,
-     * syncs the entries kept to disk and marks the queue clean, also after a failed sync. Removing an entry clears its
-     * header, from the last entry downwards, so that the queue is consistent if this is interrupted, and calling it
-     * again completes it. Does nothing to a queue that syncs, is clean, and whose sync did not fail.
+     * syncs the entries kept to disk and marks the queue clean, also after a failed sync. Does nothing to a queue that
+     * syncs, is clean, and whose sync did not fail.
      * <p>
-     * After a failed sync, fix its cause first, for instance a full or failing disk. The entries are checked as they
-     * are in memory, in the page cache of the operating system, which may differ from those on disk after a failed
-     * sync; restart the machine before repairing to check them as they are on disk.
+     * The repair is consistent if interrupted, and completed by the next operation with exclusive access, for instance
+     * calling it again: truncating clears the headers from the last entry downwards, and removing single entries,
+     * moving the entries after them, is written ahead to a journal file; the queue cannot be opened until it is
+     * complete.
+     * <p>
+     * After a failed sync, fix its cause first, for instance a full or failing disk. The operating system may consider
+     * the entries written although they are not on disk, so the repair writes the entries kept after the durable index
+     * once more before syncing them.
      *
      * @param strategy the repair strategy
-     * @return the number of entries removed
+     * @return the number of entries removed, gaps included
      * @throws IllegalArgumentException if the queue no longer exists
      * @throws IllegalStateException    if the queue is open for writing, its open lock cannot be taken in time, the
-     *                                  queue does not sync and is to be truncated to its durable index, or syncing
-     *                                  fails
+     *                                  queue does not sync and is to be truncated to its durable index, has no
+     *                                  checksums and is to remove the invalid entries, or syncing fails
      */
     long repair(RepairStrategy strategy);
+
+    /**
+     * Repairs the queue like {@link #repair(RepairStrategy)}, asking the decider what to do with each invalid entry,
+     * and, if the queue syncs but has no checksums, also with each other entry after the durable index, which cannot
+     * be checked. The queue is changed only once all entries are decided, and not at all if the decider
+     * {@linkplain RepairDecision#ABORT aborts} or throws. Allocates an entry; the headers of the entries kept from the
+     * first one removed or rewritten are written to a journal file, 8 bytes each, not kept in memory.
+     *
+     * @param decider the decider, invoked on the calling thread
+     * @return the number of entries removed, gaps included, 0 if the decider aborts
+     * @throws IllegalArgumentException if the queue no longer exists, or the decider keeps an entry that is not
+     *                                  {@linkplain EntryFinding#keepable() keepable}
+     * @throws IllegalStateException    if the queue is open for writing, its open lock cannot be taken in time, or
+     *                                  syncing fails
+     */
+    long repair(RepairDecider decider);
 
     /**
      * Deletes the queue files no entry refers to, with exclusive access, see <a href="#unused-files">Unused files</a>.

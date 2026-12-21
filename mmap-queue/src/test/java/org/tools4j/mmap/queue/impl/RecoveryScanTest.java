@@ -31,13 +31,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.impl.RollingFiles;
 import org.tools4j.mmap.queue.api.Appender;
+import org.tools4j.mmap.queue.api.EntryFinding;
 import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
-import org.tools4j.mmap.queue.impl.RecoveryScan.Defect;
 import org.tools4j.mmap.queue.impl.RecoveryScan.Result;
+import org.tools4j.mmap.queue.impl.RecoveryScan.ScanControl;
 
 import java.io.File;
 import java.io.IOException;
@@ -94,6 +95,27 @@ class RecoveryScanTest {
         assertEquals(List.of("6:GAP", inLastRegion + ":GAP"), defects, "none before the start index");
     }
 
+    @Test
+    void handlerEndsCheckingOrAbortsTheScan() throws IOException {
+        final QueueConfig config = config(ChecksumMode.ON, false);
+        final File dir = appendEntries(config);
+        clearHeader(dir, config, 5);
+        clearHeader(dir, config, 6);
+        final List<Long> passed = new ArrayList<>();
+        assertEquals(new Result(0, ENTRIES, 5, 1, 5), scanFromFirst(dir, (index, header, defect, payload) -> {
+            passed.add(index);
+            return index == 5 ? ScanControl.FIND_END : ScanControl.CHECK;
+        }), "end found without checking after the first gap");
+        assertEquals(List.of(0L, 1L, 2L, 3L, 4L, 5L), passed);
+
+        passed.clear();
+        assertEquals(new Result(0, 3, 3, 0, Index.NULL), scanFromFirst(dir, (index, header, defect, payload) -> {
+            passed.add(index);
+            return index == 2 ? ScanControl.ABORT : ScanControl.CHECK;
+        }), "incomplete");
+        assertEquals(List.of(0L, 1L, 2L), passed);
+    }
+
     @ParameterizedTest(name = "checksumMode={0}")
     @ValueSource(strings = {"ON", "OFF"})
     void corruptDataFailsChecksumAndCorruptLengthIsInvalid(final ChecksumMode checksumMode) throws IOException {
@@ -142,7 +164,13 @@ class RecoveryScanTest {
                 QueueMetaFile.read(files)), fromIndex, handler);
     }
 
-    private static void noDefect(final long index, final Defect defect) {
+    private static Result scanFromFirst(final File dir, final RecoveryScan.ScanHandler handler) {
+        final QueueFiles files = new QueueFiles(dir);
+        return RecoveryScan.scan(files, QueueLayoutConfigs.applyLayout(QueueConfig.getDefault(),
+                QueueMetaFile.read(files)), Index.FIRST, handler);
+    }
+
+    private static void noDefect(final long index, final EntryFinding defect) {
         fail("defect " + defect + " of entry " + index);
     }
 

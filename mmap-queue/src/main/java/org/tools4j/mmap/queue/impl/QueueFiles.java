@@ -50,6 +50,7 @@ final class QueueFiles {
     private static final String HEADER_FILE_SUFFIX = "_head" + FILE_ENDING;
     private static final String ID_POOL_FILE_SUFFIX = "_apid" + FILE_ENDING;
     private static final String SYNC_FILE_SUFFIX = "_sync" + FILE_ENDING;
+    private static final String REPAIR_JOURNAL_FILE_SUFFIX = "_jrnl" + FILE_ENDING;
     /** Followed by the appender ID and the file ending */
     private static final String PAYLOAD_FILE_INFIX = "_data_";
 
@@ -62,6 +63,7 @@ final class QueueFiles {
     private final File firstRollingHeaderFile;
     private final File idPoolFile;
     private final File syncFile;
+    private final File repairJournalFile;
     //NOTE: lazily filled by plain writes from appender and reader threads; the race is benign: File is immutable with
     //      final fields, so a racily published instance is fully constructed, and racing threads at worst create
     //      equal duplicates
@@ -80,6 +82,7 @@ final class QueueFiles {
         this.firstRollingHeaderFile = RollingFiles.fileForIndex(headerFile, 0);
         this.idPoolFile = new File(queueFile, queueFile.getName() + ID_POOL_FILE_SUFFIX);
         this.syncFile = new File(queueFile, queueFile.getName() + SYNC_FILE_SUFFIX);
+        this.repairJournalFile = new File(queueFile, queueFile.getName() + REPAIR_JOURNAL_FILE_SUFFIX);
         this.payloadFiles = new File[Headers.MAX_APPENDERS];
         this.firstRollingPayloadFiles = new File[Headers.MAX_APPENDERS];
         this.payloadFileFactory = appenderId -> new File(queueFile, queueFile.getName() + PAYLOAD_FILE_INFIX +
@@ -170,6 +173,16 @@ final class QueueFiles {
 
     public File syncFile() {
         return syncFile;
+    }
+
+    /**
+     * Returns the repair journal file, holding the headers a repair writes when it moves entries, while it does, see
+     * {@link RepairJournal}.
+     *
+     * @return the repair journal file
+     */
+    public File repairJournalFile() {
+        return repairJournalFile;
     }
 
     public File payloadFile(final int appenderId) {
