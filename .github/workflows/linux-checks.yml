@@ -32,4 +32,17 @@ jobs:
           chmod +x etc/linux-checks/huge-pages.sh
           sudo etc/linux-checks/huge-pages.sh setup 128
       - name: Run checks
-        run: java --enable-native-access=ALL-UNNAMED etc/linux-checks/HugePageCheck.java run
+        run: java --enable-native-access=ALL-UNNAMED etc/linux-checks/HugePageCheck.java run > huge-page-check.md
+      - name: Publish the report as annotations
+        # one notice per section, readable through the API without a login, unlike the log and the job summary
+        if: always()
+        run: |
+          cat huge-page-check.md
+          python3 - <<'EOF'
+          import re
+          text = open('huge-page-check.md').read()
+          for section in re.split(r'\n(?=## )', text)[1:]:
+              title, _, body = section.partition('\n')
+              body = body.strip().replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+              print(f'::notice title={title[3:].replace(",", ";").replace(":", "")}::{body}')
+          EOF
