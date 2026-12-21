@@ -124,6 +124,13 @@ import java.util.function.Predicate;
  * {@link #releaseAppenderIds(int...)} release such IDs while other writers are running. Only release the ID of an
  * appender that is no longer running: the next appender acquires the released ID, and two appenders with the same ID
  * corrupt the queue by writing to the same payload file.
+ *
+ * <h2 id="stale-locks">Stale locks</h2>
+ * A process releases its locks of the queue files when it ends, also when it crashes, but a host that crashes on a
+ * network file system may leave stale locks on the file server, until the server times them out: queue instances then
+ * fail to open, and writers of another host refuse to join a writer they cannot tell from a stale lock.
+ * {@link #breakLocks()} breaks them. <b>Only break the locks if no process on any host uses the queue any more</b>:
+ * the locks exclude writers from each other and from admin changes, and a broken lock no longer excludes anyone.
  */
 public interface QueueAdmin {
     /**
@@ -397,6 +404,21 @@ public interface QueueAdmin {
      * @throws IllegalArgumentException if the queue no longer exists, or an ID is invalid, releasing none
      */
     int[] releaseAppenderIds(int... ids);
+
+    /**
+     * Breaks the locks of the queue, see <a href="#stale-locks">Stale locks</a>: tries to lock each lock file of the
+     * queue, to tell which ones are locked, then deletes them all and creates them anew, so that locks held on the
+     * deleted files no longer exclude anyone. <b>Only break the locks if no process on any host uses the queue any
+     * more</b>: a process holding a lock, on this or another host, looks the same as a stale lock. The queue is not
+     * recovered: the next writer to open recovers it as defined by its recovery mode, and releases the appender IDs of
+     * the crashed host.
+     *
+     * @return the lock files that were locked, empty if none was
+     * @throws IllegalArgumentException if the queue no longer exists
+     * @throws IllegalStateException    if the queue is in use in this process, or a lock file cannot be locked, deleted
+     *                                  or created, for instance if the file server keeps it open: it can close it
+     */
+    File[] breakLocks();
 
     /**
      * Returns the admin of the queue stored in the given directory.

@@ -28,6 +28,7 @@ import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.internal.Closeables;
+import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.api.ReadOnlyOpenMode;
@@ -48,6 +49,7 @@ import org.tools4j.mmap.queue.config.ReaderConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -91,6 +93,7 @@ public final class QueueImpl implements Queue, Describable {
         this.config = queueConfig.toImmutableQueueConfig();
         this.lifecycleListener = config.lifecycleListener();
         this.errorListener = config.errorListener();
+        warnIfOnNetworkFileSystem();
         final OpenedQueue opened = openQueue(openMode);
         this.effectiveConfig = new AtomicReference<>(opened.config());
         this.writerLock = opened.writerLock();
@@ -322,6 +325,29 @@ public final class QueueImpl implements Queue, Describable {
     private QueueConfig applyLayout(final QueueLayoutConfig layout) {
         warnIfDifferent(layout);
         return QueueLayoutConfigs.applyLayout(config, layout);
+    }
+
+    /**
+     * Warns if the queue directory is on a network file system: memory-mapped files are not coherent across hosts, and
+     * a host that crashes may leave stale locks on the file server. Not checked for a queue directory that does not
+     * exist yet, for instance of a lazy reader.
+     */
+    private void warnIfOnNetworkFileSystem() {
+        if (!files.directory().isDirectory()) {
+            return;
+        }
+        final String type;
+        try {
+            type = FileStores.type(files.directory());
+        } catch (final IOException e) {
+            //NOTE: a type that cannot be determined is not known to be a network file system
+            return;
+        }
+        if (FileStores.isNetwork(type)) {
+            errorListener.onWarning(this, "Queue is on a network file system of type " + type + ": use it from one " +
+                    "host only, as memory-mapped files are not coherent across hosts, and a host that crashes may " +
+                    "leave stale locks on the file server; see docs/crash-recovery.md");
+        }
     }
 
     private void warnIfDifferent(final QueueLayoutConfig layout) {

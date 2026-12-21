@@ -63,7 +63,8 @@ final class QueueWriterLock implements AutoCloseable {
      *
      * @param file the writer lock file
      * @return the lock, exclusive for the first writer, to be closed
-     * @throws IllegalStateException if the file cannot be opened or locked
+     * @throws IllegalStateException if the file cannot be opened or locked, or the lock is held exclusively, which is
+     *                               only possible for a stale lock
      */
     static QueueWriterLock lock(final File file) {
         final LockFile lock;
@@ -74,8 +75,10 @@ final class QueueWriterLock implements AutoCloseable {
         }
         try {
             final boolean first = lock.tryLock();
-            if (!first) {
-                lock.lockShared();
+            if (!first && !lock.tryLockShared()) {
+                throw new IllegalStateException("Queue writer lock " + file + " is held exclusively, which a " +
+                        "process only does while holding the open lock, held by this one: a host that crashed left " +
+                        "a stale lock on a network file system; " + QueueLocks.breakLocksAdvice(file.getParentFile()));
             }
             return new QueueWriterLock(file, lock, first);
         } catch (final Throwable t) {

@@ -23,10 +23,11 @@
  */
 package org.tools4j.mmap.queue.config;
 
+import org.tools4j.mmap.core.internal.FileStores;
+
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
 
 /**
  * Whether a queue syncs its entries to disk, part of the {@linkplain QueueLayoutConfig queue layout}, since all
@@ -67,16 +68,11 @@ public enum SyncMode {
         if (this != AUTO) {
             return this;
         }
-        final String type;
         try {
-            type = Files.getFileStore(directory.toPath()).type();
+            return FileStores.isInMemory(FileStores.type(directory)) ? OFF : ON;
         } catch (final IOException e) {
             throw new UncheckedIOException("Determining the file system of queue directory " + directory +
                     " failed: " + e, e);
         }
-        return switch (type) {
-            case "tmpfs", "ramfs", "hugetlbfs" -> OFF;
-            default -> ON;
-        };
     }
 }

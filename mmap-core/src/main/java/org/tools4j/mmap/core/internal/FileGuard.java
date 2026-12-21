@@ -108,6 +108,11 @@ final class FileGuard {
         }
     }
 
+    /** Returns whether a guard of the lock file is registered, i.e. a handle of it is open in this JVM */
+    static boolean registered(final File file) throws IOException {
+        return file.exists() && find(GUARDS.get(), key(file.toPath())) != null;
+    }
+
     /** The key identifying the file without opening it: device and inode, or the real path if not available */
     private static Object key(final Path path) throws IOException {
         final Object fileKey = Files.readAttributes(path, BasicFileAttributes.class).fileKey();

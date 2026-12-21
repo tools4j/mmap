@@ -30,6 +30,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.internal.BootIds;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.api.ReadOnlyOpenMode;
@@ -60,11 +61,14 @@ import org.tools4j.mmap.queue.config.SyncMode;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -73,6 +77,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
 /**
@@ -327,6 +332,43 @@ class QueueRecoveryTest {
                 assertTrue(context.iterator().hasNext());
             }
             assertEquals(59, indexReader.lastIndex());
+        }
+    }
+
+    @Test
+    void writerRefusesToJoinWriterOfAnotherBootAndReaderWarns() throws IOException {
+        assumeTrue(BootIds.current() != null);
+        final File dir = appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        final UUID otherBoot = new UUID(1, 2);
+        try (final Queue ignored = open(dir, RecoveryMode.MANUAL)) {
+            writeBootId(dir, otherBoot);
+            final IllegalStateException e = assertThrows(IllegalStateException.class,
+                    () -> open(dir, RecoveryMode.MANUAL));
+            assertTrue(e.getMessage().startsWith("Queue queue cannot be opened for writing: a writer holds its " +
+                    "writer lock, but its term 2 was started on another host, or this host before it rebooted (boot " +
+                    "ID " + otherBoot + ", this host " + BootIds.current() + ")"), e.getMessage());
+            assertTrue(e.getMessage().endsWith("run 'mmap-admin " + dir + " break-locks'; see " +
+                    "docs/crash-recovery.md"), e.getMessage());
+            assertEquals(List.of(), warnings);
+            try (final Queue reader = openReader(dir, OpenMode.READ_ONLY);
+                 final Poller poller = reader.createPoller()) {
+                assertEquals(ENTRIES, pollAll(poller), "reads, a writer being alive");
+                assertEquals(1, warnings.size());
+                assertTrue(warnings.get(0).startsWith("Queue queue has a writer alive, but its term 2 was started " +
+                        "on another host"), warnings.get(0));
+            }
+        }
+    }
+
+    @Test
+    void firstWriterAfterAnotherBootStartsTermWithItsBootId() throws IOException {
+        final File dir = appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        writeBootId(dir, new UUID(1, 2));
+        open(dir, RecoveryMode.MANUAL).close();
+        assertEquals(List.of(), warnings, "clean, a reboot changes nothing");
+        try (final QueueSyncFile syncFile = QueueSyncFile.open(new QueueFiles(dir).syncFile(), AccessMode.READ_ONLY,
+                LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
+            assertEquals(BootIds.current(), syncFile.bootId());
         }
     }
 
@@ -647,6 +689,15 @@ class QueueRecoveryTest {
 
     private Queue open(final File dir, final RecoveryMode recoveryMode, final ChecksumMode checksumMode) {
         return Queue.open(dir, OpenMode.READ_WRITE, config(recoveryMode, checksumMode));
+    }
+
+    /** Writes the given boot ID to the sync file, as if a writer of another host or boot started the term */
+    private static void writeBootId(final File dir, final UUID bootId) throws IOException {
+        try (final RandomAccessFile file = new RandomAccessFile(new QueueFiles(dir).syncFile(), "rw")) {
+            final ByteBuffer bytes = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+                    .putLong(bootId.getMostSignificantBits()).putLong(bootId.getLeastSignificantBits()).flip();
+            file.getChannel().write(bytes, 48);
+        }
     }
 
     /** Creates the queue and appends entries of two appenders in turn, all durable once closed */

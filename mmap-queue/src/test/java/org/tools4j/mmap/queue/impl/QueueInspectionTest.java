@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.internal.BootIds;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
@@ -78,7 +79,8 @@ class QueueInspectionTest {
         assertEquals(InterruptedChange.NONE, status.interruptedChange());
         assertEquals(WriterState.NONE, status.writerState());
         assertArrayEquals(new int[0], status.appenderIds());
-        assertEquals(new SyncStatus(1, 1, ENTRIES - 1, false, false, true), status.syncStatus());
+        assertEquals(new SyncStatus(1, 1, ENTRIES - 1, false, false, true, BootIds.current(),
+                BootIds.current() != null), status.syncStatus());
         assertEquals(ENTRIES, status.endIndex());
         assertEquals(new Findings(ENTRIES, ENTRIES, Map.of(), Index.NULL, true), status.findings());
         for (final RepairStrategy strategy : RepairStrategy.values()) {
@@ -90,7 +92,8 @@ class QueueInspectionTest {
     void statusOfCrashedQueueCountsFindingsAndRemovalsWithoutChangingIt() throws IOException {
         final File dir = crashedWithInvalidEntries(config(SyncMode.ON, ChecksumMode.ON));
         final QueueStatus status = QueueAdmin.of(dir).status();
-        assertEquals(new SyncStatus(2, 1, DURABLE_INDEX, false, false, false), status.syncStatus());
+        assertEquals(new SyncStatus(2, 1, DURABLE_INDEX, false, false, false, BootIds.current(),
+                BootIds.current() != null), status.syncStatus());
         assertEquals(new Findings(DURABLE_INDEX + 1, ENTRIES,
                 Map.of(EntryFinding.CHECKSUM, 1L, EntryFinding.GAP, 1L), 60, true), status.findings());
         assertEquals(2, status.findings().invalid());

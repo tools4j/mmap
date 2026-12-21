@@ -539,6 +539,14 @@ public final class QueueAdminImpl implements QueueAdmin {
         }
     }
 
+    @Override
+    public File[] breakLocks() {
+        if (!files.metaFile().isFile()) {
+            throw queueDoesNotExist();
+        }
+        return QueueLocks.breakLocks(files);
+    }
+
     private AppenderIdPool openIdPool() {
         if (!files.metaFile().isFile()) {
             throw queueDoesNotExist();
