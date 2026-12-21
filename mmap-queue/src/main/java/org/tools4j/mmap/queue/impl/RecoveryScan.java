@@ -31,6 +31,7 @@ import org.tools4j.mmap.mapping.api.Mappings;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.queue.api.Entry;
 import org.tools4j.mmap.queue.api.EntryFinding;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.config.ChecksumMode;
@@ -52,8 +53,8 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConf
  * <p>
  * The queue must not be appended to while it is scanned, or appends committing out of order may show as gaps.
  * <p>
- * Allocates the mappings, one per appender ID found, a buffer for checksums and a handler, once per scan, which runs
- * once when a queue is recovered, checked or repaired, not on a hot path.
+ * Allocates the mappings, one per appender ID found, a buffer for checksums, an entry and a handler, once per scan,
+ * which runs once when a queue is recovered, checked, inspected or repaired, not on a hot path.
  */
 enum RecoveryScan {
     ;
@@ -95,11 +96,11 @@ enum RecoveryScan {
          * @param index   the index
          * @param header  the header of the entry, {@link Headers#NULL_HEADER} for a gap
          * @param defect  why the entry is invalid, never {@link EntryFinding#UNCHECKED}, or null if it is valid
-         * @param payload the payload buffer at the start of the entry if its data is readable, that is if it is valid
-         *                or fails its checksum, valid only during the call, null otherwise
+         * @param entry   the entry if its data is readable, that is if it is valid or fails its checksum, valid only
+         *                during the call, null otherwise
          * @return how the scan goes on
          */
-        ScanControl onIndex(long index, long header, EntryFinding defect, MemoryBuffer payload);
+        ScanControl onIndex(long index, long header, EntryFinding defect, Entry entry);
     }
 
     /**
@@ -129,7 +130,7 @@ enum RecoveryScan {
                        final long fromIndex,
                        final DefectHandler handler) {
         requireNonNull(handler);
-        return scan(files, config, fromIndex, (index, header, defect, payload) -> {
+        return scan(files, config, fromIndex, (index, header, defect, entry) -> {
             if (defect != null) {
                 handler.onDefect(index, defect);
             }
@@ -186,8 +187,9 @@ enum RecoveryScan {
                         defects++;
                     }
                     entries++;
-                    control = handler.onIndex(index, hdr, defect,
-                            defect == null || defect == EntryFinding.CHECKSUM ? payload : null);
+                    control = defect == null || defect == EntryFinding.CHECKSUM ?
+                            payloads.onReadable(handler, index, hdr, defect, payload) :
+                            handler.onIndex(index, hdr, defect, null);
                 }
                 endIndex = index + 1;
                 if (control == ScanControl.ABORT) {
@@ -205,6 +207,7 @@ enum RecoveryScan {
         private final int maxEntryLength;
         /** The buffer for the index in checksums, null if the queue has no checksums */
         private final MutableMemoryBuffer indexBuffer;
+        private final EntryFlyweight entry = new EntryFlyweight();
         private final DynamicMapping[] mappings = new DynamicMapping[Headers.MAX_APPENDERS];
 
         Payloads(final QueueFiles files, final QueueConfig queueConfig) {
@@ -233,6 +236,17 @@ enum RecoveryScan {
                 return EntryFinding.CHECKSUM;
             }
             return null;
+        }
+
+        /** Passes the entry with the readable payload to the handler, wrapped only during the call */
+        ScanControl onReadable(final ScanHandler handler, final long index, final long hdr, final EntryFinding defect,
+                               final MemoryBuffer payload) {
+            entry.wrap(payload, index, indexBuffer != null);
+            try {
+                return handler.onIndex(index, hdr, defect, entry);
+            } finally {
+                entry.unwrap();
+            }
         }
 
         /** Returns the buffer of the payload at the entry start, or null if the payload does not exist */

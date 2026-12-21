@@ -30,6 +30,7 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.concurrent.AtomicIdBitSet;
 import org.tools4j.mmap.core.config.CoreConfigurations;
 import org.tools4j.mmap.core.internal.Closeables;
+import org.tools4j.mmap.mapping.api.FixedMapping;
 import org.tools4j.mmap.mapping.api.Mappings;
 import org.tools4j.mmap.mapping.api.MutableMapping;
 import org.tools4j.mmap.mapping.api.OpenMode;
@@ -194,6 +195,33 @@ public final class AppenderIdPool implements Closeable, Describable {
             }
         }
         return Arrays.copyOf(released, count);
+    }
+
+    /**
+     * Returns the IDs acquired in the given ID pool file, read through a read-only mapping, changing nothing, also
+     * without write access to the file; none if the file does not exist. Allocates the mapping and the result, once per
+     * call, not on a hot path.
+     *
+     * @param file              the ID pool file
+     * @param lifecycleListener the listener notified when the mapping is opened and closed
+     * @param errorListener     the listener of mapping errors that are not thrown
+     * @return the acquired IDs, in ascending order
+     * @throws IllegalStateException if the file has an invalid length, or mapping fails
+     */
+    public static int[] acquiredIds(final File file,
+                                    final LifecycleListener lifecycleListener,
+                                    final ErrorListener errorListener) {
+        if (!file.isFile()) {
+            return new int[0];
+        }
+        if (file.length() != FILE_SIZE) {
+            throw new IllegalStateException("Invalid ID pool file of length " + file.length() + ", expected " +
+                    FILE_SIZE + ": " + file);
+        }
+        try (final FixedMapping mapping = Mappings.fixedMapping(file, OpenMode.READ_ONLY, 0, FILE_SIZE,
+                lifecycleListener, errorListener)) {
+            return AtomicIdBitSet.acquiredIds(mapping.buffer(), MAX_IDS);
+        }
     }
 
     /**

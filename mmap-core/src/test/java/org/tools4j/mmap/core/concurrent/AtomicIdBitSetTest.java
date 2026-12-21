@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -63,6 +64,22 @@ class AtomicIdBitSetTest {
         assertEquals(AtomicIdBitSet.NO_ID, small.acquire());
         assertEquals(2, large.acquire());
         assertEquals(3, small.acquired());
+    }
+
+    @Test
+    void acquiredIdsAreReadFromBufferBelowMaxIds() {
+        final MutableMemoryBuffer buffer = MemoryBuffers.allocateDirect(AtomicIdBitSet.bytes(256));
+        final AtomicIdBitSet ids = new AtomicIdBitSet(buffer, 256);
+        for (int id = 0; id < 131; id++) {
+            assertEquals(id, ids.acquire());
+        }
+        for (int id = 1; id < 129; id++) {
+            assertTrue(ids.release(id));
+        }
+        assertArrayEquals(new int[] {0, 129, 130}, AtomicIdBitSet.acquiredIds(buffer, 256));
+        assertArrayEquals(new int[] {0, 129}, AtomicIdBitSet.acquiredIds(buffer, 130), "below max IDs only");
+        assertArrayEquals(new int[] {0}, AtomicIdBitSet.acquiredIds(buffer, 64));
+        assertThrows(IllegalArgumentException.class, () -> AtomicIdBitSet.acquiredIds(buffer, 257));
     }
 
     @Test

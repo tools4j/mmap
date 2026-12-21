@@ -52,6 +52,10 @@ import java.util.function.Predicate;
  *
  * <h2>Queue information</h2>
  * {@link #layout()} returns the layout of the queue as stored now, and {@link #size()} the number of its entries.
+ * {@link #status()} returns its status, how a repair would find it, and {@link #inspect(long, EntryInspector)} passes
+ * its entries one by one, the invalid ones and gaps included, for instance to list them. Both read the files of the
+ * queue without opening it, so that they work also for a queue that cannot be opened, for instance as it requires
+ * recovery, or a change was interrupted.
  *
  * <h2>Checksums</h2>
  * {@link #validateChecksums(LongConsumer)} validates the checksums of the entries appended so far, also while
@@ -137,6 +141,36 @@ public interface QueueAdmin {
      * @throws IllegalArgumentException if the queue no longer exists
      */
     long size();
+
+    /**
+     * Returns the status of the queue, also while it is in use, holding its open lock shared meanwhile, so that queue
+     * instances open and close only before or after: the layout, a change that was interrupted, whether a writer is
+     * alive, the appender IDs held, the sync status, the end index, and the findings of the entries after the durable
+     * index, as a {@linkplain #repair(RepairStrategy) repair} would find them, with the number of entries each repair
+     * strategy would remove. The findings are checked only if the queue syncs, no writer is alive, and no change was
+     * interrupted; as a repair does, only if the queue is not clean or its sync failed, as otherwise there are no
+     * entries after the durable index.
+     *
+     * @return the status
+     * @throws IllegalArgumentException if the queue no longer exists
+     * @throws IllegalStateException    if its open lock cannot be taken in time, or reading fails
+     */
+    QueueStatus status();
+
+    /**
+     * Passes the entries of the queue from the given index on to the inspector, also while the queue is in use, in
+     * index order, the invalid ones and gaps included, up to the end of the header files, until the inspector returns
+     * false: reads the files of the queue without opening it, checking each entry as a
+     * {@linkplain #repair(RepairStrategy) repair} does. While a writer appends, entries appended out of order may show
+     * as gaps at the end.
+     *
+     * @param fromIndex the index to start at, not negative
+     * @param inspector the inspector, invoked on the calling thread
+     * @return the index after the last entry with a header, or after the one at which the inspector returned false
+     * @throws IllegalArgumentException if the queue no longer exists, or the index is negative
+     * @throws IllegalStateException    if a change of the queue was interrupted, or reading fails
+     */
+    long inspect(long fromIndex, EntryInspector inspector);
 
     /**
      * Validates the checksums of the entries appended so far, also while appenders are running: compares the checksum

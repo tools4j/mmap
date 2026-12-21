@@ -23,6 +23,7 @@
  */
 package org.tools4j.mmap.core.concurrent;
 
+import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 
@@ -53,6 +54,14 @@ public final class AtomicIdBitSet {
      * @throws IllegalArgumentException if maxIds is not positive or the buffer is too small
      */
     public AtomicIdBitSet(final MutableMemoryBuffer buffer, final int maxIds) {
+        validate(buffer, maxIds);
+        this.buffer = requireNonNull(buffer);
+        this.maxIds = maxIds;
+        this.lastWordIndex = (maxIds - 1) / Long.SIZE * Long.BYTES;
+        this.lastWordMask = lastWordMask(maxIds);
+    }
+
+    private static void validate(final MemoryBuffer buffer, final int maxIds) {
         if (maxIds < 1) {
             throw new IllegalArgumentException("Max IDs must be positive but was " + maxIds);
         }
@@ -60,11 +69,12 @@ public final class AtomicIdBitSet {
             throw new IllegalArgumentException("Buffer capacity " + buffer.capacity() + " is too small for " +
                     maxIds + " IDs, at least " + bytes(maxIds) + " bytes are required");
         }
-        this.buffer = requireNonNull(buffer);
-        this.maxIds = maxIds;
-        this.lastWordIndex = (maxIds - 1) / Long.SIZE * Long.BYTES;
-        final int lastWordIds = maxIds - lastWordIndex / Long.BYTES * Long.SIZE;
-        this.lastWordMask = -1L >>> (Long.SIZE - lastWordIds);
+    }
+
+    /** Returns the mask of the IDs below max IDs in the last word */
+    private static long lastWordMask(final int maxIds) {
+        final int lastWordIds = maxIds - (maxIds - 1) / Long.SIZE * Long.SIZE;
+        return -1L >>> (Long.SIZE - lastWordIds);
     }
 
     /**
@@ -130,6 +140,36 @@ public final class AtomicIdBitSet {
         final int index = (id / Long.SIZE) * Long.BYTES;
         final long idBit = 1L << id;
         return (buffer.getAndBitwiseAndLong(index, ~idBit) & idBit) != 0;
+    }
+
+    /**
+     * Returns the IDs acquired in the given buffer of a bit set, reading each word once, without the access a bit set
+     * needs to acquire and release IDs, for instance from a read-only mapping of a bit set in a file. Allocates a copy
+     * of the words and the result, once per call, not for a hot path.
+     *
+     * @param buffer the buffer of a bit set with at least {@link #bytes(int) bytes(maxIds)} bytes, supporting ordered
+     *               access, i.e. direct memory aligned to 8 bytes or {@code long[]}-backed heap memory
+     * @param maxIds the max IDs, only IDs below this value are returned
+     * @return the acquired IDs, in ascending order
+     * @throws IllegalArgumentException if maxIds is not positive or the buffer is too small
+     */
+    public static int[] acquiredIds(final MemoryBuffer buffer, final int maxIds) {
+        validate(buffer, maxIds);
+        final long[] words = new long[bytes(maxIds) / Long.BYTES];
+        int count = 0;
+        for (int word = 0; word < words.length; word++) {
+            final long idMask = word == words.length - 1 ? lastWordMask(maxIds) : -1L;
+            words[word] = buffer.getLongAcquire(word * Long.BYTES) & idMask;
+            count += Long.bitCount(words[word]);
+        }
+        final int[] ids = new int[count];
+        int next = 0;
+        for (int word = 0; word < words.length; word++) {
+            for (long bits = words[word]; bits != 0; bits &= bits - 1) {
+                ids[next++] = word * Long.SIZE + Long.numberOfTrailingZeros(bits);
+            }
+        }
+        return ids;
     }
 
     /**

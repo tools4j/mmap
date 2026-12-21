@@ -34,6 +34,7 @@ import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.queue.api.Index;
+import org.tools4j.mmap.queue.api.QueueStatus.WriterState;
 import org.tools4j.mmap.queue.api.RecoveryRequiredException;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
@@ -161,27 +162,46 @@ enum QueueRecovery {
             if (syncFile.failed() || syncFile.clean(fileId)) {
                 return NO_TERM;
             }
-            final boolean lockFilesWritable = Files.isWritable(files.readerLockFile().toPath()) &&
-                    Files.isWritable(files.writerLockFile().toPath());
-            if (!lockFilesWritable) {
-                final RecoveryScan.Result scan = checkEntries(files, config, syncFile, fileId, source, errorListener);
-                errorListener.onWarning(source, "Queue " + files.queueName() + " is not clean, as " +
-                        notCleanCause(syncFile, fileId) + ", and its lock files are not writable: checked its " +
-                        "entries read-only, all " + scan.entries() + " from index " + scan.fromIndex() + " valid");
-                return NO_TERM;
-            }
-            try (final LockFile readerLock = LockFile.openReadWrite(files.readerLockFile());
-                 final LockFile writerLock = LockFile.openReadWrite(files.writerLockFile())) {
-                if (writerAlive(readerLock, writerLock)) {
-                    return NO_TERM;
+            return switch (writerState(files)) {
+                case ALIVE -> NO_TERM;
+                case UNKNOWN -> {
+                    final RecoveryScan.Result scan = checkEntries(files, config, syncFile, fileId, source,
+                            errorListener);
+                    errorListener.onWarning(source, "Queue " + files.queueName() + " is not clean, as " +
+                            notCleanCause(syncFile, fileId) + ", and its lock files are not writable: checked its " +
+                            "entries read-only, all " + scan.entries() + " from index " + scan.fromIndex() + " valid");
+                    yield NO_TERM;
                 }
-                errorListener.onWarning(source, "Readers of queue " + files.queueName() + " wait for a writer to " +
-                        "recover it, as " + notCleanCause(syncFile, fileId) + ", and no writer is alive");
-                return syncFile.term();
-            } catch (final IOException e) {
-                throw new IllegalStateException("Opening or closing the lock files of queue " + files.queueName() +
-                        " failed: " + e, e);
-            }
+                case NONE -> {
+                    errorListener.onWarning(source, "Readers of queue " + files.queueName() + " wait for a writer " +
+                            "to recover it, as " + notCleanCause(syncFile, fileId) + ", and no writer is alive");
+                    yield syncFile.term();
+                }
+            };
+        }
+    }
+
+    /**
+     * Returns whether a writer is alive, holding the writer lock shared, while the caller holds the open lock: tested
+     * through the reader and writer locks if their files are writable, unknown otherwise, for instance on a read-only
+     * file system.
+     *
+     * @param files the queue files
+     * @return the state of the writers
+     * @throws IllegalStateException if locking fails
+     */
+    static WriterState writerState(final QueueFiles files) {
+        final boolean lockFilesWritable = Files.isWritable(files.readerLockFile().toPath()) &&
+                Files.isWritable(files.writerLockFile().toPath());
+        if (!lockFilesWritable) {
+            return WriterState.UNKNOWN;
+        }
+        try (final LockFile readerLock = LockFile.openReadWrite(files.readerLockFile());
+             final LockFile writerLock = LockFile.openReadWrite(files.writerLockFile())) {
+            return writerAlive(readerLock, writerLock) ? WriterState.ALIVE : WriterState.NONE;
+        } catch (final IOException e) {
+            throw new IllegalStateException("Opening or closing the lock files of queue " + files.queueName() +
+                    " failed: " + e, e);
         }
     }
 
