@@ -35,6 +35,7 @@ import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.mapping.impl.RollingFiles;
+import org.tools4j.mmap.queue.admin.EntryFinding;
 import org.tools4j.mmap.queue.admin.EntryInspector;
 import org.tools4j.mmap.queue.admin.QueueAdmin;
 import org.tools4j.mmap.queue.admin.QueueStatus;
@@ -42,10 +43,7 @@ import org.tools4j.mmap.queue.admin.RepairDecider;
 import org.tools4j.mmap.queue.admin.RepairStrategy;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Entry;
-import org.tools4j.mmap.queue.api.EntryIterator;
 import org.tools4j.mmap.queue.api.Index;
-import org.tools4j.mmap.queue.api.IndexReader;
-import org.tools4j.mmap.queue.api.IterableContext;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
@@ -106,10 +104,7 @@ public final class QueueAdminImpl implements QueueAdmin {
 
     @Override
     public long size() {
-        try (final Queue queue = openReadOnly();
-             final IndexReader indexReader = queue.createIndexReader()) {
-            return indexReader.size();
-        }
+        return QueueInspection.size(files, defaults);
     }
 
     @Override
@@ -125,28 +120,22 @@ public final class QueueAdminImpl implements QueueAdmin {
     @Override
     public long validateChecksums(final LongConsumer invalidEntries) {
         requireNonNull(invalidEntries);
-        try (final Queue queue = openReadOnly();
-             final EntryIterator iterator = queue.createEntryIterator();
-             final IterableContext entries = iterator.readingFromFirst()) {
-            if (queue.layout().checksumMode() != ChecksumMode.ON) {
-                throw new IllegalStateException("Checksums are off for queue " + files.queueName());
-            }
-            long count = 0;
-            for (final Entry entry : entries) {
-                if (entry.storedChecksum() != entry.computeChecksum()) {
-                    invalidEntries.accept(entry.index());
-                }
-                count++;
-            }
-            return count;
+        if (layout().checksumMode() != ChecksumMode.ON) {
+            throw new IllegalStateException("Checksums are off for queue " + files.queueName());
         }
-    }
-
-    private Queue openReadOnly() {
-        if (!files.metaFile().isFile()) {
-            throw queueDoesNotExist();
-        }
-        return Queue.open(directory, OpenMode.READ_ONLY);
+        //ends at the first gap, as a gap followed by an entry may be an append committing out of order meanwhile
+        final long[] validated = {0};
+        inspect(Index.FIRST, (index, appenderId, payloadPosition, finding, entry) -> {
+            if (finding == EntryFinding.GAP) {
+                return false;
+            }
+            if (finding != null) {
+                invalidEntries.accept(index);
+            }
+            validated[0]++;
+            return true;
+        });
+        return validated[0];
     }
 
     private IllegalArgumentException queueDoesNotExist() {

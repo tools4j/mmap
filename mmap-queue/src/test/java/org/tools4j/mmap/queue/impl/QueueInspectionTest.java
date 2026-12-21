@@ -32,11 +32,11 @@ import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.admin.EntryFinding;
 import org.tools4j.mmap.queue.admin.QueueAdmin;
+import org.tools4j.mmap.queue.admin.QueueStatus;
 import org.tools4j.mmap.queue.admin.QueueStatus.Findings;
 import org.tools4j.mmap.queue.admin.QueueStatus.InterruptedChange;
 import org.tools4j.mmap.queue.admin.QueueStatus.SyncStatus;
 import org.tools4j.mmap.queue.admin.QueueStatus.WriterState;
-import org.tools4j.mmap.queue.admin.QueueStatus;
 import org.tools4j.mmap.queue.admin.RepairStrategy;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Entry;
@@ -151,6 +151,19 @@ class QueueInspectionTest {
         assertNull(status.findings());
         assertThrows(IllegalStateException.class,
                 () -> admin.inspect(0, (index, id, position, finding, entry) -> true));
+        assertThrows(IllegalStateException.class, admin::size);
+    }
+
+    @Test
+    void sizeOfQueueRequiringRecoveryAndOfEmptyQueue() {
+        final QueueConfig config = config(SyncMode.ON, ChecksumMode.ON);
+        final File dir = appendEntries(config);
+        crash(dir);
+        assertEquals(ENTRIES, QueueAdmin.of(dir).size());
+
+        final File empty = tempDir.resolve("empty").toFile();
+        Queue.open(empty, OpenMode.CREATE, config).close();
+        assertEquals(0, QueueAdmin.of(empty).size());
     }
 
     @Test

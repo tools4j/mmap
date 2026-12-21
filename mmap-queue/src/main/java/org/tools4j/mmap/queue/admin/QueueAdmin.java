@@ -57,13 +57,13 @@ import java.util.function.Predicate;
  * <h2>Queue information</h2>
  * {@link #layout()} returns the layout of the queue as stored now, and {@link #size()} the number of its entries.
  * {@link #status()} returns its status, how a repair would find it, and {@link #inspect(long, EntryInspector)} passes
- * its entries one by one, the invalid ones and gaps included, for instance to list them. Both read the files of the
- * queue without opening it, so that they work also for a queue that cannot be opened, for instance as it requires
- * recovery, or a change was interrupted.
+ * its entries one by one, the invalid ones and gaps included, for instance to list them. All three read the files of
+ * the queue without opening it, so that they work also for a queue that requires recovery, and the latter two also
+ * if a change was interrupted.
  *
  * <h2>Checksums</h2>
  * {@link #validateChecksums(LongConsumer)} validates the checksums of the entries appended so far, also while
- * appenders are running. {@link #enableChecksums()} and {@link #disableChecksums()} switch checksums on or off, with
+ * appenders are running, or if the queue requires recovery. {@link #enableChecksums()} and {@link #disableChecksums()} switch checksums on or off, with
  * <a href="#exclusive-access">exclusive access</a>.
  * <p>
  * Queue instances opened for writing after a change use the new mode. Queue instances opened read-only before keep
@@ -146,10 +146,13 @@ public interface QueueAdmin {
     QueueLayoutConfig layout();
 
     /**
-     * Returns the number of entries of the queue, those appended so far.
+     * Returns the number of entries of the queue, those appended so far, also if it requires recovery, found by a
+     * binary search of its headers, which are dense; after a crash that left gaps,
+     * {@link QueueStatus#endIndex() status().endIndex()} is exact.
      *
      * @return the number of entries
      * @throws IllegalArgumentException if the queue no longer exists
+     * @throws IllegalStateException    if a change of the queue was interrupted
      */
     long size();
 
@@ -184,15 +187,16 @@ public interface QueueAdmin {
     long inspect(long fromIndex, EntryInspector inspector);
 
     /**
-     * Validates the checksums of the entries appended so far, also while appenders are running: compares the checksum
-     * stored with each entry with the checksum computed from the entry as stored now, see
-     * {@link EntryHeader#computeChecksum()}, and passes the index of each entry whose checksums differ to the given
-     * consumer, in index order.
+     * Validates the checksums of the entries appended so far, also while appenders are running, or if the queue
+     * requires recovery: compares the checksum stored with each entry with the checksum computed from the entry as
+     * stored now, see {@link EntryHeader#computeChecksum()}, and passes the index of each entry whose checksums differ,
+     * or whose length or payload is invalid, to the given consumer, in index order. Ends at the first missing header,
+     * as later entries may be appends committing out of order; {@link #inspect(long, EntryInspector)} passes them.
      *
      * @param invalidEntries receives the index of each invalid entry
      * @return the number of entries validated
      * @throws IllegalArgumentException if the queue no longer exists
-     * @throws IllegalStateException    if checksums are off
+     * @throws IllegalStateException    if checksums are off, a change of the queue was interrupted, or reading fails
      */
     long validateChecksums(LongConsumer invalidEntries);
 
