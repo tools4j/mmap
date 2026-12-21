@@ -25,13 +25,17 @@ package org.tools4j.mmap.queue.impl;
 
 import org.tools4j.mmap.core.internal.BootIds;
 import org.tools4j.mmap.mapping.api.AccessMode;
+import org.tools4j.mmap.mapping.api.DynamicMapping;
+import org.tools4j.mmap.mapping.api.Mappings;
+import org.tools4j.mmap.mapping.api.OpenMode;
+import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.queue.admin.EntryFinding;
 import org.tools4j.mmap.queue.admin.EntryInspector;
+import org.tools4j.mmap.queue.admin.QueueStatus;
 import org.tools4j.mmap.queue.admin.QueueStatus.Findings;
 import org.tools4j.mmap.queue.admin.QueueStatus.InterruptedChange;
 import org.tools4j.mmap.queue.admin.QueueStatus.SyncStatus;
 import org.tools4j.mmap.queue.admin.QueueStatus.WriterState;
-import org.tools4j.mmap.queue.admin.QueueStatus;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
@@ -47,6 +51,7 @@ import java.util.UUID;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.queue.impl.Headers.NULL_HEADER;
+import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.headerMappingConfig;
 
 /**
  * The read-only inspection of a queue through the admin: its {@linkplain QueueStatus status}, and its entries one by
@@ -110,6 +115,29 @@ enum QueueInspection {
             }
         } catch (final IOException e) {
             throw new IllegalStateException("Reading queue meta file " + files.metaFile() + " failed: " + e, e);
+        }
+    }
+
+    /**
+     * Returns the number of entries of the queue, the index after the last one with a header, found by a binary
+     * search of the headers, as readers would wait for a queue that requires recovery.
+     *
+     * @param files    the queue files
+     * @param defaults the queue config to apply the layout of the queue to
+     * @return the number of entries
+     * @throws IllegalArgumentException if the queue does not exist
+     * @throws IllegalStateException    if a change of the queue was interrupted, or mapping fails
+     */
+    static long size(final QueueFiles files, final QueueConfig defaults) {
+        final QueueLayoutConfigImpl layout = QueueMetaFile.read(files);
+        if (layout == null) {
+            throw new IllegalArgumentException("Queue does not exist: " + files.directory());
+        }
+        final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
+        try (final DynamicMapping header = Mappings.dynamicMapping(files.headerFile(), OpenMode.READ_ONLY_LAZY,
+                headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
+                        config.pollerConfig().maxOpenHeaderFiles(), 0, false))) {
+            return Headers.binarySearchLastIndex(header, Index.FIRST) + 1;
         }
     }
 

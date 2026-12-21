@@ -44,7 +44,7 @@ try (Queue queue = Queue.open(new File("/data/orders"), OpenMode.READ_WRITE, con
 ```
 mmap-admin /data/orders info                      # state, invalid entries, what each repair keeps
 mmap-admin /data/orders dump --invalid --hex      # the bytes of the invalid entries
-mmap-admin /data/orders repair --interactive      # accept or reject each invalid entry, then truncate
+mmap-admin /data/orders repair --interactive      # keep, remove or truncate at each invalid entry
 ```
 
 ## Sync file

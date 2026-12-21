@@ -326,16 +326,20 @@ The command line tool `mmap-admin` does the same from a shell, one command per `
 mmap-queue, mmap-mapping and mmap-core; from source, `./gradlew :mmap-queue:installDist` installs it to
 `mmap-queue/build/install/mmap-admin`.
 ```
-mmap-admin <queue-dir> info                 # the queue layout and the number of entries
-mmap-admin <queue-dir> validate-checksums   # lists invalid entries, exit code 1 if there are any
+mmap-admin <queue-dir> info                       # the status: layout, entries, writer, findings after a crash
+mmap-admin <queue-dir> dump [<from> [<to>]] [--invalid] [--hex]  # the entries, with their data in hex
+mmap-admin <queue-dir> validate-checksums         # lists invalid entries, exit code 1 if there are any
 mmap-admin <queue-dir> enable-checksums
 mmap-admin <queue-dir> disable-checksums
-mmap-admin <queue-dir> copy <dir> [--live]  # copies to a new queue, with --live while appenders are running
-mmap-admin <queue-dir> compact               # rewrites the queue in place with one appender
+mmap-admin <queue-dir> copy <dir> [--live]        # copies to a new queue, with --live while appenders are running
+mmap-admin <queue-dir> compact                    # rewrites the queue in place with one appender
 mmap-admin <queue-dir> delete-entries <index>...  # removes entries, the later ones move down
-mmap-admin <queue-dir> truncate <size>      # removes the entries from the given size on
-mmap-admin <queue-dir> delete-unused-files  # deletes the files no entry refers to
-mmap-admin <queue-dir> release-ids [<id>...]  # appender IDs left by crashed processes, all if none given
+mmap-admin <queue-dir> truncate <size>            # removes the entries from the given size on
+mmap-admin <queue-dir> repair --truncate-at-first-invalid|--remove-invalid|--truncate-to-durable [--dry-run]
+mmap-admin <queue-dir> repair --interactive [--dry-run]   # decides per entry, then asks before applying
+mmap-admin <queue-dir> delete-unused-files                # deletes the files no entry refers to
+mmap-admin <queue-dir> release-ids [<id>...]      # appender IDs left by crashed processes, all if none given
+mmap-admin <queue-dir> break-locks                # stale locks of a crashed host, see docs/crash-recovery.md
 ```
 It runs on the class path of an application using mmap-queue too, with the JVM options of the library:
 `java --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED -cp <class path> org.tools4j.mmap.queue.tool.QueueAdminTool`.
