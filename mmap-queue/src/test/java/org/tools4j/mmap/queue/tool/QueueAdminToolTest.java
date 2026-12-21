@@ -159,21 +159,27 @@ class QueueAdminToolTest {
     }
 
     @Test
-    void failsWhileAppenderIsOpenUntilItsIdIsReleased() {
+    void failsWhileQueueIsOpenForWriting() {
+        final String dir = queueDir().getPath();
+        try (final Queue ignored = Queue.open(queueDir(), OpenMode.CREATE,
+                QueueConfig.configure().checksumMode(ChecksumMode.OFF))) {
+            assertEquals(QueueAdminTool.ERROR, run(dir, "enable-checksums"));
+            assertTrue(err().startsWith("Error: Queue queue is open for writing"), err());
+        }
+        assertEquals(QueueAdminTool.OK, run(dir, "enable-checksums"));
+    }
+
+    @Test
+    void releasesAppenderIds() {
         final String dir = queueDir().getPath();
         try (final Queue queue = Queue.open(queueDir(), OpenMode.CREATE,
                 QueueConfig.configure().checksumMode(ChecksumMode.OFF));
-             final Appender appender = queue.createAppender()) {
-            appender.append(new byte[8]);
-            assertEquals(QueueAdminTool.ERROR, run(dir, "enable-checksums"));
-            assertTrue(err().contains("Appender IDs [0] are held"), err());
+             final Appender ignored = queue.createAppender()) {
             assertEquals(QueueAdminTool.OK, run(dir, "release-ids"));
             assertEquals("Released appender IDs [0]" + System.lineSeparator(), out());
             out.reset();
             assertEquals(QueueAdminTool.OK, run(dir, "release-ids", "0", "1"));
             assertEquals("No appender IDs released, none were held" + System.lineSeparator(), out());
-            out.reset();
-            assertEquals(QueueAdminTool.OK, run(dir, "enable-checksums"));
         }
     }
 
@@ -209,7 +215,7 @@ class QueueAdminToolTest {
         try (final Queue queue = Queue.open(queueDir(), OpenMode.READ_WRITE);
              final Appender ignored = queue.createAppender()) {
             assertEquals(QueueAdminTool.ERROR, run(queueDir().getPath(), "copy", copy));
-            assertTrue(err().startsWith("Error: Appender IDs [0] are held"), err());
+            assertTrue(err().startsWith("Error: Queue queue is open for writing"), err());
             assertEquals(QueueAdminTool.OK, run(queueDir().getPath(), "copy", "--live", copy));
             assertEquals("Copied " + ENTRIES + " entries to " + copy + System.lineSeparator(), out());
         }

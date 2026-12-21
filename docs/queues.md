@@ -273,18 +273,20 @@ admin.enableChecksums();//or disableChecksums()
 ```
 `layout()`, `size()` and `validateChecksums(..)` only read the queue, also while appenders are running. The operations
 changing the queue do so with exclusive access: they hold the queue's open lock (`<name>_open.lck`), so that opening
-the queue waits until they are done, and claim all appender IDs, so that they fail if an appender is open. An appender
-that crashed keeps its ID: `releaseAllAppenderIds()` or `releaseAppenderIds(ids)` release such IDs, but only once the
-appenders holding them are known to be no longer running, as two appenders with the same ID corrupt the queue.
+the queue waits until they are done, and its writer lock (`<name>_writ.lck`), so that they fail if a queue instance is
+open for writing; instances opened read-only may stay open. An appender that crashed keeps its ID until the first writer
+to open after all writers are gone releases all IDs: while other writers are running, `releaseAllAppenderIds()` or
+`releaseAppenderIds(ids)` release such IDs, but only once the appenders holding them are known to be no longer
+running, as two appenders with the same ID corrupt the queue.
 
 ### Validating and switching checksums
 `validateChecksums(..)` reports each entry whose stored and computed checksums differ. It only reads the queue, also
 while appenders are running: readers see complete entries only, as the appender writes length and checksum before
 publishing the entry, so it validates the entries appended so far.
 
-`enableChecksums()` and `disableChecksums()` change the queue with exclusive access. Appenders created afterwards use
-the new mode, also in queue instances opened before, but the layout and the readers of those instances keep the previous
-one: close the instances of the queue first, or reopen them afterwards. `enableChecksums()` computes and stores the
+`enableChecksums()` and `disableChecksums()` change the queue with exclusive access. Queue instances opened for
+writing afterwards use the new mode, but the layout and the readers of instances opened read-only before keep the
+previous one: close them first, or reopen them afterwards. `enableChecksums()` computes and stores the
 checksum of every entry, syncs the payload files to disk and only then sets the mode, so that an interrupted call leaves
 the queue without checksums and can be repeated. `disableChecksums()` only changes the mode; the stored checksums are
 ignored from then on.

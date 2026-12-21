@@ -35,6 +35,7 @@ import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.RecoveryRequiredException;
+import org.tools4j.mmap.queue.api.RepairStrategy;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.RecoveryMode;
@@ -49,11 +50,10 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.headerMappingConfi
 
 /**
  * What the first writer to open a queue and the last writer to close it do, while holding the open lock and the
- * {@linkplain QueueWriterLock writer lock} exclusively, and how a reader checks whether it may read the queue, see
- * docs/crash-recovery.md. The first writer releases all
- * appender IDs, as no appender is running, and, if the queue syncs, recovers it unless it is clean, then starts a new
- * term; the last writer ends the term cleanly if all entries are durable. A queue whose sync failed is left as it is,
- * until it is repaired.
+ * {@linkplain QueueWriterLock writer lock} exclusively, how a reader checks whether it may read the queue, and how the
+ * admin repairs it, see docs/crash-recovery.md. The first writer releases all appender IDs, as no appender is running,
+ * and, if the queue syncs, recovers it unless it is clean, then starts a new term; the last writer ends the term
+ * cleanly if all entries are durable. A queue whose sync failed cannot be opened for writing until it is repaired.
  * <p>
  * Allocates mappings, lock files, the ID pool and messages, once per first or last writer, and once per reader queue
  * instance opening a queue that is not clean, not on a hot path. Recoveries, and readers waiting for one or checking
@@ -65,31 +65,41 @@ enum QueueRecovery {
     static final long NO_TERM = -1;
 
     /**
-     * Prepares the queue for the first writer: releases all appender IDs, and, if the queue syncs and is not clean,
-     * recovers it as defined by the recovery mode, then starts a new term, synced to disk before any entry is
-     * appended. A recovery and released IDs are reported as a warning.
+     * Prepares the queue for a writer, failing if a sync of the queue failed, until it is repaired. The first writer
+     * releases all appender IDs, and, if the queue syncs and is not clean, recovers it as defined by the recovery mode,
+     * then starts a new term, synced to disk before any entry is appended. A recovery and released IDs are reported as
+     * a warning.
      *
      * @param files         the queue files
      * @param config        the queue config with the layout of the queue applied
+     * @param first         true for the first writer, holding the writer lock exclusively
      * @param source        the queue, the source of warnings
      * @param errorListener the listener warned of the recovery and released IDs
      * @return the index of the last entry kept after the durable index, to be synced, or {@link Index#NULL} if none
      * @throws RecoveryRequiredException if recovering in {@link RecoveryMode#MANUAL MANUAL} mode would remove entries
-     * @throws IllegalStateException     if mapping fails
+     * @throws IllegalStateException     if a sync of the queue failed, or mapping fails
      */
-    static long openFirstWriter(final QueueFiles files,
-                                final QueueConfig config,
-                                final Describable source,
-                                final ErrorListener errorListener) {
-        releaseAppenderIds(files, config, source, errorListener);
+    static long openWriter(final QueueFiles files,
+                           final QueueConfig config,
+                           final boolean first,
+                           final Describable source,
+                           final ErrorListener errorListener) {
         if (config.syncMode() != SyncMode.ON) {
+            if (first) {
+                releaseAppenderIds(files, config, source, errorListener);
+            }
             return Index.NULL;
         }
         try (final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE,
                 config.lifecycleListener(), errorListener)) {
             if (syncFile.failed()) {
+                throw new IllegalStateException("Queue " + files.queueName() + " cannot be opened for writing, as a " +
+                        "sync to disk failed: fix the cause, then repair it through QueueAdmin");
+            }
+            if (!first) {
                 return Index.NULL;
             }
+            releaseAppenderIds(files, config, source, errorListener);
             final long fileId = syncFile.idOfFile();
             final long lastToSync = syncFile.clean(fileId) ? Index.NULL :
                     recover(files, config, syncFile, fileId, source, errorListener);
@@ -259,10 +269,7 @@ enum QueueRecovery {
             requireNoneInvalid(files, config, syncFile, fileId, durableIndex, scan, source, errorListener);
         }
         final long keptEnd = keptEnd(config, scan, durableIndex);
-        final long removed = scan.endIndex() - keptEnd;
-        if (removed > 0) {
-            removeEntries(files, config, keptEnd, scan.endIndex() - 1);
-        }
+        final long removed = removeEntriesFrom(files, config, scan, keptEnd);
         final String removal = removed == 0 ? "removed no entry" : "removed the " + removed + " entries from index " +
                 keptEnd + ", " + scan.defects() + " of them invalid";
         final String kept = copy ? "kept " + keptEnd + " entries, to be synced, resetting durable index " +
@@ -279,15 +286,79 @@ enum QueueRecovery {
 
     /** Returns the index of the first entry not kept as defined by the recovery mode, the end index if all are kept */
     private static long keptEnd(final QueueConfig config, final RecoveryScan.Result scan, final long durableIndex) {
-        final long validEnd = scan.firstDefectIndex() == Index.NULL ? scan.endIndex() : scan.firstDefectIndex();
         final RecoveryMode mode = config.durabilityConfig().recoveryMode();
         if (mode == RecoveryMode.AUTO_TRUNCATE_AT_FIRST_INVALID) {
-            return validEnd;
+            return validEnd(scan);
         }
         if (mode == RecoveryMode.AUTO_TRUNCATE_TO_DURABLE) {
-            return Math.min(validEnd, durableIndex + 1);
+            return durableIndex + 1;
         }
         return scan.endIndex();
+    }
+
+    /** Returns the index of the first invalid entry, the end index if all are valid */
+    private static long validEnd(final RecoveryScan.Result scan) {
+        return scan.firstDefectIndex() == Index.NULL ? scan.endIndex() : scan.firstDefectIndex();
+    }
+
+    /**
+     * Repairs the queue, also after a failed sync, while holding the open lock and the writer lock exclusively, so
+     * that no writer is alive: scans the entries after the {@linkplain #trustedDurableIndex trusted durable index}, all
+     * entries if the queue does not sync, and removes entries from the first one the strategy does not keep. If the
+     * queue syncs, it then syncs the queue files to disk, sets the durable index to the last entry kept, clears the
+     * failed flag and starts a term and ends it at once, synced, so that the queue is clean and readers waiting for its
+     * recovery read it. A queue that syncs, is clean and whose sync did not fail is left as it is.
+     *
+     * @param files    the queue files
+     * @param config   the queue config with the layout of the queue applied
+     * @param strategy the repair strategy
+     * @return the number of entries removed
+     * @throws IllegalStateException if truncating to the durable index a queue that does not sync, which has no
+     *                               durable index, or if mapping or syncing fails
+     */
+    static long repair(final QueueFiles files, final QueueConfig config, final RepairStrategy strategy) {
+        if (config.syncMode() != SyncMode.ON) {
+            if (strategy == RepairStrategy.TRUNCATE_TO_DURABLE) {
+                throw new IllegalStateException("Queue " + files.queueName() + " cannot be truncated to its durable " +
+                        "index, as it does not sync");
+            }
+            final RecoveryScan.Result scan = RecoveryScan.scan(files, config, Index.FIRST, (index, defect) -> {});
+            return removeEntriesFrom(files, config, scan, validEnd(scan));
+        }
+        try (final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE,
+                config.lifecycleListener(), config.errorListener())) {
+            final long fileId = syncFile.idOfFile();
+            if (!syncFile.failed() && syncFile.clean(fileId)) {
+                return 0;
+            }
+            final long durableIndex = trustedDurableIndex(syncFile, fileId);
+            final RecoveryScan.Result scan = RecoveryScan.scan(files, config, durableIndex + 1, (index, defect) -> {});
+            final long keptEnd = strategy == RepairStrategy.TRUNCATE_TO_DURABLE ? durableIndex + 1 : validEnd(scan);
+            final long removed = removeEntriesFrom(files, config, scan, keptEnd);
+            final long lastKept = keptEnd - 1;
+            if (lastKept > durableIndex) {
+                files.syncFiles();
+            }
+            syncFile.lowerDurableIndex(lastKept);
+            syncFile.persist(lastKept);
+            syncFile.clearFailed();
+            syncFile.closeTerm(syncFile.startTerm(fileId));
+            syncFile.sync();
+            syncFile.publish(lastKept);
+            return removed;
+        }
+    }
+
+    /** Removes the entries from the given index to the end of the scan, if any, and returns their number */
+    private static long removeEntriesFrom(final QueueFiles files,
+                                          final QueueConfig config,
+                                          final RecoveryScan.Result scan,
+                                          final long fromIndex) {
+        final long removed = scan.endIndex() - fromIndex;
+        if (removed > 0) {
+            removeEntries(files, config, fromIndex, scan.endIndex() - 1);
+        }
+        return removed;
     }
 
     /**
