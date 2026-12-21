@@ -430,6 +430,72 @@ class MemoryBufferImplTest {
         assertThrows(IndexOutOfBoundsException.class, () -> MemoryBuffers.wrap(new long[2], 1, 2));
     }
 
+    @Test
+    void wrapsByteArraysSharingTheirMemoryWithPlainAccessOnly() {
+        final byte[] array = new byte[16];
+        final MutableMemoryBuffer buffer = MemoryBuffers.wrap(array);
+        assertEquals(MemoryBinding.FIXED, buffer.binding());
+        assertEquals(16, buffer.capacity());
+        assertFalse(buffer.isDirect());
+        assertFalse(buffer.isReadOnly());
+        assertEquals(1, buffer.alignment());
+        buffer.putInt(0, 0x04030201);
+        assertArrayEquals(new byte[] {1, 2, 3, 4}, Arrays.copyOf(array, 4), "little endian, in the array");
+        assertThrows(UnsupportedOperationException.class, () -> buffer.getLongAcquire(8));
+        assertThrows(UnsupportedOperationException.class, () -> buffer.compareAndSetInt(8, 0, 1));
+        buffer.putByteRelease(15, (byte) 9);
+        assertEquals(9, array[15], "single bytes support ordered access");
+
+        final MutableMemoryBuffer range = MemoryBuffers.wrap(array, 2, 4);
+        assertEquals(4, range.capacity());
+        assertEquals(2, range.wrapOffset());
+        assertEquals(3, range.getByte(0));
+        range.putByte(3, (byte) 7);
+        assertEquals(7, array[5]);
+        assertThrows(IndexOutOfBoundsException.class, () -> range.getByte(4));
+        assertThrows(IndexOutOfBoundsException.class, () -> MemoryBuffers.wrap(array, 10, 7));
+        assertThrows(UnsupportedOperationException.class, () -> ((MemoryBufferFlyweight) range).wrap(array),
+                "the cast is the point: a fixed buffer cannot be wrapped again");
+    }
+
+    @Test
+    void wrapsByteBuffersSharingTheirMemory() {
+        final ByteBuffer direct = ByteBuffer.allocateDirect(32);
+        final MutableMemoryBuffer buffer = MemoryBuffers.wrap(direct.position(4).limit(8).order(BIG_ENDIAN));
+        assertEquals(MemoryBinding.FIXED, buffer.binding());
+        assertEquals(32, buffer.capacity(), "position and limit ignored");
+        assertTrue(buffer.isDirect());
+        buffer.putLong(8, 0x0807060504030201L);
+        assertEquals(1, direct.clear().get(8), "little endian, byte order of the byte buffer ignored");
+        if (buffer.address() % Long.BYTES == 0) {
+            buffer.putLongRelease(16, 42);
+            assertEquals(42, buffer.getLongAcquire(16), "ordered access to direct memory, aligned");
+        }
+        final MutableMemoryBuffer directRange = MemoryBuffers.wrap(direct, 8, 16);
+        assertEquals(16, directRange.capacity());
+        assertEquals(8, directRange.wrapOffset());
+        assertEquals(buffer.address() + 8, directRange.address());
+        assertEquals(1, directRange.getByte(0));
+        assertThrows(IndexOutOfBoundsException.class, () -> MemoryBuffers.wrap(direct, 24, 9));
+
+        final ByteBuffer heap = ByteBuffer.allocate(16);
+        final MutableMemoryBuffer heapRange = MemoryBuffers.wrap(heap, 4, 8);
+        assertFalse(heapRange.isDirect());
+        heapRange.putShort(0, (short) 0x0201);
+        assertEquals(1, heap.get(4));
+        assertThrows(UnsupportedOperationException.class, () -> heapRange.getIntVolatile(4));
+
+        final MutableMemoryBuffer readOnly = MemoryBuffers.wrap(heap.asReadOnlyBuffer());
+        assertTrue(readOnly.isReadOnly());
+        assertEquals(1, readOnly.getByte(4));
+        assertThrows(ReadOnlyBufferException.class, () -> readOnly.putByte(0, (byte) 1));
+        final MutableMemoryBuffer readOnlyDirect = MemoryBuffers.wrap(direct.asReadOnlyBuffer(), 8, 8);
+        assertTrue(readOnlyDirect.isReadOnly());
+        assertEquals(1, readOnlyDirect.getByte(0));
+        assertThrows(ReadOnlyBufferException.class, () -> readOnlyDirect.putLongRelease(0, 1));
+        Reference.reachabilityFence(direct);
+    }
+
     /** Powers of two, as for cache lines and pages, and other multiples of 8 */
     private static final int[] ALIGNMENTS = {8, 16, 24, 32, 40, 48, 64, 72, 96, 128, 192, 1000, 4096};
 
@@ -780,6 +846,8 @@ class MemoryBufferImplTest {
                 Arguments.of("allocate", MemoryBuffers.allocate(16)),
                 Arguments.of("allocateDirect", MemoryBuffers.allocateDirect(16)),
                 Arguments.of("wrap long[]", MemoryBuffers.wrap(new long[2])),
+                Arguments.of("wrap byte[]", MemoryBuffers.wrap(new byte[16])),
+                Arguments.of("wrap ByteBuffer", MemoryBuffers.wrap(ByteBuffer.allocateDirect(16))),
                 Arguments.of("expandable", MemoryBuffers.expandable(16)),
                 Arguments.of("expandableDirect", MemoryBuffers.expandableDirect(16)),
                 Arguments.of("EMPTY", MemoryBuffers.EMPTY)

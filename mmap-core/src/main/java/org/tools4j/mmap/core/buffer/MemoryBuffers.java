@@ -25,14 +25,17 @@ package org.tools4j.mmap.core.buffer;
 
 import org.tools4j.mmap.core.buffer.impl.MemoryBufferImpl;
 
+import java.nio.ByteBuffer;
+
 /**
  * Creates buffers and flyweights, each with its {@link MemoryBinding}:
  * <ul>
  *     <li>{@link MemoryBinding#WRAPPABLE WRAPPABLE}: {@link #flyweight()}, wrapping any memory, as often as needed,
  *     without allocating</li>
  *     <li>{@link MemoryBinding#FIXED FIXED}: {@link #allocate(int)}, {@link #allocateDirect(int)},
- *     {@link #allocateDirect(int, int)}, {@link #wrap(long[])}, {@link #wrap(long[], int, int)}, and
- *     {@link #EMPTY}</li>
+ *     {@link #allocateDirect(int, int)}, {@link #wrap(long[])}, {@link #wrap(long[], int, int)},
+ *     {@link #wrap(byte[])}, {@link #wrap(byte[], int, int)}, {@link #wrap(ByteBuffer)},
+ *     {@link #wrap(ByteBuffer, int, int)}, and {@link #EMPTY}</li>
  *     <li>{@link MemoryBinding#EXPANDABLE EXPANDABLE}: {@link #expandable(int)}, {@link #expandableDirect(int)},
  *     {@link #expandableDirect(int, int)}</li>
  * </ul>
@@ -111,6 +114,85 @@ public enum MemoryBuffers {
      */
     public static MutableMemoryBuffer wrap(final long[] array, final int offset, final int length) {
         return MemoryBufferImpl.wrap(array, offset, length);
+    }
+
+    /**
+     * Returns a new {@linkplain MemoryBinding#FIXED fixed} heap buffer over an existing {@code byte[]}, sharing it
+     * without copying. Ordered access and atomic operations on values of more than one byte throw
+     * {@link UnsupportedOperationException}, since the elements of a {@code byte[]} have no guaranteed alignment; for
+     * them, use {@link #wrap(long[])} or {@link #allocate(int)}.
+     * <p>
+     * Unlike wrapping a flyweight, this allocates the buffer. To access ranges of the array without allocating, wrap
+     * a {@link #flyweight()} around it.
+     *
+     * @param array the array
+     * @return the buffer
+     */
+    public static MutableMemoryBuffer wrap(final byte[] array) {
+        return MemoryBufferImpl.wrapArray(array, 0, array.length);
+    }
+
+    /**
+     * Returns a new {@linkplain MemoryBinding#FIXED fixed} heap buffer over a range of an existing {@code byte[]},
+     * sharing it without copying, with plain access only like {@link #wrap(byte[])}. Index 0 of the buffer is element
+     * {@code offset} of the array.
+     * <p>
+     * Unlike wrapping a flyweight, this allocates the buffer. To access ranges of the array without allocating, wrap
+     * a {@link #flyweight()} around it.
+     *
+     * @param array the array
+     * @param offset the index of the first byte
+     * @param length the number of bytes
+     * @return the buffer
+     * @throws IndexOutOfBoundsException if the range is not within the array
+     */
+    public static MutableMemoryBuffer wrap(final byte[] array, final int offset, final int length) {
+        return MemoryBufferImpl.wrapArray(array, offset, length);
+    }
+
+    /**
+     * Returns a new {@linkplain MemoryBinding#FIXED fixed} buffer over an existing {@code ByteBuffer}, sharing its
+     * memory without copying, from 0 to its capacity, ignoring its position, limit and byte order; see
+     * {@link #wrap(ByteBuffer, int, int)}.
+     *
+     * @param buffer the byte buffer
+     * @return the buffer
+     * @throws IllegalArgumentException for a heap byte buffer over memory other than a {@code byte[]}, such as a
+     *                                  view of a {@code MemorySegment} of other heap memory
+     */
+    public static MutableMemoryBuffer wrap(final ByteBuffer buffer) {
+        return MemoryBufferImpl.wrapByteBuffer(buffer, 0, buffer.capacity());
+    }
+
+    /**
+     * Returns a new {@linkplain MemoryBinding#FIXED fixed} buffer over a range of an existing {@code ByteBuffer},
+     * sharing its memory without copying, at an absolute offset, ignoring its position, limit and byte order. Index 0
+     * of the buffer is byte {@code offset} of the byte buffer.
+     * <ul>
+     *     <li>The buffer is {@linkplain MemoryBuffer#isReadOnly() read-only} if the byte buffer is: writes throw
+     *     {@link java.nio.ReadOnlyBufferException}, as the return type cannot tell.</li>
+     *     <li>Over a direct byte buffer, ordered access and atomic operations are supported where the value is
+     *     naturally aligned, which depends on the address of the byte buffer, see {@link MemoryBuffer#alignment()};
+     *     over a heap byte buffer, they throw {@link UnsupportedOperationException} for values of more than one byte,
+     *     as for a {@linkplain #wrap(byte[]) byte array}.</li>
+     *     <li>The buffer keeps a reference to the byte buffer, so that its memory stays valid as long as the buffer
+     *     is referenced.</li>
+     * </ul>
+     * <p>
+     * Unlike wrapping a flyweight, this allocates the buffer, and with {@linkplain MemoryAccessMode#FFM FFM} memory
+     * access, unless {@code java.nio} is opened to mmap-core, a memory segment to find the byte buffer's memory. To
+     * access byte buffers without allocating, wrap a {@link #flyweight()} around them.
+     *
+     * @param buffer the byte buffer
+     * @param offset the index of the first byte
+     * @param length the number of bytes
+     * @return the buffer
+     * @throws IndexOutOfBoundsException if the range is not within the capacity of the byte buffer
+     * @throws IllegalArgumentException  for a heap byte buffer over memory other than a {@code byte[]}, such as a
+     *                                   view of a {@code MemorySegment} of other heap memory
+     */
+    public static MutableMemoryBuffer wrap(final ByteBuffer buffer, final int offset, final int length) {
+        return MemoryBufferImpl.wrapByteBuffer(buffer, offset, length);
     }
 
     /**
