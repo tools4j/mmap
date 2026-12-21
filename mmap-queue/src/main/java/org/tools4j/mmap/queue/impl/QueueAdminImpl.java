@@ -39,10 +39,12 @@ import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Entry;
 import org.tools4j.mmap.queue.api.EntryIterator;
 import org.tools4j.mmap.queue.api.Index;
+import org.tools4j.mmap.queue.api.EntryInspector;
 import org.tools4j.mmap.queue.api.IndexReader;
 import org.tools4j.mmap.queue.api.IterableContext;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.QueueAdmin;
+import org.tools4j.mmap.queue.api.QueueStatus;
 import org.tools4j.mmap.queue.api.RepairDecider;
 import org.tools4j.mmap.queue.api.RepairStrategy;
 import org.tools4j.mmap.queue.config.ChecksumMode;
@@ -108,6 +110,16 @@ public final class QueueAdminImpl implements QueueAdmin {
              final IndexReader indexReader = queue.createIndexReader()) {
             return indexReader.size();
         }
+    }
+
+    @Override
+    public QueueStatus status() {
+        return QueueInspection.status(files, defaults);
+    }
+
+    @Override
+    public long inspect(final long fromIndex, final EntryInspector inspector) {
+        return QueueInspection.inspect(files, defaults, fromIndex, inspector);
     }
 
     @Override

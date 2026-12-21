@@ -190,6 +190,13 @@ syncs the queue files to disk, sets the durable index to the last entry kept, cl
 and ends it at once, so that the queue is clean: the next writer opens without recovery, and readers waiting for a
 recovery read the queue. A queue that is clean, and whose sync did not fail, is left as it is.
 
+Before repairing, `QueueAdmin.status()` shows what a repair would find, also while the queue is in use: whether a
+change was interrupted, whether a writer is alive, the appender IDs held, the terms and the durable index, and, if the
+queue syncs and no writer is alive, the findings after the durable index, with how many entries each strategy would
+remove. `QueueAdmin.inspect(fromIndex, inspector)` passes the entries one by one, the invalid ones and gaps included,
+with their appender ID, payload position and finding, for instance to look at them. Both read the queue files without
+opening the queue, so that they work also for a queue that cannot be opened.
+
 | Strategy | Repair |
 |---|---|
 | `TRUNCATE_AT_FIRST_INVALID` | removes the first invalid entry and all after it |

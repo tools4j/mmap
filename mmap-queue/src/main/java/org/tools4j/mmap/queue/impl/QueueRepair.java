@@ -23,7 +23,6 @@
  */
 package org.tools4j.mmap.queue.impl;
 
-import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.unsafe.UnsafeAccess;
@@ -34,6 +33,7 @@ import org.tools4j.mmap.mapping.api.Mappings;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.queue.api.Entry;
 import org.tools4j.mmap.queue.api.EntryFinding;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.RepairDecider;
@@ -325,8 +325,6 @@ enum QueueRepair {
         private final QueueConfig config;
         private final RepairDecider decider;
         private final boolean unchecked;
-        private final boolean checksums;
-        private final EntryFlyweight entry = new EntryFlyweight();
         private RepairJournal.Writer journal;
         private long removed;
         long truncateIndex = Index.NULL;
@@ -336,14 +334,12 @@ enum QueueRepair {
             this.files = requireNonNull(files);
             this.config = requireNonNull(config);
             this.decider = requireNonNull(decider);
-            this.checksums = config.checksumMode() == ChecksumMode.ON;
-            this.unchecked = config.syncMode() == SyncMode.ON && !checksums;
+            this.unchecked = config.syncMode() == SyncMode.ON && config.checksumMode() != ChecksumMode.ON;
         }
 
-        ScanControl onIndex(final long index, final long header, final EntryFinding defect,
-                            final MemoryBuffer payload) {
+        ScanControl onIndex(final long index, final long header, final EntryFinding defect, final Entry entry) {
             final EntryFinding finding = defect == null && unchecked ? EntryFinding.UNCHECKED : defect;
-            return switch (decide(index, finding, payload)) {
+            return switch (decider.decide(index, finding, entry)) {
                 case KEEP -> {
                     keep(index, header, finding);
                     yield ScanControl.CHECK;
@@ -361,18 +357,6 @@ enum QueueRepair {
                     yield ScanControl.ABORT;
                 }
             };
-        }
-
-        private RepairDecision decide(final long index, final EntryFinding finding, final MemoryBuffer payload) {
-            if (payload == null) {
-                return decider.decide(index, finding, null);
-            }
-            entry.wrap(payload, index, checksums);
-            try {
-                return decider.decide(index, finding, entry);
-            } finally {
-                entry.unwrap();
-            }
         }
 
         private void remove(final long index) {
