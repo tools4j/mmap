@@ -12,7 +12,7 @@ Package `org.tools4j.mmap.core.buffer` of `mmap-core`, with `MemoryBuffers` as t
   or direct
 * little endian unless another byte order is given, all accesses bounds checked
 * ordered and atomic accesses (`putLongRelease`, `getLongAcquire`, `compareAndSetLong`, `getAndBitwiseOrLong`, ...) on
-  direct memory and on heap memory backed by a `long[]`, as allocated by `MemoryBuffers.allocate(..)`, at naturally
+  direct memory and on heap memory backed by a `long[]`, as allocated by `MemoryBuffers.allocateHeap(..)`, at naturally
   aligned positions
 * memory access through `jdk.internal.misc.Unsafe` by default, or through the Foreign Function and Memory API on
   Java 22 or later with `-Dmmap.core.memoryAccess=FFM` (plus `--enable-native-access=ALL-UNNAMED` to avoid a warning,

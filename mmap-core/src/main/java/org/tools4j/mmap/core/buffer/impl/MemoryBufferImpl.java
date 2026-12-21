@@ -189,7 +189,7 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
      * @param capacity the capacity in bytes
      * @return the buffer
      */
-    public static MutableMemoryBuffer allocate(final int capacity) {
+    public static MutableMemoryBuffer allocateHeap(final int capacity) {
         validateCapacity(capacity);
         final MemoryBufferImpl buffer = new MemoryBufferImpl(FIXED);
         buffer.wrapHeap(new long[longsFor(capacity)], 0, capacity);
@@ -274,7 +274,7 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
      * @param initialCapacity the initial capacity in bytes
      * @return the buffer
      */
-    public static MutableMemoryBuffer expandable(final int initialCapacity) {
+    public static MutableMemoryBuffer expandableHeap(final int initialCapacity) {
         validateCapacity(initialCapacity);
         final MemoryBufferImpl buffer = new MemoryBufferImpl(EXPANDABLE);
         buffer.wrapHeap(new long[longsFor(initialCapacity)], 0, initialCapacity);

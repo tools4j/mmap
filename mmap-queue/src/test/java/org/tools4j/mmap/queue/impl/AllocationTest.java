@@ -76,7 +76,7 @@ class AllocationTest {
     @TempDir
     Path tempDir;
 
-    private final MutableMemoryBuffer message = MemoryBuffers.allocate(64);
+    private final MutableMemoryBuffer message = MemoryBuffers.allocateHeap(64);
     private long sum;
     private static final EntryHandler HANDLER_NOT_INVOKED = (index, buffer, offset, length) -> {
         throw new AssertionError("No entry expected at index " + index);

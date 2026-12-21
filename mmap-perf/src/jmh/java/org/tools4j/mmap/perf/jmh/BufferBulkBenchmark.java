@@ -92,7 +92,7 @@ public class BufferBulkBenchmark {
     }
 
     private MutableMemoryBuffer allocate() {
-        return memory == BenchMemory.DIRECT ? MemoryBuffers.allocateDirect(size) : MemoryBuffers.allocate(size);
+        return memory == BenchMemory.DIRECT ? MemoryBuffers.allocateDirect(size) : MemoryBuffers.allocateHeap(size);
     }
 
     @Benchmark

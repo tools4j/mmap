@@ -163,7 +163,7 @@ class MemoryBufferImplTextTest {
 
     @Test
     void arbitraryBytesAreDecodedAsByTheJdk() {
-        final MutableMemoryBuffer buffer = MemoryBuffers.allocate(CAPACITY);
+        final MutableMemoryBuffer buffer = MemoryBuffers.allocateHeap(CAPACITY);
         final Random random = new Random(42);
         final byte[] bytes = new byte[24];
         for (int round = 0; round < 50_000; round++) {
@@ -207,7 +207,7 @@ class MemoryBufferImplTextTest {
 
     @Test
     void utf8EncodingFailsWithoutSideEffects() {
-        final MutableMemoryBuffer buffer = MemoryBuffers.allocate(16);
+        final MutableMemoryBuffer buffer = MemoryBuffers.allocateHeap(16);
         buffer.setMemory(0, 16, (byte) 0x55);
         assertThrows(IndexOutOfBoundsException.class, () -> buffer.putTextUtf8(10, "abc" + SMILE));
         for (int i = 0; i < 16; i++) {
@@ -220,7 +220,7 @@ class MemoryBufferImplTextTest {
 
     @Test
     void appendableErrorsAreRethrownUnchecked() {
-        final MutableMemoryBuffer buffer = MemoryBuffers.allocate(16);
+        final MutableMemoryBuffer buffer = MemoryBuffers.allocateHeap(16);
         buffer.putTextLatin1(0, "abc");
         final Appendable failing = new Appendable() {
             @Override

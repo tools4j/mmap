@@ -52,7 +52,8 @@ final class MemoryBufferBench implements BenchBuffer {
      */
     static MemoryBufferBench expandable(final BenchMemory kind, final int capacity) {
         final MutableMemoryBuffer buffer = kind == BenchMemory.DIRECT ?
-                MemoryBuffers.expandableDirect(capacity, MemoryBlock.ALIGNMENT) : MemoryBuffers.expandable(capacity);
+                MemoryBuffers.expandableDirect(capacity, MemoryBlock.ALIGNMENT) :
+                MemoryBuffers.expandableHeap(capacity);
         return new MemoryBufferBench(buffer, null);
     }
 

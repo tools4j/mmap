@@ -85,7 +85,7 @@ public final class AtomicIdBitSet {
      * @return a new bit set with no acquired IDs
      */
     public static AtomicIdBitSet allocate(final int maxIds) {
-        return new AtomicIdBitSet(MemoryBuffers.allocate(bytes(Math.max(1, maxIds))), maxIds);
+        return new AtomicIdBitSet(MemoryBuffers.allocateHeap(bytes(Math.max(1, maxIds))), maxIds);
     }
 
     /**

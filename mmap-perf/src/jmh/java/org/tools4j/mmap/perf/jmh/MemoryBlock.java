@@ -54,7 +54,7 @@ final class MemoryBlock {
 
     static MemoryBlock allocate(final BenchMemory kind, final int capacity) {
         if (kind == BenchMemory.HEAP) {
-            return new MemoryBlock(null, 0, new byte[capacity], MemoryBuffers.allocate(capacity), capacity);
+            return new MemoryBlock(null, 0, new byte[capacity], MemoryBuffers.allocateHeap(capacity), capacity);
         }
         final ByteBuffer directBuffer = ByteBuffer.allocateDirect(capacity + ALIGNMENT).alignedSlice(ALIGNMENT);
         return new MemoryBlock(directBuffer, BufferUtil.address(directBuffer), null, null, capacity);

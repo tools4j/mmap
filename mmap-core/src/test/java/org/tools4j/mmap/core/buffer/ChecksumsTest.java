@@ -45,7 +45,7 @@ class ChecksumsTest {
     private static final int[] LENGTHS = {0, 1, 3, 4, 7, 8, 15, 16, 31, 63, 64, 65, 255, 256, 1000, 4096};
 
     enum Memory {
-        HEAP(MemoryBuffers::allocate),
+        HEAP(MemoryBuffers::allocateHeap),
         DIRECT(MemoryBuffers::allocateDirect),
         BYTE_ARRAY_RANGE(capacity -> {
             final MemoryBufferFlyweight buffer = MemoryBuffers.flyweight();

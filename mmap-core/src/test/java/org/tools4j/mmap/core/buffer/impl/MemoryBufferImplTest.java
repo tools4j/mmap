@@ -394,7 +394,7 @@ class MemoryBufferImplTest {
         assertEquals(LONG, buffer.getLong(7));
         buffer.putByteVolatile(0, (byte) 1);
 
-        buffer.wrap(MemoryBuffers.allocate(CAPACITY), 4, CAPACITY - 8);
+        buffer.wrap(MemoryBuffers.allocateHeap(CAPACITY), 4, CAPACITY - 8);
         assertEquals(4, buffer.alignment());
         assertThrows(IllegalStateException.class, () -> buffer.getLongAcquire(0));
         assertTrue(buffer.compareAndSetInt(0, 0, 1));
@@ -406,7 +406,7 @@ class MemoryBufferImplTest {
 
     @Test
     void propertiesOfTheTestMemorys() {
-        final MutableMemoryBuffer heap = MemoryBuffers.allocate(CAPACITY);
+        final MutableMemoryBuffer heap = MemoryBuffers.allocateHeap(CAPACITY);
         assertFalse(heap.isDirect());
         assertFalse(heap.isReadOnly());
         assertEquals(MemoryBinding.FIXED, heap.binding());
@@ -415,8 +415,8 @@ class MemoryBufferImplTest {
         assertTrue(direct.isDirect());
         assertEquals(MemoryBinding.FIXED, direct.binding());
         assertThat(direct.alignment()).isGreaterThanOrEqualTo(Long.BYTES);
-        assertEquals(MemoryBinding.EXPANDABLE, MemoryBuffers.expandable(CAPACITY).binding());
-        assertFalse(MemoryBuffers.expandable(CAPACITY).isDirect());
+        assertEquals(MemoryBinding.EXPANDABLE, MemoryBuffers.expandableHeap(CAPACITY).binding());
+        assertFalse(MemoryBuffers.expandableHeap(CAPACITY).isDirect());
         assertEquals(MemoryBinding.EXPANDABLE, MemoryBuffers.expandableDirect(CAPACITY).binding());
         assertTrue(MemoryBuffers.expandableDirect(CAPACITY).isDirect());
         assertEquals(17 * Long.BYTES, MemoryBuffers.wrap(new long[17]).capacity());
@@ -426,7 +426,7 @@ class MemoryBufferImplTest {
         assertEquals(MemoryBinding.FIXED, MemoryBuffers.EMPTY.binding());
         assertEquals(MemoryAccessMode.valueOf(System.getProperty("mmap.core.memoryAccess", "UNSAFE")),
                 MemoryAccessMode.inUse());
-        assertThrows(IllegalArgumentException.class, () -> MemoryBuffers.allocate(-1));
+        assertThrows(IllegalArgumentException.class, () -> MemoryBuffers.allocateHeap(-1));
         assertThrows(IndexOutOfBoundsException.class, () -> MemoryBuffers.wrap(new long[2], 1, 2));
     }
 
@@ -714,7 +714,7 @@ class MemoryBufferImplTest {
                 write("getAndBitwiseXorLongRelease", buffer -> buffer.getAndBitwiseXorLongRelease(8, 1)),
                 write("putBytes byte[]", buffer -> buffer.putBytes(8, source)),
                 write("putBytes byte[] range", buffer -> buffer.putBytes(8, source, 0, 8)),
-                write("putBytes buffer", buffer -> buffer.putBytes(8, MemoryBuffers.allocate(8), 0, 8)),
+                write("putBytes buffer", buffer -> buffer.putBytes(8, MemoryBuffers.allocateHeap(8), 0, 8)),
                 write("putBytes ByteBuffer range", buffer -> buffer.putBytes(8, ByteBuffer.allocate(8), 0, 8)),
                 write("putBytes ByteBuffer", buffer -> buffer.putBytes(8, ByteBuffer.allocate(8), 8)),
                 write("setMemory", buffer -> buffer.setMemory(8, 8, (byte) 1)),
@@ -794,7 +794,7 @@ class MemoryBufferImplTest {
 
     @Test
     void rangesOfWritableMemoryTypedAsReadableBuffersAreWritable() {
-        final MemoryBuffer memory = MemoryBuffers.allocate(16);
+        final MemoryBuffer memory = MemoryBuffers.allocateHeap(16);
         final MemoryBufferFlyweight flyweight = MemoryBuffers.flyweight();
         flyweight.wrap(memory, 8, 8);
         assertFalse(flyweight.isReadOnly());
@@ -814,7 +814,7 @@ class MemoryBufferImplTest {
     @ParameterizedTest(name = "direct: {0}")
     @ValueSource(booleans = {false, true})
     void flyweightsCannotWrapBuffersOfOtherImplementations(final boolean direct) {
-        final MutableMemoryBuffer memory = direct ? MemoryBuffers.allocateDirect(16) : MemoryBuffers.allocate(16);
+        final MutableMemoryBuffer memory = direct ? MemoryBuffers.allocateDirect(16) : MemoryBuffers.allocateHeap(16);
         final MemoryBufferFlyweight flyweight = MemoryBuffers.flyweight();
         flyweight.wrap(new byte[8]);
         assertThrows(IllegalArgumentException.class, () -> flyweight.wrap(otherImplementation(memory)));
@@ -825,9 +825,9 @@ class MemoryBufferImplTest {
     @ParameterizedTest(name = "direct: {0}")
     @ValueSource(booleans = {false, true})
     void bytesAreCopiedFromBuffersOfOtherImplementations(final boolean direct) {
-        final MutableMemoryBuffer source = direct ? MemoryBuffers.allocateDirect(16) : MemoryBuffers.allocate(16);
+        final MutableMemoryBuffer source = direct ? MemoryBuffers.allocateDirect(16) : MemoryBuffers.allocateHeap(16);
         fill(source, 5);
-        final MutableMemoryBuffer target = MemoryBuffers.allocate(32);
+        final MutableMemoryBuffer target = MemoryBuffers.allocateHeap(32);
         target.putBytes(8, otherImplementation(source), 4, 8);
         final byte[] copied = new byte[8];
         target.getBytes(8, copied);
@@ -843,12 +843,12 @@ class MemoryBufferImplTest {
 
     private static Stream<Arguments> buffersThatAreNoFlyweights() {
         return Stream.of(
-                Arguments.of("allocate", MemoryBuffers.allocate(16)),
+                Arguments.of("allocateHeap", MemoryBuffers.allocateHeap(16)),
                 Arguments.of("allocateDirect", MemoryBuffers.allocateDirect(16)),
                 Arguments.of("wrap long[]", MemoryBuffers.wrap(new long[2])),
                 Arguments.of("wrap byte[]", MemoryBuffers.wrap(new byte[16])),
                 Arguments.of("wrap ByteBuffer", MemoryBuffers.wrap(ByteBuffer.allocateDirect(16))),
-                Arguments.of("expandable", MemoryBuffers.expandable(16)),
+                Arguments.of("expandableHeap", MemoryBuffers.expandableHeap(16)),
                 Arguments.of("expandableDirect", MemoryBuffers.expandableDirect(16)),
                 Arguments.of("EMPTY", MemoryBuffers.EMPTY)
         );
@@ -920,8 +920,8 @@ class MemoryBufferImplTest {
         final MemoryBufferFlyweight readOnly = MemoryBuffers.flyweight();
         readOnly.wrap(ByteBuffer.allocate(16).asReadOnlyBuffer());
         final MutableMemoryBuffer[] buffers = {
-                MemoryBuffers.allocate(16), MemoryBuffers.allocateDirect(16), TestMemory.BYTE_ARRAY_RANGE.create(16),
-                readOnly
+                MemoryBuffers.allocateHeap(16), MemoryBuffers.allocateDirect(16),
+                TestMemory.BYTE_ARRAY_RANGE.create(16), readOnly
         };
         for (final MutableMemoryBuffer buffer : buffers) {
             buffer.ensureCapacity(16);
@@ -936,7 +936,7 @@ class MemoryBufferImplTest {
 
     @Test
     void expandableBuffersGrowIntoMemoryLikeTheirOwnEvenFromCapacity0() {
-        final MutableMemoryBuffer heap = MemoryBuffers.expandable(0);
+        final MutableMemoryBuffer heap = MemoryBuffers.expandableHeap(0);
         final MutableMemoryBuffer direct = MemoryBuffers.expandableDirect(0);
         assertFalse(heap.isReadOnly());
         assertFalse(direct.isReadOnly());
@@ -1070,7 +1070,7 @@ class MemoryBufferImplTest {
     void wrappingAndAccessingDoNotAllocate() {
         final com.sun.management.ThreadMXBean threads =
                 (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
-        final MutableMemoryBuffer heap = MemoryBuffers.allocate(CAPACITY);
+        final MutableMemoryBuffer heap = MemoryBuffers.allocateHeap(CAPACITY);
         final MutableMemoryBuffer direct = MemoryBuffers.allocateDirect(CAPACITY);
         final byte[] array = new byte[CAPACITY];
         final ByteBuffer byteBuffer = ByteBuffer.allocateDirect(CAPACITY);
@@ -1115,7 +1115,7 @@ class MemoryBufferImplTest {
                 ByteBuffer.allocate(CAPACITY).asReadOnlyBuffer(), ByteBuffer.allocateDirect(CAPACITY).asReadOnlyBuffer()
         };
         final MemoryBufferFlyweight flyweight = MemoryBuffers.flyweight();
-        final MutableMemoryBuffer heap = MemoryBuffers.allocate(CAPACITY);
+        final MutableMemoryBuffer heap = MemoryBuffers.allocateHeap(CAPACITY);
         final long[] sum = {0};
         final Consumer<Integer> rounds = n -> {
             for (int i = 0; i < n; i++) {
