@@ -32,7 +32,7 @@ import java.util.function.Predicate;
 
 /**
  * Administration of an existing queue, created with {@link #of(File)}: queue information, checksums, copying,
- * compaction, truncation, unused files and appender IDs, see the sections below, after those applying to all
+ * compaction, truncation, repair, unused files and appender IDs, see the sections below, after those applying to all
  * operations.
  *
  * <h2>All operations</h2>
@@ -42,9 +42,10 @@ import java.util.function.Predicate;
  * complete entries only, so they see the entries appended so far.
  * <h3 id="exclusive-access">Exclusive access</h3>
  * Operations changing the queue have exclusive access while they run: they hold the queue's open lock, the lock of its
- * {@code _open.lck} file, so that opening the queue waits until they are done, and they claim all appender IDs, so that
- * no appender can be created, releasing them when done. They fail if an appender holds an ID: close all appenders of
- * the queue first, or <a href="#appender-ids">release the IDs</a> of crashed appenders.
+ * {@code _open.lck} file, so that opening the queue waits until they are done, and its writer lock, the lock of its
+ * {@code _writ.lck} file, which every queue instance opened for writing holds shared, so that no writer and no
+ * appender is running. They fail if the queue is open for writing: close the queue instances opened for writing
+ * first. Queue instances opened read-only may stay open.
  * <h3>Thread safety</h3>
  * A queue admin is thread-safe: it holds no state but the queue directory, and its operations running in several
  * threads exclude each other as they exclude other processes.
@@ -57,9 +58,9 @@ import java.util.function.Predicate;
  * appenders are running. {@link #enableChecksums()} and {@link #disableChecksums()} switch checksums on or off, with
  * <a href="#exclusive-access">exclusive access</a>.
  * <p>
- * Appenders read the checksum mode when they are created, so appenders created after a change use the new mode, also
- * in queue instances opened before. The {@linkplain Queue#layout() layout} and the readers of such instances keep the
- * previous mode: close and reopen them, or open them after the change.
+ * Queue instances opened for writing after a change use the new mode. Queue instances opened read-only before keep
+ * the previous mode, in their {@linkplain Queue#layout() layout} and their readers: close and reopen them, or open
+ * them after the change.
  *
  * <h2 id="copying">Copying</h2>
  * {@link #copyTo(File)} copies the queue to a new queue in another directory, with exclusive access, so that the copy
@@ -97,6 +98,14 @@ import java.util.function.Predicate;
  * <a href="#exclusive-access">exclusive access</a>; the other entries keep their indices. Their payload is not
  * released, but used again by the entries appended next, see also <a href="#unused-files">Unused files</a>.
  *
+ * <h2 id="repair">Repair</h2>
+ * {@link #repair(RepairStrategy)} recovers a queue that was not recovered when it was opened for writing, with
+ * <a href="#exclusive-access">exclusive access</a>: in {@link org.tools4j.mmap.queue.config.RecoveryMode#MANUAL
+ * MANUAL} recovery mode, a queue with invalid entries, or without checksums with entries after the durable index,
+ * cannot be opened for writing, failing with {@link RecoveryRequiredException}, nor can a queue whose sync to disk
+ * failed. The strategy decides which entries are removed; then the entries kept are synced to disk, so that the queue
+ * is clean, and opens again without recovery. Readers waiting for the recovery of the queue then read it.
+ *
  * <h2 id="unused-files">Unused files</h2>
  * {@link #deleteUnusedFiles()} deletes the queue files no entry refers to, with exclusive access: the payload files of
  * appender IDs without entries, for instance after a truncation or of an appender that appended nothing, and the
@@ -104,10 +113,11 @@ import java.util.function.Predicate;
  * ahead. Appenders create them again when needed.
  *
  * <h2 id="appender-ids">Appender IDs</h2>
- * An appender of a process that crashed keeps its ID, so that the queue has one appender less, and operations
- * changing the queue fail. {@link #releaseAllAppenderIds()} and {@link #releaseAppenderIds(int...)} release such IDs.
- * Only release the ID of an appender that is no longer running: the next appender acquires the released ID, and two
- * appenders with the same ID corrupt the queue by writing to the same payload file.
+ * An appender of a process that crashed keeps its ID, so that the queue has one appender less, until the first writer
+ * to open after all writers are gone releases all IDs. {@link #releaseAllAppenderIds()} and
+ * {@link #releaseAppenderIds(int...)} release such IDs while other writers are running. Only release the ID of an
+ * appender that is no longer running: the next appender acquires the released ID, and two appenders with the same ID
+ * corrupt the queue by writing to the same payload file.
  */
 public interface QueueAdmin {
     /**
@@ -147,7 +157,7 @@ public interface QueueAdmin {
      *
      * @return the number of entries checksummed, zero if checksums were on already
      * @throws IllegalArgumentException if the queue no longer exists
-     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or an
+     * @throws IllegalStateException    if the queue is open for writing, its open lock cannot be taken in time, or an
      *                                  entry has an invalid length
      */
     long enableChecksums();
@@ -158,7 +168,7 @@ public interface QueueAdmin {
      * ignored from then on. Does nothing if checksums are off already.
      *
      * @throws IllegalArgumentException if the queue no longer exists
-     * @throws IllegalStateException    if appender IDs are held, or the queue's open lock cannot be taken in time
+     * @throws IllegalStateException    if the queue is open for writing, or its open lock cannot be taken in time
      */
     void disableChecksums();
 
@@ -169,7 +179,7 @@ public interface QueueAdmin {
      * @param directory the directory of the copy, which must not contain a queue
      * @return the number of entries copied
      * @throws IllegalArgumentException if the queue no longer exists, or the directory contains a queue
-     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or an
+     * @throws IllegalStateException    if the queue is open for writing, its open lock cannot be taken in time, or an
      *                                  entry is corrupt
      */
     long copyTo(File directory);
@@ -183,8 +193,8 @@ public interface QueueAdmin {
      *                  appenders are running
      * @return the number of entries copied
      * @throws IllegalArgumentException if the queue no longer exists, or the directory contains a queue
-     * @throws IllegalStateException    if copying with exclusive access and appender IDs are held or the queue's meta
-     *                                  file cannot be locked in time, or if an entry is corrupt
+     * @throws IllegalStateException    if copying with exclusive access and the queue is open for writing or its open
+     *                                  lock cannot be taken in time, or if an entry is corrupt
      */
     long copyTo(File directory, boolean exclusive);
 
@@ -192,7 +202,7 @@ public interface QueueAdmin {
      * Copies the entries selected by the filter to a new queue in the given directory, created with the given layout,
      * and syncs the copy to disk; see <a href="#copying">Copying</a>.
      * <p>
-     * With exclusive access, the copy is a consistent snapshot of the queue; it fails if an appender holds an ID.
+     * With exclusive access, the copy is a consistent snapshot of the queue; it fails if the queue is open for writing.
      * Without, it copies the entries appended so far, also while appenders are running, stopping at the first entry
      * not appended yet.
      * <p>
@@ -211,8 +221,8 @@ public interface QueueAdmin {
      * @return the number of entries copied
      * @throws IllegalArgumentException if the queue no longer exists, the directory contains a queue, or the layout is
      *                                  invalid
-     * @throws IllegalStateException    if copying with exclusive access and appender IDs are held or the queue's meta
-     *                                  file cannot be locked in time, or if an entry kept is corrupt or too long
+     * @throws IllegalStateException    if copying with exclusive access and the queue is open for writing or its open
+     *                                  lock cannot be taken in time, or if an entry kept is corrupt or too long
      */
     long copyTo(File directory, boolean exclusive, QueueLayoutConfig layout, Predicate<? super Entry> filter,
                 LongConsumer removedEntries);
@@ -223,7 +233,7 @@ public interface QueueAdmin {
      *
      * @return the number of entries of the compacted queue
      * @throws IllegalArgumentException if the queue no longer exists
-     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or an
+     * @throws IllegalStateException    if the queue is open for writing, its open lock cannot be taken in time, or an
      *                                  entry is corrupt
      */
     long compact();
@@ -241,7 +251,7 @@ public interface QueueAdmin {
      * @param removedEntries receives the index of each removed entry, in index order
      * @return the number of entries of the compacted queue
      * @throws IllegalArgumentException if the queue no longer exists, or the layout is invalid
-     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or an
+     * @throws IllegalStateException    if the queue is open for writing, its open lock cannot be taken in time, or an
      *                                  entry kept is corrupt or too long
      */
     long compact(QueueLayoutConfig layout, Predicate<? super Entry> filter, LongConsumer removedEntries);
@@ -257,7 +267,7 @@ public interface QueueAdmin {
      * @param indices the indices of the entries to remove, each in {@code [0, size())}, in any order
      * @return the number of entries removed
      * @throws IllegalArgumentException if the queue no longer exists, or an index is invalid, removing none
-     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or an
+     * @throws IllegalStateException    if the queue is open for writing, its open lock cannot be taken in time, or an
      *                                  entry is corrupt
      */
     long deleteEntries(long... indices);
@@ -272,9 +282,30 @@ public interface QueueAdmin {
      * @param size the number of entries to keep
      * @return the number of entries removed, zero if the queue has no more than {@code size} entries
      * @throws IllegalArgumentException if the queue no longer exists, or the size is negative
-     * @throws IllegalStateException    if appender IDs are held, or the queue's open lock cannot be taken in time
+     * @throws IllegalStateException    if the queue is open for writing, or its open lock cannot be taken in time
      */
     long truncate(long size);
+
+    /**
+     * Repairs the queue with exclusive access, see <a href="#repair">Repair</a>: finds the invalid entries after the
+     * durable index, all entries of a copy, whose durable index is not trusted, or of a queue that does not sync, as
+     * the first writer recovering the queue does, removes entries as defined by the strategy, and, if the queue syncs,
+     * syncs the entries kept to disk and marks the queue clean, also after a failed sync. Removing an entry clears its
+     * header, from the last entry downwards, so that the queue is consistent if this is interrupted, and calling it
+     * again completes it. Does nothing to a queue that syncs, is clean, and whose sync did not fail.
+     * <p>
+     * After a failed sync, fix its cause first, for instance a full or failing disk. The entries are checked as they
+     * are in memory, in the page cache of the operating system, which may differ from those on disk after a failed
+     * sync; restart the machine before repairing to check them as they are on disk.
+     *
+     * @param strategy the repair strategy
+     * @return the number of entries removed
+     * @throws IllegalArgumentException if the queue no longer exists
+     * @throws IllegalStateException    if the queue is open for writing, its open lock cannot be taken in time, the
+     *                                  queue does not sync and is to be truncated to its durable index, or syncing
+     *                                  fails
+     */
+    long repair(RepairStrategy strategy);
 
     /**
      * Deletes the queue files no entry refers to, with exclusive access, see <a href="#unused-files">Unused files</a>.
@@ -286,7 +317,7 @@ public interface QueueAdmin {
      *
      * @return the files deleted, empty if there were none
      * @throws IllegalArgumentException if the queue no longer exists
-     * @throws IllegalStateException    if appender IDs are held, the queue's open lock cannot be taken in time, or a
+     * @throws IllegalStateException    if the queue is open for writing, its open lock cannot be taken in time, or a
      *                                  file cannot be deleted
      */
     File[] deleteUnusedFiles();

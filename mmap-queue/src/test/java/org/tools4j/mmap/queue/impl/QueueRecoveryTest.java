@@ -43,8 +43,10 @@ import org.tools4j.mmap.queue.api.IterableContext;
 import org.tools4j.mmap.queue.api.Move;
 import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
+import org.tools4j.mmap.queue.api.QueueAdmin;
 import org.tools4j.mmap.queue.api.ReadingContext;
 import org.tools4j.mmap.queue.api.RecoveryRequiredException;
+import org.tools4j.mmap.queue.api.RepairStrategy;
 import org.tools4j.mmap.queue.api.SyncState;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
@@ -66,7 +68,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
 /**
- * Unit test for {@link QueueRecovery} and {@link QueueWriterLock}, through queues opened with {@link QueueImpl}.
+ * Unit test for {@link QueueRecovery} and {@link QueueWriterLock}, through queues opened with {@link QueueImpl}, and
+ * repaired through {@link QueueAdminImpl}.
  */
 class QueueRecoveryTest {
 
@@ -365,6 +368,97 @@ class QueueRecoveryTest {
         try (final Queue ignored = Queue.open(dir, OpenMode.READ_WRITE)) {
             assertEquals(ENTRIES, size(dir));
         }
+    }
+
+    @Test
+    void repairTruncatesAtFirstInvalidEntryAndWakesWaitingReaders() throws IOException {
+        final File dir = crashedWithInvalidEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        assertThrows(RecoveryRequiredException.class, () -> open(dir, RecoveryMode.MANUAL));
+        try (final Queue reader = openReader(dir, OpenMode.READ_ONLY);
+             final Poller poller = reader.createPoller()) {
+            assertEquals(Poller.PENDING_RECOVERY, poller.poll(HANDLER_NOT_INVOKED));
+            assertEquals(ENTRIES - 60, QueueAdmin.of(dir).repair(RepairStrategy.TRUNCATE_AT_FIRST_INVALID));
+            assertEquals(60, pollAll(poller), "read once repaired");
+        }
+        assertEquals(60, size(dir));
+        assertEquals(59, durableIndex(dir), "entries kept synced");
+        assertTerms(dir, 3, 3);
+        warnings.clear();
+        open(dir, RecoveryMode.MANUAL).close();
+        assertEquals(List.of(), warnings, "clean, nothing to recover");
+        assertEquals(0, QueueAdmin.of(dir).repair(RepairStrategy.TRUNCATE_TO_DURABLE), "clean, nothing to repair");
+        assertEquals(60, size(dir));
+    }
+
+    @Test
+    void repairTruncatesToDurableIndex() throws IOException {
+        final File dir = crashedWithInvalidEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        assertEquals(ENTRIES - DURABLE_INDEX - 1, QueueAdmin.of(dir).repair(RepairStrategy.TRUNCATE_TO_DURABLE));
+        assertEquals(DURABLE_INDEX + 1, size(dir));
+        assertEquals(DURABLE_INDEX, durableIndex(dir));
+        assertTerms(dir, 3, 3);
+    }
+
+    @Test
+    void repairOfCopyWithoutChecksumsKeepsEntriesUpToTheFirstGapAndSyncsThem() throws IOException {
+        final QueueConfig config = config(RecoveryMode.MANUAL, ChecksumMode.OFF);
+        final File copy = copyQueue(appendEntries(config));
+        RecoveryScanTest.clearHeader(copy, config, 70);
+        assertEquals(ENTRIES - 70, QueueAdmin.of(copy).repair(RepairStrategy.TRUNCATE_AT_FIRST_INVALID));
+        assertEquals(70, size(copy));
+        assertEquals(69, durableIndex(copy), "durable index of the copy lowered to the last entry kept");
+        assertTerms(copy, 2, 2);
+        try (final QueueSyncFile syncFile = openSyncFile(copy)) {
+            assertEquals(syncFile.idOfFile(), syncFile.fileId(), "ID of the copy stored");
+        }
+        open(copy, RecoveryMode.MANUAL, ChecksumMode.OFF).close();
+        assertEquals(List.of(), warnings, "clean");
+    }
+
+    @Test
+    void failedSyncPreventsWritersUntilRepaired() {
+        final File dir = appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        try (final QueueSyncFile syncFile = openSyncFile(dir)) {
+            syncFile.markFailed();
+        }
+        final IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> open(dir, RecoveryMode.MANUAL));
+        assertEquals("Queue queue cannot be opened for writing, as a sync to disk failed: fix the cause, then " +
+                "repair it through QueueAdmin", exception.getMessage());
+        try (final Queue reader = openReader(dir, OpenMode.READ_ONLY);
+             final Poller poller = reader.createPoller()) {
+            assertEquals(SyncState.FAILED, reader.durability().syncState());
+            assertEquals(ENTRIES, pollAll(poller), "readers read");
+        }
+        assertEquals(0, QueueAdmin.of(dir).repair(RepairStrategy.TRUNCATE_AT_FIRST_INVALID));
+        try (final Queue queue = open(dir, RecoveryMode.MANUAL)) {
+            assertEquals(SyncState.OK, queue.durability().syncState());
+        }
+        assertEquals(List.of(), warnings);
+    }
+
+    @Test
+    void failedSyncPreventsWritersFromJoining() {
+        final File dir = appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
+        try (final Queue ignored = open(dir, RecoveryMode.MANUAL)) {
+            try (final QueueSyncFile syncFile = openSyncFile(dir)) {
+                syncFile.markFailed();
+            }
+            assertThrows(IllegalStateException.class, () -> open(dir, RecoveryMode.MANUAL));
+            final IllegalStateException exception = assertThrows(IllegalStateException.class,
+                    () -> QueueAdmin.of(dir).repair(RepairStrategy.TRUNCATE_AT_FIRST_INVALID));
+            assertTrue(exception.getMessage().startsWith("Queue queue is open for writing"), exception.getMessage());
+        }
+    }
+
+    @Test
+    void repairOfQueueWithoutSyncingCannotTruncateToDurableIndex() {
+        final File dir = appendEntries(QueueConfig.configure(config(RecoveryMode.MANUAL, ChecksumMode.OFF))
+                .syncMode(SyncMode.OFF).toImmutableQueueConfig());
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        assertThrows(IllegalStateException.class, () -> admin.repair(RepairStrategy.TRUNCATE_TO_DURABLE));
+        assertEquals(0, admin.repair(RepairStrategy.TRUNCATE_AT_FIRST_INVALID));
+        assertEquals(ENTRIES, size(dir));
     }
 
     private QueueConfig config(final RecoveryMode recoveryMode, final ChecksumMode checksumMode) {

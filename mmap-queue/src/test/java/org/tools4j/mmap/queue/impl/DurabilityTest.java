@@ -356,7 +356,9 @@ class DurabilityTest {
             assertEquals(SyncState.FAILED, durability.syncState());
             assertThrows(UncheckedIOException.class, () -> durability.requestSync(0));
         }
-        try (final Queue reopened = Queue.open(dir(), OpenMode.READ_WRITE, SYNCING)) {
+        assertThrows(IllegalStateException.class, () -> Queue.open(dir(), OpenMode.READ_WRITE, SYNCING),
+                "no writer until repaired");
+        try (final Queue reopened = Queue.open(dir(), OpenMode.READ_ONLY, SYNCING)) {
             assertEquals(SyncState.FAILED, reopened.durability().syncState(), "sticky across reopen");
         }
     }

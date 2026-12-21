@@ -66,13 +66,17 @@ or written, and released when the process holding them ends, also by a crash:
 | Lock | File | Mode | Held by | Held for | Purpose |
 |---|---|---|---|---|---|
 | open | `_open.lck` | exclusive | writer | its open or close | opens and closes one at a time |
+| | | exclusive | admin | an operation changing the queue | nobody opens meanwhile |
 | | | shared | reader | its open | sees no writer half opened or closed |
 | writer | `_writ.lck` | shared | open writer | while open | marks the writer alive |
 | | | exclusive | writer, reader | a try, released at once | tests: try fails ⇔ a writer is alive |
+| | | exclusive | admin | an operation changing the queue | no writer, and so no appender, is alive |
 | reader | `_read.lck` | exclusive | reader | its writer lock test | one test at a time: a test fails another's try |
 
-The open, writer and reader lock files are created with the queue. The open lock also guards creating the queue, and
-`QueueAdmin` holds it exclusively while it changes the queue.
+The open, writer and reader lock files are created with the queue. The open lock also guards creating the queue.
+`QueueAdmin` holds the open lock and the writer lock exclusively while it changes the queue, and fails if a writer is
+alive; readers may stay open. Appender IDs held without a writer alive are those of crashed writers, which the first
+writer releases.
 Recreating the queue (`OpenMode.RECREATE`) also takes the writer lock exclusively, and fails if a writer is alive.
 
 Data files are never locked: on Linux and macOS, closing any descriptor of a file releases all locks of the process on
@@ -156,7 +160,8 @@ reported as a warning through the error listener. The mode of the first writer a
 `AUTO_TRUNCATE_TO_DURABLE` gives the same result after any crash, but after a crash of the JVM, readers of other
 processes may have read entries it removes; use it with readers reading durable entries only.
 
-A failed sync is not recovered automatically: the queue cannot be opened for writing until it is repaired.
+A failed sync is not recovered automatically: the queue cannot be opened for writing until it is repaired, also not
+by a writer joining others still open. Readers read it as before, with sync state `FAILED`.
 
 ## Copies
 A copy of a queue gets new files, so its file ID differs from the one stored, and the copy is not clean. Its durable
@@ -177,7 +182,11 @@ file system is like a queue after a power loss, and is recovered the same way.
 
 ## Repair
 `QueueAdmin.repair(strategy)` recovers the queue with exclusive access, also after a failed sync, and fails if a
-writer is alive:
+writer is alive. It finds the invalid entries as a recovery does, after the durable index, or from the first entry of a
+copy or of a queue that does not sync, and removes entries as defined by the strategy. If the queue syncs, it then
+syncs the queue files to disk, sets the durable index to the last entry kept, clears the failed flag, and starts a term
+and ends it at once, so that the queue is clean: the next writer opens without recovery, and readers waiting for a
+recovery read the queue. A queue that is clean, and whose sync did not fail, is left as it is.
 
 | Strategy | Repair |
 |---|---|
@@ -192,6 +201,11 @@ entry.
 
 Removing an entry while keeping a later one may break the order of events an application relies on, for instance a
 cancel whose order was removed; truncating at the first invalid entry keeps a consistent history.
+
+After a failed sync, fix its cause first, for instance a full or failing disk. The repair checks the entries as they
+are in the page cache of the operating system, which may differ from those on disk after a failed sync, as the
+operating system may drop the error and mark the pages written; restart the machine before repairing to check the
+entries as they are on disk.
 
 ## Why it is safe
 * Writers open and close with the open lock held exclusively, and readers open with it held shared, so nobody

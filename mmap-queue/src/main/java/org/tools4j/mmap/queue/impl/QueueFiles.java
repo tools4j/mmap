@@ -28,6 +28,8 @@ import org.tools4j.mmap.mapping.impl.RollingFiles;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.StandardOpenOption;
 import java.util.function.IntFunction;
 
 import static java.util.Objects.requireNonNull;
@@ -228,6 +230,24 @@ final class QueueFiles {
         final File[] files = directory.listFiles((dir, name) -> name.endsWith(FILE_ENDING) ||
                 name.endsWith(LockFile.ENDING));
         return files == null ? new File[0] : files;
+    }
+
+    /**
+     * Forces the data files of the queue to disk, after their mappings in this process were closed: the page cache
+     * holds the pages written through the mappings, which fsync writes on Linux and macOS; on Windows, it is not
+     * verified that FlushFileBuffers writes the pages of unmapped views. The lock files are not opened: they are empty,
+     * and closing a channel on one would release the locks of this process on it.
+     *
+     * @throws IllegalStateException if opening or syncing a file fails
+     */
+    public void syncFiles() {
+        for (final File file : listFiles()) {
+            try (final FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.WRITE)) {
+                channel.force(true);
+            } catch (final IOException e) {
+                throw new IllegalStateException("Syncing queue file " + file + " failed: " + e, e);
+            }
+        }
     }
 
     /**

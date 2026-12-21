@@ -61,7 +61,7 @@ import static java.util.Objects.requireNonNull;
  *                   durable; zero when created
  *         32     8  file ID of the sync file, see {@link FileChannels#fileId(FileChannel)}, written when the file is
  *                   created and with every new term, so that it differs in a copy of the file
- *         40     4  flags: bit 0 failed, set when a sync fails and never cleared but by repair; other bits zero
+ *         40     4  flags: bit 0 failed, set when a sync fails, cleared only by a repair; other bits zero
  *         44    20  reserved, zero
  *         64     8  visible durable index + 1, zero if nothing is durable; written after the file is synced
  *         72    56  reserved, zero
@@ -333,6 +333,16 @@ final class QueueSyncFile implements Closeable {
      */
     void markFailed() {
         writableBuffer().getAndBitwiseOrInt(FLAGS_OFFSET, FAILED_FLAG);
+    }
+
+    /**
+     * Clears the failed flag, when repairing the queue with exclusive access, once the entries kept are on disk; to be
+     * followed by {@linkplain #sync() syncing} the sync file.
+     *
+     * @throws IllegalStateException if the file was opened read-only
+     */
+    void clearFailed() {
+        writableBuffer().getAndBitwiseAndInt(FLAGS_OFFSET, ~FAILED_FLAG);
     }
 
     /**

@@ -159,14 +159,7 @@ public final class QueueImpl implements Queue, Describable {
             this.appenderFactory = factory((appenderConfig, onClose) -> {
                 final String queueName = queueNameIfNotClosed();
                 final AppenderMappings mappings = AppenderMappings.create(files, pool, writerConfig, appenderConfig);
-                final QueueLayoutConfig layout;
-                try {
-                    layout = currentLayout();
-                } catch (final Throwable t) {
-                    Closeables.closeOnFailure(mappings, t);
-                    throw t;
-                }
-                return new AppenderImpl(queueName, mappings, layout, onClose, durability, lifecycleListener);
+                return new AppenderImpl(queueName, mappings, writerConfig, onClose, durability, lifecycleListener);
             });
         }
         lifecycleListener.onOpened(this);
@@ -220,9 +213,9 @@ public final class QueueImpl implements Queue, Describable {
     }
 
     /**
-     * Opens or creates the queue for writing while holding the open lock exclusively, and takes the writer lock: the
-     * first writer prepares the queue through {@link QueueRecovery#openFirstWriter}; recreating the queue fails while
-     * another writer is alive.
+     * Opens or creates the queue for writing while holding the open lock exclusively, and takes the writer lock: then
+     * {@link QueueRecovery#openWriter} checks the queue, and the first writer prepares it; recreating the queue fails
+     * while another writer is alive.
      */
     private OpenedQueue openWriter(final ReadWriteOpenMode openMode) {
         if (openMode == ReadWriteOpenMode.READ_WRITE) {
@@ -240,8 +233,8 @@ public final class QueueImpl implements Queue, Describable {
                             "it is open for writing");
                 }
                 final QueueConfig effective = applyLayout(QueueMetaFile.open(files, openMode, config));
-                final long syncIndex = lock.exclusive() ?
-                        QueueRecovery.openFirstWriter(files, effective, this, errorListener) : Index.NULL;
+                final long syncIndex = QueueRecovery.openWriter(files, effective, lock.exclusive(), this,
+                        errorListener);
                 lock.share();
                 return new OpenedQueue(effective, lock, syncIndex, QueueRecovery.NO_TERM);
             } catch (final Throwable t) {
@@ -264,21 +257,6 @@ public final class QueueImpl implements Queue, Describable {
         } catch (final RuntimeException e) {
             errorListener.onError(this, "Closing the queue for writing failed", e);
         }
-    }
-
-    /**
-     * Reads the layout of the queue from its meta file for a new appender, after the appender acquired its ID: a
-     * {@link org.tools4j.mmap.queue.api.QueueAdmin QueueAdmin} changes the checksum mode only while it holds all IDs,
-     * so that appenders created after the change use the new mode, also in queue instances opened before it. Reading
-     * allocates, once per appender.
-     */
-    private QueueLayoutConfig currentLayout() {
-        final QueueLayoutConfig layout = QueueMetaFile.read(files);
-        if (layout == null) {
-            throw new IllegalStateException("Queue meta file of queue " + files.queueName() + " is missing: " +
-                    files.metaFile());
-        }
-        return layout;
     }
 
     @Override

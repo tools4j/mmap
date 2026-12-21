@@ -95,15 +95,17 @@ class QueueAdminTest {
     }
 
     @Test
-    void appendersOfQueueOpenedBeforeUseTheNewChecksumMode() {
+    void readersOfQueueOpenedBeforeKeepTheirChecksumMode() {
         final File dir = queueDir();
-        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config(ChecksumMode.OFF, true))) {
-            final QueueAdmin admin = QueueAdmin.of(dir);
-            admin.enableChecksums();
-            try (final Appender appender = queue.createAppender()) {
+        Queue.open(dir, OpenMode.CREATE, config(ChecksumMode.OFF, true)).close();
+        try (final Queue reader = Queue.open(dir, OpenMode.READ_ONLY)) {
+            QueueAdmin.of(dir).enableChecksums();
+            assertEquals(ChecksumMode.OFF, reader.layout().checksumMode(), "layout of the queue opened before");
+            try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE);
+                 final Appender appender = queue.createAppender()) {
+                assertEquals(ChecksumMode.ON, queue.layout().checksumMode());
                 appender.append("appended after enabling".getBytes(StandardCharsets.US_ASCII));
             }
-            assertEquals(ChecksumMode.OFF, queue.layout().checksumMode(), "layout of the queue opened before");
         }
         try (final Queue queue = Queue.open(dir, OpenMode.READ_ONLY)) {
             assertEquals(List.of("appended after enabling"), readAll(queue, true));
@@ -156,24 +158,33 @@ class QueueAdminTest {
     }
 
     @Test
-    void openAppenderPreventsChangesUntilItsIdIsReleased() {
+    void queueOpenForWritingPreventsChanges() {
         final File dir = queueDir();
-        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config(ChecksumMode.OFF, true));
-             final Appender appender = queue.createAppender()) {
-            final QueueAdmin admin = QueueAdmin.of(dir);
+        final QueueAdmin admin;
+        try (final Queue ignored = Queue.open(dir, OpenMode.CREATE, config(ChecksumMode.OFF, true))) {
+            admin = QueueAdmin.of(dir);
             final IllegalStateException exception = assertThrows(IllegalStateException.class,
                     admin::enableChecksums);
-            assertTrue(exception.getMessage().contains("Appender IDs [0] are held"), exception.getMessage());
+            assertEquals("Queue queue is open for writing: close the queue instances opened for writing first",
+                    exception.getMessage());
             assertEquals(ChecksumMode.OFF, admin.layout().checksumMode());
-            //the IDs the failed operation acquired were released, the appender's ID is still held
-            assertEquals(1, acquiredIds(dir));
-            appender.append(new byte[8]);
-            //released, as if the appender had crashed
+        }
+        admin.enableChecksums();
+        assertEquals(ChecksumMode.ON, admin.layout().checksumMode());
+    }
+
+    @Test
+    void appenderIdsHeldWithoutWriterDoNotPreventChanges() {
+        final File dir = queueDir();
+        Queue.open(dir, OpenMode.CREATE, config(ChecksumMode.OFF, true)).close();
+        try (final AppenderIdPool pool = new AppenderIdPool(new QueueFiles(dir).idPoolFile())) {
+            //ID of a crashed appender, released by the next first writer
+            assertEquals(0, pool.acquire());
+            final QueueAdmin admin = QueueAdmin.of(dir);
+            admin.enableChecksums();
+            assertEquals(1, acquiredIds(dir), "left to the next first writer");
             assertArrayEquals(new int[]{0}, admin.releaseAllAppenderIds());
             assertArrayEquals(new int[0], admin.releaseAllAppenderIds(), "none held");
-            admin.enableChecksums();
-            assertEquals(ChecksumMode.ON, admin.layout().checksumMode());
-            assertEquals(0, acquiredIds(dir));
         }
     }
 
@@ -196,14 +207,16 @@ class QueueAdminTest {
     }
 
     @Test
-    void adminHoldsNoIdsBetweenOperations() {
+    void adminHoldsNoLocksBetweenOperations() {
         final File dir = queueDir();
-        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config(ChecksumMode.OFF, true))) {
-            final QueueAdmin admin = QueueAdmin.of(dir);
-            admin.enableChecksums();
-            assertEquals(0, acquiredIds(dir));
+        Queue.open(dir, OpenMode.CREATE, config(ChecksumMode.OFF, true)).close();
+        final QueueAdmin admin = QueueAdmin.of(dir);
+        admin.enableChecksums();
+        try (final Queue queue = Queue.open(dir, OpenMode.READ_WRITE)) {
             queue.createAppender().close();
+            assertEquals(ChecksumMode.ON, queue.layout().checksumMode());
         }
+        admin.disableChecksums();
     }
 
     @Test

@@ -25,9 +25,9 @@ package org.tools4j.mmap.queue.impl;
 
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
-import org.tools4j.mmap.core.concurrent.AtomicIdBitSet;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 import org.tools4j.mmap.mapping.api.Mappings;
@@ -43,6 +43,7 @@ import org.tools4j.mmap.queue.api.IndexReader;
 import org.tools4j.mmap.queue.api.IterableContext;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.QueueAdmin;
+import org.tools4j.mmap.queue.api.RepairStrategy;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
@@ -54,7 +55,6 @@ import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -72,8 +72,8 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.headerMappingConfi
 import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConfig;
 
 /**
- * The {@link QueueAdmin}: reading operations open the queue read-only, changing operations hold the exclusive lock of
- * the queue's meta file and all appender IDs while they run, through an {@link ExclusiveAccess}.
+ * The {@link QueueAdmin}: reading operations open the queue read-only, changing operations hold the open lock and the
+ * writer lock of the queue exclusively while they run, through an {@link ExclusiveAccess}.
  */
 public final class QueueAdminImpl implements QueueAdmin {
     /** Suffix of the directory inside the queue directory that a compaction copies the queue to */
@@ -236,7 +236,7 @@ public final class QueueAdminImpl implements QueueAdmin {
             }
             queue.close();
             if (!syncing) {
-                syncFiles(target);
+                target.syncFiles();
             }
             FileChannels.forceDirectory(directory);
             if (createdDirectory) {
@@ -416,6 +416,14 @@ public final class QueueAdminImpl implements QueueAdmin {
     }
 
     @Override
+    public long repair(final RepairStrategy strategy) {
+        requireNonNull(strategy);
+        try (final ExclusiveAccess access = exclusiveAccess()) {
+            return QueueRecovery.repair(files, QueueLayoutConfigs.applyLayout(defaults, access.layout), strategy);
+        }
+    }
+
+    @Override
     public File[] deleteUnusedFiles() {
         try (final ExclusiveAccess access = exclusiveAccess()) {
             final List<File> unused = unusedFiles(access.layout);
@@ -535,12 +543,12 @@ public final class QueueAdminImpl implements QueueAdmin {
 
     /**
      * Exclusive access to the queue while open: the open lock held exclusively, so that opening the queue waits, and
-     * all appender IDs, so that no appender can be created; closing releases all IDs and the open lock.
+     * the writer lock, so that no writer is alive, and so no appender; closing releases both.
      */
     private final class ExclusiveAccess implements AutoCloseable {
         final QueueOpenLock openLock;
+        final LockFile writerLock;
         final RandomAccessFile metaFile;
-        final AppenderIdPool idPool;
         QueueLayoutConfigImpl layout;
         boolean compacting;
 
@@ -551,28 +559,52 @@ public final class QueueAdminImpl implements QueueAdmin {
             }
             this.openLock = QueueOpenLock.lockExclusively(files.openLockFile());
             try {
+                this.writerLock = lockWriterLock();
+            } catch (final Throwable t) {
+                Closeables.closeOnFailure(openLock, t);
+                throw t;
+            }
+            try {
                 this.metaFile = new RandomAccessFile(file, "rw");
             } catch (final IOException e) {
                 final IllegalStateException failure = new IllegalStateException("Opening queue meta file " + file +
                         " failed: " + e, e);
-                Closeables.closeOnFailure(openLock, failure);
+                unlockOnFailure(failure);
                 throw failure;
             }
             try {
                 this.layout = readLayout(metaFile.getChannel(), file);
                 this.compacting = readCompacting(metaFile.getChannel(), file);
-                this.idPool = openIdPool();
             } catch (final Throwable t) {
+                Closeables.closeOnFailure(metaFile, t);
                 unlockOnFailure(t);
                 throw t;
             }
+        }
+
+        /** Takes the writer lock exclusively, failing if a writer is alive */
+        private LockFile lockWriterLock() {
+            final LockFile lock;
             try {
-                claimAllIds(idPool, files.queueName());
+                lock = LockFile.openReadWrite(files.writerLockFile());
+            } catch (final IOException e) {
+                throw new IllegalStateException("Opening queue writer lock file " + files.writerLockFile() +
+                        " failed: " + e, e);
+            }
+            final boolean locked;
+            try {
+                locked = lock.tryLock();
             } catch (final Throwable t) {
-                Closeables.closeOnFailure(idPool, t);
-                unlockOnFailure(t);
+                Closeables.closeOnFailure(lock, t);
                 throw t;
             }
+            if (!locked) {
+                final IllegalStateException failure = new IllegalStateException("Queue " + files.queueName() +
+                        " is open for writing: close the queue instances opened for writing first");
+                Closeables.closeOnFailure(lock, failure);
+                throw failure;
+            }
+            return lock;
         }
 
         private QueueLayoutConfigImpl readLayout(final FileChannel channel, final File file) {
@@ -597,8 +629,18 @@ public final class QueueAdminImpl implements QueueAdmin {
         }
 
         private void unlockOnFailure(final Throwable failure) {
-            Closeables.closeOnFailure(metaFile, failure);
+            Closeables.closeOnFailure(this::unlockWriterLock, failure);
             Closeables.closeOnFailure(openLock, failure);
+        }
+
+        private void unlockWriterLock() {
+            writerLock.unlock();
+            try {
+                writerLock.close();
+            } catch (final IOException e) {
+                throw new IllegalStateException("Closing queue writer lock file " + files.writerLockFile() +
+                        " failed: " + e, e);
+            }
         }
 
         void writeLayout(final QueueLayoutConfig newLayout) {
@@ -633,43 +675,21 @@ public final class QueueAdminImpl implements QueueAdmin {
 
         @Override
         public void close() {
-            for (int id = 0; id < AppenderIdPool.MAX_IDS; id++) {
-                idPool.release(id);
-            }
-            idPool.close();
             try {
                 metaFile.close();
             } catch (final IOException e) {
                 final IllegalStateException failure = new IllegalStateException("Closing queue meta file " +
                         files.metaFile() + " failed: " + e, e);
-                Closeables.closeOnFailure(openLock, failure);
+                unlockOnFailure(failure);
                 throw failure;
             }
+            try {
+                unlockWriterLock();
+            } catch (final Throwable t) {
+                Closeables.closeOnFailure(openLock, t);
+                throw t;
+            }
             openLock.close();
-        }
-    }
-
-    /** Acquires all IDs, failing if any is held, after releasing those it acquired */
-    private static void claimAllIds(final AppenderIdPool pool, final String queueName) {
-        final boolean[] acquired = new boolean[AppenderIdPool.MAX_IDS];
-        int id;
-        while ((id = pool.tryAcquire()) != AtomicIdBitSet.NO_ID) {
-            acquired[id] = true;
-        }
-        final List<Integer> held = new ArrayList<>();
-        for (id = 0; id < acquired.length; id++) {
-            if (!acquired[id]) {
-                held.add(id);
-            }
-        }
-        if (!held.isEmpty()) {
-            for (id = 0; id < acquired.length; id++) {
-                if (acquired[id]) {
-                    pool.release(id);
-                }
-            }
-            throw new IllegalStateException("Appender IDs " + held + " are held by appenders of queue " + queueName +
-                    ": close them first, or release them if they are no longer running");
         }
     }
 
@@ -759,21 +779,5 @@ public final class QueueAdminImpl implements QueueAdmin {
         final int checksum = EntryHeaderFlyweight.checksum(EntryHeaderFlyweight.dataChecksum(buffer, length), index,
                 indexBuffer, 0);
         buffer.putInt(EntryHeaderFlyweight.OFFSET_CHECKSUM, checksum);
-    }
-
-    /**
-     * Forces the files of a queue that does not sync to disk after their mappings were closed: the page cache holds the
-     * pages written through the mappings, which fsync writes on Linux and macOS; on Windows, it is not verified that
-     * FlushFileBuffers writes the pages of unmapped views. The lock files are not opened: they are empty, and closing a
-     * channel on one would release the locks of this process on it.
-     */
-    private static void syncFiles(final QueueFiles queue) {
-        for (final File file : queue.listFiles()) {
-            try (final FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.WRITE)) {
-                channel.force(true);
-            } catch (final IOException e) {
-                throw new IllegalStateException("Syncing queue file " + file + " failed: " + e, e);
-            }
-        }
     }
 }
