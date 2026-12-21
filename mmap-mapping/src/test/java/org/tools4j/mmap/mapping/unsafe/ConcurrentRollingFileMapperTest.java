@@ -38,11 +38,14 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Queue;
 import java.util.Random;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -50,6 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
@@ -63,6 +67,8 @@ import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 class ConcurrentRollingFileMapperTest {
 
     private static final long MAX_WAIT_MILLIS = 10_000;
+    /** Maps per thread of the concurrent test */
+    private static final int ITERATIONS = 5_000;
     private static final int REGION_SIZE = (int) REGION_SIZE_GRANULARITY;
     private static final int REGIONS_PER_FILE = 2;
     private static final long MAX_FILE_SIZE = (long) REGIONS_PER_FILE * REGION_SIZE;
@@ -299,10 +305,11 @@ class ConcurrentRollingFileMapperTest {
     @ValueSource(ints = {2, 3})
     void ownerAndSiblingMapConcurrently(final int maxOpenFiles) throws Exception {
         final int regions = 6 * REGIONS_PER_FILE;
-        final int iterations = 5_000;
         final long seed = System.nanoTime();
         final File baseFile = baseFile("concurrent.map");
         final Queue<Throwable> failures = new ConcurrentLinkedQueue<>();
+        final AtomicIntegerArray progress = new AtomicIntegerArray(2);
+        final AtomicBoolean stop = new AtomicBoolean();
         try (final FileMapper owner = readWrite(baseFile, 0, maxOpenFiles)) {
             final FileMapper[] mappers = {owner, FileMappers.forThread(owner)};
             final CyclicBarrier start = new CyclicBarrier(mappers.length);
@@ -314,7 +321,8 @@ class ConcurrentRollingFileMapperTest {
                     final FileMapper mapper = mappers[slot];
                     try {
                         start.await(MAX_WAIT_MILLIS, TimeUnit.MILLISECONDS);
-                        for (int i = 0; i < iterations; i++) {
+                        for (int i = 0; i < ITERATIONS && !stop.get(); i++) {
+                            progress.lazySet(slot, i);
                             final int region = random.nextInt(regions);
                             final long address = mapper.map(regionPosition(region), REGION_SIZE, MAP_OR_CREATE);
                             assertNotEquals(NULL_ADDRESS, address, "region " + region);
@@ -333,10 +341,7 @@ class ConcurrentRollingFileMapperTest {
                 }, "mapper-" + t);
                 threads[t].start();
             }
-            for (final Thread thread : threads) {
-                thread.join(MAX_WAIT_MILLIS);
-                assertFalse(thread.isAlive(), thread.getName() + " still running after " + MAX_WAIT_MILLIS + "ms");
-            }
+            awaitOrStop(threads, progress, stop);
             if (!failures.isEmpty()) {
                 final AssertionError error = new AssertionError(failures.size() + " failures, seed=" + seed,
                         failures.peek());
@@ -351,6 +356,42 @@ class ConcurrentRollingFileMapperTest {
             }
         }
     }
+
+    /**
+     * Waits for the threads until a deadline shared by all, as runners may be oversubscribed; on timeout, stops them
+     * and fails with the iterations each completed and the stack of each still running, telling a slow runner from a
+     * thread that hangs
+     */
+    private static void awaitOrStop(final Thread[] threads,
+                                    final AtomicIntegerArray progress,
+                                    final AtomicBoolean stop) throws InterruptedException {
+        final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MAX_WAIT_MILLIS);
+        for (final Thread thread : threads) {
+            thread.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
+        }
+        if (Arrays.stream(threads).noneMatch(Thread::isAlive)) {
+            return;
+        }
+        final StringBuilder message = new StringBuilder("Not done after " + MAX_WAIT_MILLIS + " ms:");
+        for (int t = 0; t < threads.length; t++) {
+            message.append(' ').append(threads[t].getName()).append(" at iteration ").append(progress.get(t))
+                    .append(" of ").append(ITERATIONS).append(threads[t].isAlive() ? ", running" : ", done");
+        }
+        for (final Thread thread : threads) {
+            if (thread.isAlive()) {
+                message.append(System.lineSeparator()).append(thread.getName()).append(':');
+                for (final StackTraceElement element : thread.getStackTrace()) {
+                    message.append(System.lineSeparator()).append("    at ").append(element);
+                }
+            }
+        }
+        stop.set(true);
+        for (final Thread thread : threads) {
+            thread.join(MAX_WAIT_MILLIS);
+        }
+        fail(message.toString());
+    }
+
     @Test
     void expandableFilesGrowOnDemand() {
         final File baseFile = baseFile("grow.map");
