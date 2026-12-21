@@ -34,7 +34,12 @@ if (buffer.getLongAcquire(0) == 1) {
     long value = buffer.getLong(8);//42
 }
 
-//a flyweight wraps existing memory without copying, and can be wrapped again
+//a buffer over an existing array or byte buffer, sharing its memory; ordered access to more than single bytes needs
+//direct memory or a long[], since byte[] elements have no guaranteed alignment
+MutableMemoryBuffer bytes = MemoryBuffers.wrap(new byte[16]);
+bytes.putLong(0, 42);
+
+//a flyweight wraps existing memory without copying, and can be wrapped again, allocating nothing
 MemoryBufferFlyweight flyweight = MemoryBuffers.flyweight();
 flyweight.wrap(new byte[16]);
 flyweight.putInt(0, 7);

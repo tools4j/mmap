@@ -117,9 +117,10 @@ Notable changes per release. Entries are curated from the commits since the prev
 ### Added
 - Memory buffers in `mmap-core` (`org.tools4j.mmap.core.buffer`, entry point `MemoryBuffers`), to replace Agrona's
   buffers: flyweights wrapping direct memory, byte buffers and arrays, and buffers of fixed or expandable capacity,
-  little endian and bounds checked, with ordered and atomic access on direct memory and `long[]`-backed heap memory.
-  Memory is accessed through `jdk.internal.misc.Unsafe`, or with `-Dmmap.core.memoryAccess=FFM` through the Foreign
-  Function and Memory API on Java 22 or later; the alignment check of ordered accesses can be disabled with
+  also over an existing `byte[]`, `long[]` or `ByteBuffer` (`MemoryBuffers.wrap(..)`), little endian and bounds
+  checked, with ordered and atomic access on direct memory and `long[]`-backed heap memory. Memory is accessed
+  through `jdk.internal.misc.Unsafe`, or with `-Dmmap.core.memoryAccess=FFM` through the Foreign Function and Memory
+  API on Java 22 or later; the alignment check of ordered accesses can be disabled with
   `-Dmmap.core.alignmentCheck=false`.
 - CPU pinning no longer needs Agrona and supports Linux on all architectures: the CPU affinity is set through the
   Foreign Function and Memory API on Java 22 or later, otherwise through Agrona if on the class path (now an optional

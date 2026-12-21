@@ -215,6 +215,36 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
     }
 
     /**
+     * Returns a heap buffer over a range of a {@code byte[]}, plain access only.
+     *
+     * @param array  the array
+     * @param offset the index of the first byte
+     * @param length the number of bytes
+     * @return the buffer
+     */
+    public static MutableMemoryBuffer wrapArray(final byte[] array, final int offset, final int length) {
+        Objects.checkFromIndexSize(offset, length, array.length);
+        final MemoryBufferImpl buffer = new MemoryBufferImpl(FIXED);
+        buffer.wrapHeap(array, offset, length, offset, array);
+        return buffer;
+    }
+
+    /**
+     * Returns a buffer over a range of a {@code ByteBuffer}, read-only if the byte buffer is.
+     *
+     * @param byteBuffer the byte buffer
+     * @param offset     the index of the first byte
+     * @param length     the number of bytes
+     * @return the buffer
+     */
+    public static MutableMemoryBuffer wrapByteBuffer(final ByteBuffer byteBuffer, final int offset,
+                                                     final int length) {
+        final MemoryBufferImpl buffer = new MemoryBufferImpl(FIXED);
+        buffer.wrapMemory(byteBuffer, offset, length);
+        return buffer;
+    }
+
+    /**
      * Allocates a direct buffer aligned to 8 bytes.
      *
      * @param capacity the capacity in bytes
@@ -393,6 +423,10 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
     @Override
     public void wrap(final ByteBuffer buffer, final int offset, final int length) {
         checkWrappable();
+        wrapMemory(buffer, offset, length);
+    }
+
+    private void wrapMemory(final ByteBuffer buffer, final int offset, final int length) {
         Objects.checkFromIndexSize(offset, length, buffer.capacity());
         if (buffer.isDirect()) {
             wrapDirect(directAddress(buffer) + offset, length, offset, buffer);
