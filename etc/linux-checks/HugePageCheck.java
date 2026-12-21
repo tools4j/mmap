@@ -109,7 +109,9 @@ public enum HugePageCheck {
             dirs.add(Path.of("build", "linux-checks").toAbsolutePath());
             dirs.add(Path.of("/dev/shm"));
             for (final Mount mount : Mount.all()) {
-                if (mount.type().equals("hugetlbfs") || mount.type().equals("tmpfs") && mount.hasHugeOption()) {
+                final boolean huge = mount.type().equals("hugetlbfs") ||
+                        mount.type().equals("tmpfs") && mount.hasHugeOption();
+                if (huge && Files.isWritable(Path.of(mount.point()))) {//not e.g. /dev/hugepages, owned by root
                     dirs.add(Path.of(mount.point()));
                 }
             }
@@ -119,12 +121,18 @@ public enum HugePageCheck {
         final Report report = new Report();
         system(report);
         for (final Path dir : dirs) {
-            Files.createDirectories(dir);
-            final Path checkDir = Files.createTempDirectory(dir, "huge-page-check");
+            Path checkDir = null;
+            report.section(dir.toString());
             try {
+                Files.createDirectories(dir);
+                checkDir = Files.createTempDirectory(dir, "huge-page-check");
                 directory(report, dir, checkDir);
+            } catch (final Throwable t) {
+                report.row("failed", t.toString());
             } finally {
-                deleteAll(checkDir);
+                if (checkDir != null) {
+                    deleteAll(checkDir);
+                }
             }
         }
         report.print();
@@ -150,7 +158,7 @@ public enum HugePageCheck {
         final Mount mount = Mount.of(dir);
         final boolean hugetlbfs = mount.type().equals("hugetlbfs");
         final long blockSize = Files.getFileStore(dir).getBlockSize();
-        report.section(dir + " (" + mount.type() + (mount.options().isEmpty() ? "" : ", " + mount.options()) + ")");
+        report.row("file system", mount.type() + (mount.options().isEmpty() ? "" : ", " + mount.options()));
         report.row("FileStore.type()", Files.getFileStore(dir).type());
         report.row("FileStore.getBlockSize()", blockSize + " bytes");
         final long hugePageSize = hugetlbfs ? hugetlbPageSize(mount, blockSize) : 0;
@@ -520,6 +528,7 @@ public enum HugePageCheck {
 
         void section(final String title) {
             text.append("\n## ").append(title).append("\n\n| Check | Result |\n|---|---|\n");
+            System.err.println("\n== " + title);
         }
 
         void row(final String check, final String result) {
