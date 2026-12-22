@@ -45,7 +45,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -82,12 +82,21 @@ class QueueLocksTest {
         final List<Object> keys = fileKeys(files.listLockFiles());
         assertEquals(List.of("queue_data_0.lck", "queue_head.lck", "queue_open.lck", "queue_read.lck",
                 "queue_writ.lck"), names(files.listLockFiles()), "no lock files for the meta and sync files");
+        if (!OS.WINDOWS) {
+            //NOTE: keeps the old inodes, which Linux would reuse for the new files
+            final Path old = Files.createDirectory(tempDir.resolve("old"));
+            for (final File file : files.listLockFiles()) {
+                Files.createLink(old.resolve(file.getName()), file.toPath());
+            }
+        }
         assertArrayEquals(new File[0], QueueAdmin.of(dir).breakLocks(), "none locked");
         assertEquals(List.of("queue_open.lck", "queue_read.lck", "queue_writ.lck"), names(files.listLockFiles()),
                 "lock files guarding file growth created again when needed");
         if (!OS.WINDOWS) {
             //NOTE: on Windows, file keys are paths
-            assertNotEquals(keys.subList(2, 5), fileKeys(files.listLockFiles()), "new files");
+            for (final Object key : fileKeys(files.listLockFiles())) {
+                assertFalse(keys.contains(key), "new file " + key);
+            }
         }
         appendEntry(dir);
         assertEquals(2, QueueAdmin.of(dir).size());
