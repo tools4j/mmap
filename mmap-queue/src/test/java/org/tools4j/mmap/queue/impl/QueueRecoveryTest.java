@@ -260,7 +260,7 @@ class QueueRecoveryTest {
                 "index 10, 1 of them invalid, kept 10 entries, to be synced, resetting durable index 99 of the copy, " +
                 "with recovery mode AUTO_TRUNCATE_AT_FIRST_INVALID"), warnings);
         try (final QueueSyncFile syncFile = openSyncFile(copy)) {
-            assertEquals(syncFile.idOfFile(), syncFile.fileId(), "ID of the copy stored");
+            assertEquals(syncFile.identityOfFile(), syncFile.storedIdentity(), "identity of the copy stored");
         }
         assertEquals(ENTRIES, size(dir), "original unchanged");
     }
@@ -460,7 +460,7 @@ class QueueRecoveryTest {
         assertEquals(69, durableIndex(copy), "durable index of the copy lowered to the last entry kept");
         assertTerms(copy, 2, 2);
         try (final QueueSyncFile syncFile = openSyncFile(copy)) {
-            assertEquals(syncFile.idOfFile(), syncFile.fileId(), "ID of the copy stored");
+            assertEquals(syncFile.identityOfFile(), syncFile.storedIdentity(), "identity of the copy stored");
         }
         open(copy, RecoveryMode.MANUAL, ChecksumMode.OFF).close();
         assertEquals(List.of(), warnings, "clean");
@@ -700,7 +700,7 @@ class QueueRecoveryTest {
         try (final RandomAccessFile file = new RandomAccessFile(new QueueFiles(dir).syncFile(), "rw")) {
             final ByteBuffer bytes = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
                     .putLong(bootId.getMostSignificantBits()).putLong(bootId.getLeastSignificantBits()).flip();
-            assertEquals(16, file.getChannel().write(bytes, 48));
+            assertEquals(16, file.getChannel().write(bytes, 0));
         }
     }
 
@@ -782,7 +782,7 @@ class QueueRecoveryTest {
     private static void crash(final File dir) {
         try (final QueueSyncFile syncFile = openSyncFile(dir)) {
             syncFile.lowerDurableIndex(DURABLE_INDEX);
-            syncFile.startTerm(syncFile.fileId());
+            syncFile.startTerm(syncFile.storedIdentity());
             syncFile.sync();
         }
     }

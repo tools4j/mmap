@@ -25,6 +25,7 @@ package org.tools4j.mmap.queue.impl;
 
 import org.tools4j.mmap.core.concurrent.AtomicIdBitSet;
 import org.tools4j.mmap.core.internal.BootIds;
+import org.tools4j.mmap.core.internal.FileIdentity;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.Mappings;
@@ -98,12 +99,12 @@ enum QueueInspection {
             }
             try (final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_ONLY,
                     config.lifecycleListener(), config.errorListener())) {
-                final long fileId = syncFile.idOfFile();
+                final FileIdentity identity = syncFile.identityOfFile();
                 final UUID bootId = syncFile.bootId();
                 final SyncStatus syncStatus = new SyncStatus(syncFile.term(), syncFile.closedTerm(),
-                        syncFile.persistedIndex(), syncFile.fileId() != fileId, syncFile.failed(),
-                        syncFile.clean(fileId), bootId, bootId != null && bootId.equals(BootIds.current()));
-                final long fromIndex = QueueRecovery.trustedDurableIndex(syncFile, fileId) + 1;
+                        syncFile.persistedIndex(), !syncFile.identifies(identity), syncFile.failed(),
+                        syncFile.clean(identity), bootId, bootId != null && bootId.equals(BootIds.current()));
+                final long fromIndex = QueueRecovery.trustedDurableIndex(syncFile, identity) + 1;
                 final boolean checksums = config.checksumMode() == ChecksumMode.ON;
                 if (writerState == WriterState.ALIVE) {
                     return new QueueStatus(layout, interruptedChange, writerState, appenderIds, syncStatus,
@@ -186,7 +187,7 @@ enum QueueInspection {
         }
         try (final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_ONLY,
                 config.lifecycleListener(), config.errorListener())) {
-            return QueueRecovery.trustedDurableIndex(syncFile, syncFile.idOfFile()) + 1;
+            return QueueRecovery.trustedDurableIndex(syncFile, syncFile.identityOfFile()) + 1;
         }
     }
 

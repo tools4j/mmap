@@ -29,7 +29,7 @@ The option gives mmap access to `jdk.internal.misc.Unsafe`, used for:
 | `sun.nio.ch.FileDispatcher.lock` and `release`, reached through the fields `fd` and `nd` of `FileChannelImpl` | locking files without allocating, the same OS lock as `FileChannel.lock` | 17+ |
 | `sun.nio.ch.FileKey.create` and its fields `st_ino` (Linux, macOS) or `nFileIndexHigh` and `nFileIndexLow` (Windows, `long` before Java 25, `int` since) | the ID of a queue's sync file, to detect a copy of the queue when it is opened (see [crash recovery](crash-recovery.md#copies)) | 17+ |
 | `java.nio.MappedMemoryUtils.force` | syncing a range of a mapping to disk without allocating (`MutableMapping.sync`), as `MappedByteBuffer.force(..)` does | 17+ |
-| `java.io.FileDescriptor.fd` | the file descriptor number, for allocating file space with `fallocate` (see [Zero fill](#zero-fill)) | 22+, Linux |
+| `java.io.FileDescriptor.fd` | the file descriptor number, for allocating file space with `fallocate` (see [Zero fill](#zero-fill)) and reading the birth time of a queue's sync file with `statx` | 22+, Linux |
 | `java.util.zip.CRC32.updateByteBuffer0` and `CRC32C.updateDirectByteBuffer` | CRC-32 and CRC-32C checksums of direct memory (`Checksums`) through the JIT compiler's intrinsics, without allocating; without access, computed in Java, about 10 times slower | 17+ |
 
 The option is required also when memory is accessed through the Foreign Function and Memory API (FFM, see below). Not
@@ -52,6 +52,7 @@ skipped.
 | CPU pinning through Agrona (`AUTO` or `AGRONA`, Agrona on the class path) | 17+, Linux on x86_64 or aarch64 | `--enable-native-access=ALL-UNNAMED` on Java 24+ | warning by the JVM on Java 24+, see below |
 | CPU pinning through the `taskset` command (`AUTO` or `TASKSET`) | 17+, Linux | none | |
 | Zero fill through `fallocate` (`FileInitialiser.ZERO`, `mmap.mapping.zeroFill`) | 22+, Linux | `--enable-native-access=ALL-UNNAMED` | zeros are written, see [Zero fill](#zero-fill) |
+| Birth time of a queue's sync file through `statx`, to tell a restored copy from the queue (see [crash recovery](crash-recovery.md#sync-file)) | 22+, Linux | `--enable-native-access=ALL-UNNAMED` | not read, without a warning: only the inode number is compared |
 
 An executable jar can set the options in its manifest instead: `Add-Exports: java.base/jdk.internal.misc`,
 `Add-Opens: java.base/java.nio` and `Enable-Native-Access: ALL-UNNAMED`.
@@ -65,6 +66,7 @@ remains the supported way to allow it; the FFM API itself is final. Without the 
 * CPU pinning in mode `AUTO` falls back to the next backend, ultimately `taskset`, so threads are still pinned; in mode
   `FFM` or `AGRONA`, threads run unpinned and the error listener gets a warning
 * zero fill writes zeros instead of calling `fallocate`, see [Zero fill](#zero-fill)
+* the birth time of a queue's sync file is not read, as without the option
 
 ### Zero fill
 The file initialiser `ZERO` fills new file space with zeros when a file is created or extended, while holding the

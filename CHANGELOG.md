@@ -184,8 +184,10 @@ Notable changes per release. Entries are curated from the commits since the prev
   `DurabilityConfigurator.recoveryMode(..)` or `mmap.queue.recoveryMode`. Readers of a queue awaiting recovery wait
   for it, allocating nothing: pollers return `Poller.PENDING_RECOVERY`, and `syncState()` returns the new
   `SyncState.RECOVERY_PENDING`; without write access to the lock files, a reader checks the entries itself. A copy of
-  a queue is recovered as a queue without durable entries, as it is not known to be on disk. After a failed sync, the
-  queue cannot be opened for writing until it is repaired. Recoveries are reported as warnings.
+  a queue is recovered as a queue without durable entries, as it is not known to be on disk; it is recognised by the
+  inode number of the sync file and, on Linux with Java 22 or later and native access enabled, its birth time, as
+  Linux reuses the inode numbers of deleted files, for instance of a queue a backup is restored over. After a failed
+  sync, the queue cannot be opened for writing until it is repaired. Recoveries are reported as warnings.
 - Queues on network file systems: opening one warns, as memory-mapped files are not coherent across hosts; a writer
   refuses to join a writer that started on another host, or on this host before it rebooted, through the boot ID
   stored with each term; lock timeouts name a stale lock of a crashed host as a cause, with the advice to break the

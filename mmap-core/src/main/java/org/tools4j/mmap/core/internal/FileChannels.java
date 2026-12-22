@@ -314,6 +314,24 @@ public enum FileChannels {
         }
     }
 
+    /**
+     * Returns the birth time of the file of the channel, the time it was created, through {@code statx} on 64-bit
+     * Linux with Java 22 or later and native access enabled; unknown elsewhere, where file IDs are not reused
+     * (Windows, macOS) or cannot be told apart from a reused one (Java before 22, native access not enabled). Unlike the creation time
+     * of {@link java.nio.file.attribute.BasicFileAttributes}, never a modification time if the birth time is unknown.
+     * <p>
+     * Allocates per call, for a check when a file is opened, not on a hot path.
+     *
+     * @param channel the file channel
+     * @return the birth time in nanoseconds since the epoch, or {@link FileIdentity#UNKNOWN_BIRTH_TIME}
+     * @throws IOException if reading the status of the file fails
+     */
+    public static long birthTime(final FileChannel channel) throws IOException {
+        final BirthTimeReader reader = BirthTimes.READER;
+        return reader == null ? FileIdentity.UNKNOWN_BIRTH_TIME :
+                reader.birthTime(fdNumber(fileDescriptor(channel)));
+    }
+
     static FileDescriptor fileDescriptor(final FileChannel channel) {
         try {
             return (FileDescriptor) Internals.GET_FILE_DESCRIPTOR.invokeExact(channel);
@@ -491,7 +509,7 @@ public enum FileChannels {
         }
     }
 
-    /** Whether native allocation is possible at all, initialised on the first allocation */
+    /** Whether native calls are possible at all, initialised on the first allocation or birth time */
     private static final class AllocationSupport {
         static final int FFM_JAVA_VERSION = 22;
         /** Why native allocation is not possible, whatever the mode, or null if it may be */
@@ -509,6 +527,32 @@ public enum FileChannels {
                         .invokeExact(FileChannels.class.getModule());
             } catch (final Throwable e) {
                 throw new IllegalStateException("Failed to check whether native access is enabled", e);
+            }
+        }
+    }
+
+    /** The native birth time reader, initialised when first needed only, if native access is enabled */
+    private static final class BirthTimes {
+        static final String FFM_BIRTH_TIME_READER = "org.tools4j.mmap.core.internal.FfmBirthTimeReader";
+        /** The reader, or null if birth times cannot be read */
+        static final BirthTimeReader READER = create();
+
+        private static BirthTimeReader create() {
+            if (AllocationSupport.UNSUPPORTED != null || !AllocationSupport.NATIVE_ACCESS_ENABLED) {
+                return null;
+            }
+            try {
+                return Class.forName(FFM_BIRTH_TIME_READER).asSubclass(BirthTimeReader.class)
+                        .getDeclaredConstructor().newInstance();
+            } catch (final ClassNotFoundException e) {
+                return null;//mmap-core built with Java 21 or earlier
+            } catch (final InvocationTargetException e) {
+                if (e.getCause() instanceof UnsupportedOperationException) {
+                    return null;//not 64-bit, or statx not found
+                }
+                throw new IllegalStateException("Failed to create " + FFM_BIRTH_TIME_READER, e.getCause());
+            } catch (final ReflectiveOperationException e) {
+                throw new IllegalStateException("Failed to create " + FFM_BIRTH_TIME_READER, e);
             }
         }
     }

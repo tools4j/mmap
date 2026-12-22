@@ -27,6 +27,7 @@ import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.internal.BootIds;
 import org.tools4j.mmap.core.internal.LockFile;
+import org.tools4j.mmap.core.internal.FileIdentity;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
@@ -104,10 +105,10 @@ enum QueueRecovery {
                 return Index.NULL;
             }
             releaseAppenderIds(files, config, source, errorListener);
-            final long fileId = syncFile.idOfFile();
-            final long lastToSync = syncFile.clean(fileId) ? Index.NULL :
-                    recover(files, config, syncFile, fileId, source, errorListener);
-            syncFile.startTerm(fileId);
+            final FileIdentity identity = syncFile.identityOfFile();
+            final long lastToSync = syncFile.clean(identity) ? Index.NULL :
+                    recover(files, config, syncFile, identity, source, errorListener);
+            syncFile.startTerm(identity);
             syncFile.sync();
             return lastToSync;
         }
@@ -161,8 +162,8 @@ enum QueueRecovery {
         try (final QueueOpenLock ignored = QueueOpenLock.lockShared(files.openLockFile());
              final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_ONLY,
                      config.lifecycleListener(), errorListener)) {
-            final long fileId = syncFile.idOfFile();
-            if (syncFile.failed() || syncFile.clean(fileId)) {
+            final FileIdentity identity = syncFile.identityOfFile();
+            if (syncFile.failed() || syncFile.clean(identity)) {
                 return NO_TERM;
             }
             return switch (writerState(files)) {
@@ -177,16 +178,16 @@ enum QueueRecovery {
                     yield NO_TERM;
                 }
                 case UNKNOWN -> {
-                    final RecoveryScan.Result scan = checkEntries(files, config, syncFile, fileId, source,
+                    final RecoveryScan.Result scan = checkEntries(files, config, syncFile, identity, source,
                             errorListener);
                     errorListener.onWarning(source, "Queue '" + files.queueName() + "' is not clean, as " +
-                            notCleanCause(syncFile, fileId) + ", and its lock files are not writable: checked its " +
+                            notCleanCause(syncFile, identity) + ", and its lock files are not writable: checked its " +
                             "entries read-only, all " + scan.entries() + " from index " + scan.fromIndex() + " valid");
                     yield NO_TERM;
                 }
                 case NONE -> {
                     errorListener.onWarning(source, "Readers of queue '" + files.queueName() + "' wait for a writer " +
-                            "to recover it, as " + notCleanCause(syncFile, fileId) + ", and no writer is alive");
+                            "to recover it, as " + notCleanCause(syncFile, identity) + ", and no writer is alive");
                     yield syncFile.term();
                 }
             };
@@ -269,12 +270,12 @@ enum QueueRecovery {
     private static RecoveryScan.Result checkEntries(final QueueFiles files,
                                                     final QueueConfig config,
                                                     final QueueSyncFile syncFile,
-                                                    final long fileId,
+                                                    final FileIdentity identity,
                                                     final Describable source,
                                                     final ErrorListener errorListener) {
-        final long durableIndex = trustedDurableIndex(syncFile, fileId);
+        final long durableIndex = trustedDurableIndex(syncFile, identity);
         final RecoveryScan.Result scan = RecoveryScan.scan(files, config, durableIndex + 1, (index, defect) -> {});
-        requireNoneInvalid(files, config, syncFile, fileId, durableIndex, scan, source, errorListener);
+        requireNoneInvalid(files, config, syncFile, identity, durableIndex, scan, source, errorListener);
         return scan;
     }
 
@@ -282,13 +283,13 @@ enum QueueRecovery {
      * Returns the durable index recovery relies on: none for a copy, as a copy is not known to be on disk, and may
      * have been copied file by file while writers were appending, so that entries before its durable index are torn
      */
-    static long trustedDurableIndex(final QueueSyncFile syncFile, final long fileId) {
-        return syncFile.fileId() != fileId ? Index.NULL : syncFile.persistedIndex();
+    static long trustedDurableIndex(final QueueSyncFile syncFile, final FileIdentity identity) {
+        return syncFile.identifies(identity) ? syncFile.persistedIndex() : Index.NULL;
     }
 
     /** Returns why the queue is not clean, for messages */
-    private static String notCleanCause(final QueueSyncFile syncFile, final long fileId) {
-        return syncFile.fileId() != fileId ? "it is a copy, made in term " + syncFile.term() :
+    private static String notCleanCause(final QueueSyncFile syncFile, final FileIdentity identity) {
+        return !syncFile.identifies(identity) ? "it is a copy, made in term " + syncFile.term() :
                 "term " + syncFile.term() + " did not end cleanly";
     }
 
@@ -316,14 +317,14 @@ enum QueueRecovery {
     private static long recover(final QueueFiles files,
                                 final QueueConfig config,
                                 final QueueSyncFile syncFile,
-                                final long fileId,
+                                final FileIdentity identity,
                                 final Describable source,
                                 final ErrorListener errorListener) {
-        final boolean copy = syncFile.fileId() != fileId;
-        final long durableIndex = trustedDurableIndex(syncFile, fileId);
+        final boolean copy = !syncFile.identifies(identity);
+        final long durableIndex = trustedDurableIndex(syncFile, identity);
         final RecoveryScan.Result scan = RecoveryScan.scan(files, config, durableIndex + 1, (index, defect) -> {});
         if (config.durabilityConfig().recoveryMode() == RecoveryMode.MANUAL) {
-            requireNoneInvalid(files, config, syncFile, fileId, durableIndex, scan, source, errorListener);
+            requireNoneInvalid(files, config, syncFile, identity, durableIndex, scan, source, errorListener);
         }
         final long keptEnd = keptEnd(config, scan, durableIndex);
         final long removed = removeEntriesFrom(files, config, scan, keptEnd);
@@ -336,7 +337,7 @@ enum QueueRecovery {
             syncFile.lowerDurableIndex(Index.NULL);
         }
         errorListener.onWarning(source, "Recovered queue '" + files.queueName() + "', as " +
-                notCleanCause(syncFile, fileId) + ": " + removal + ", " + kept + ", with recovery mode " +
+                notCleanCause(syncFile, identity) + ": " + removal + ", " + kept + ", with recovery mode " +
                 config.durabilityConfig().recoveryMode());
         return keptEnd - 1 > durableIndex ? keptEnd - 1 : Index.NULL;
     }
@@ -379,7 +380,7 @@ enum QueueRecovery {
     private static void requireNoneInvalid(final QueueFiles files,
                                            final QueueConfig config,
                                            final QueueSyncFile syncFile,
-                                           final long fileId,
+                                           final FileIdentity identity,
                                            final long durableIndex,
                                            final RecoveryScan.Result scan,
                                            final Describable source,
@@ -393,8 +394,8 @@ enum QueueRecovery {
                 (scan.endIndex() - durableIndex - 1) + " entries after the durable index, which cannot be checked " +
                         "without checksums";
         final RecoveryRequiredException exception = new RecoveryRequiredException("Queue '" + files.queueName() +
-                "' requires recovery, as " + notCleanCause(syncFile, fileId) + ": " + found + ", with durable index " +
-                durableIndex + " and end index " + scan.endIndex() + "; inspect and repair it through QueueAdmin",
+                "' requires recovery, as " + notCleanCause(syncFile, identity) + ": " + found +
+                ", with durable index " + durableIndex + " and end index " + scan.endIndex() + "; inspect and repair it through QueueAdmin",
                 durableIndex, scan.endIndex(), scan.defects(), scan.firstDefectIndex());
         errorListener.onWarning(source, exception.getMessage());
         throw exception;

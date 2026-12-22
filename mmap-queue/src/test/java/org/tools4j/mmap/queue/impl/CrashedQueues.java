@@ -48,7 +48,7 @@ public enum CrashedQueues {
         try (final QueueSyncFile syncFile = QueueSyncFile.open(new QueueFiles(dir).syncFile(), AccessMode.READ_WRITE,
                 LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
             syncFile.lowerDurableIndex(durableIndex);
-            syncFile.startTerm(syncFile.fileId());
+            syncFile.startTerm(syncFile.storedIdentity());
             syncFile.sync();
         }
     }

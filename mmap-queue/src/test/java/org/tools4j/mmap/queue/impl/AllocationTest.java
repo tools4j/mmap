@@ -163,7 +163,7 @@ class AllocationTest {
         }
         try (final QueueSyncFile syncFile = QueueSyncFile.open(new QueueFiles(file).syncFile(), AccessMode.READ_WRITE,
                 LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
-            syncFile.startTerm(syncFile.fileId());//as a writer crashing
+            syncFile.startTerm(syncFile.storedIdentity());//as a writer crashing
         }
         try (final Queue queue = Queue.open(file, OpenMode.READ_ONLY, config);
              final Poller poller = queue.createPoller()) {

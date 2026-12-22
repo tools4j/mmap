@@ -28,7 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.internal.BootIds;
-import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.internal.FileIdentity;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.admin.QueueAdmin;
@@ -114,8 +114,8 @@ class QueueSyncFileTest {
             assertTrue(reader.failed());
         }
         final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
-        expected.putLong(0, 6).putLong(8, 2).putLong(16, 1).putLong(24, 1).putLong(32, fileId(syncFile("queue")))
-                .putInt(40, 1).putLong(64, 6);
+        expected.putLong(16, 1).putLong(24, 1).putInt(48, 1).putLong(64, 6).putLong(72, 2).putLong(128, 6);
+        putIdentity(expected, identity(syncFile("queue")));
         putBootId(expected);
         assertArrayEquals(expected.array(), Files.readAllBytes(syncFile("queue").toPath()), "file format");
     }
@@ -123,33 +123,49 @@ class QueueSyncFileTest {
     @Test
     void fileIsCleanAfterWriterClosedUntilNewTerm() throws IOException {
         createWithoutEntries(dir("queue"));
-        final long fileId = fileId(syncFile("queue"));
+        final FileIdentity identity = identity(syncFile("queue"));
+        final FileIdentity other = new FileIdentity(identity.id() + 1, identity.birthTime());
         try (final QueueSyncFile syncFile = open("queue", AccessMode.READ_WRITE);
              final QueueSyncFile reader = open("queue", AccessMode.READ_ONLY)) {
             assertEquals(1, reader.term(), "term of the creator");
             assertEquals(1, reader.closedTerm(), "closed by the creator");
-            assertEquals(fileId, reader.fileId());
-            assertEquals(fileId, reader.idOfFile());
-            assertTrue(reader.clean(fileId), "created");
-            assertFalse(reader.clean(fileId + 1), "copy");
+            assertEquals(identity, reader.storedIdentity());
+            assertEquals(identity, reader.identityOfFile());
+            assertTrue(reader.clean(identity), "created");
+            assertFalse(reader.clean(other), "copy");
 
-            assertEquals(2, syncFile.startTerm(fileId + 1));
+            assertEquals(2, syncFile.startTerm(other));
             assertEquals(2, reader.term());
-            assertEquals(fileId + 1, reader.fileId());
-            assertFalse(reader.clean(fileId + 1), "open term");
+            assertEquals(other, reader.storedIdentity());
+            assertFalse(reader.clean(other), "open term");
             syncFile.closeTerm(2);
             assertEquals(2, reader.closedTerm());
-            assertTrue(reader.clean(fileId + 1), "closed term");
-            assertFalse(reader.clean(fileId), "other file");
+            assertTrue(reader.clean(other), "closed term");
+            assertFalse(reader.clean(identity), "other file");
 
-            assertEquals(3, syncFile.startTerm(fileId));
-            assertFalse(reader.clean(fileId), "crashed term");
+            assertEquals(3, syncFile.startTerm(identity));
+            assertFalse(reader.clean(identity), "crashed term");
             syncFile.sync();
         }
         final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
-        expected.putLong(16, 3).putLong(24, 2).putLong(32, fileId);
+        expected.putLong(16, 3).putLong(24, 2);
+        putIdentity(expected, identity);
         putBootId(expected);
         assertArrayEquals(expected.array(), Files.readAllBytes(syncFile("queue").toPath()), "file format");
+    }
+
+    @Test
+    void copyWithTheInodeOfTheOriginalIsNotCleanIfBirthTimesAreKnown() throws IOException {
+        createWithoutEntries(dir("queue"));
+        final FileIdentity identity = identity(syncFile("queue"));
+        final FileIdentity reused = new FileIdentity(identity.id(), identity.birthTime() + 1);
+        try (final QueueSyncFile syncFile = open("queue", AccessMode.READ_WRITE)) {
+            syncFile.closeTerm(syncFile.startTerm(reused));
+            assertEquals(identity.birthTime() == FileIdentity.UNKNOWN_BIRTH_TIME, syncFile.clean(identity),
+                    "copy restored where the original was deleted, its inode reused");
+            syncFile.closeTerm(syncFile.startTerm(new FileIdentity(identity.id(), FileIdentity.UNKNOWN_BIRTH_TIME)));
+            assertTrue(syncFile.clean(identity), "stored by a JVM unable to read birth times");
+        }
     }
 
     @Test
@@ -159,7 +175,7 @@ class QueueSyncFileTest {
             assertThrows(IllegalStateException.class, () -> syncFile.persist(0));
             assertThrows(IllegalStateException.class, () -> syncFile.publish(0));
             assertThrows(IllegalStateException.class, syncFile::markFailed);
-            assertThrows(IllegalStateException.class, () -> syncFile.startTerm(1));
+            assertThrows(IllegalStateException.class, () -> syncFile.startTerm(new FileIdentity(1, 0)));
             assertThrows(IllegalStateException.class, () -> syncFile.closeTerm(1));
             assertThrows(IllegalStateException.class, syncFile::sync);
         }
@@ -203,10 +219,14 @@ class QueueSyncFileTest {
         Files.write(file.toPath(), junk);
     }
 
-    private static long fileId(final File file) throws IOException {
+    private static FileIdentity identity(final File file) throws IOException {
         try (final FileChannel channel = FileChannel.open(file.toPath())) {
-            return FileChannels.fileId(channel);
+            return FileIdentity.of(channel);
         }
+    }
+
+    private static void putIdentity(final ByteBuffer expected, final FileIdentity identity) {
+        expected.putLong(32, identity.id()).putLong(40, identity.birthTime());
     }
 
     /**
@@ -216,8 +236,8 @@ class QueueSyncFileTest {
      */
     private static void assertFresh(final File file) throws IOException {
         final ByteBuffer expected = ByteBuffer.allocate(QueueSyncFile.LENGTH).order(ByteOrder.LITTLE_ENDIAN);
-        expected.putLong(0, 1).putLong(8, 1).putLong(16, 1).putLong(24, 1).putLong(32, fileId(file))
-                .putLong(64, 1);
+        expected.putLong(16, 1).putLong(24, 1).putLong(64, 1).putLong(72, 1).putLong(128, 1);
+        putIdentity(expected, identity(file));
         putBootId(expected);
         assertArrayEquals(expected.array(), Files.readAllBytes(file.toPath()), file.getName());
     }
@@ -226,7 +246,7 @@ class QueueSyncFileTest {
     private static void putBootId(final ByteBuffer expected) {
         final UUID bootId = BootIds.current();
         if (bootId != null) {
-            expected.putLong(48, bootId.getMostSignificantBits()).putLong(56, bootId.getLeastSignificantBits());
+            expected.putLong(0, bootId.getMostSignificantBits()).putLong(8, bootId.getLeastSignificantBits());
         }
     }
 }

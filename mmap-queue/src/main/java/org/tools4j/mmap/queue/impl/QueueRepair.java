@@ -26,6 +26,7 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.unsafe.UnsafeAccess;
+import org.tools4j.mmap.core.internal.FileIdentity;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
@@ -201,9 +202,9 @@ enum QueueRepair {
         }
         try (final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_ONLY,
                 config.lifecycleListener(), config.errorListener())) {
-            final long fileId = syncFile.idOfFile();
-            return !syncFile.failed() && syncFile.clean(fileId) ? Index.NULL :
-                    QueueRecovery.trustedDurableIndex(syncFile, fileId) + 1;
+            final FileIdentity identity = syncFile.identityOfFile();
+            return !syncFile.failed() && syncFile.clean(identity) ? Index.NULL :
+                    QueueRecovery.trustedDurableIndex(syncFile, identity) + 1;
         }
     }
 
@@ -253,8 +254,8 @@ enum QueueRepair {
         }
         try (final QueueSyncFile syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE,
                 config.lifecycleListener(), config.errorListener())) {
-            final long fileId = syncFile.idOfFile();
-            final long durableIndex = QueueRecovery.trustedDurableIndex(syncFile, fileId);
+            final FileIdentity identity = syncFile.identityOfFile();
+            final long durableIndex = QueueRecovery.trustedDurableIndex(syncFile, identity);
             if (lastKept > durableIndex) {
                 if (syncFile.failed()) {
                     rewriteEntries(files, config, durableIndex + 1, lastKept);
@@ -264,7 +265,7 @@ enum QueueRepair {
             syncFile.lowerDurableIndex(lastKept);
             syncFile.persist(lastKept);
             syncFile.clearFailed();
-            syncFile.closeTerm(syncFile.startTerm(fileId));
+            syncFile.closeTerm(syncFile.startTerm(identity));
             syncFile.sync();
             syncFile.publish(lastKept);
         }

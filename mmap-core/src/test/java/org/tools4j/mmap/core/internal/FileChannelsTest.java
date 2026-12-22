@@ -231,6 +231,30 @@ class FileChannelsTest {
         assertNotEquals(id, fileId(copy), "copy");
     }
 
+    @Test
+    void birthTimeIsKeptByRenameAndNewForFileCreatedWhereOneWasDeleted() throws Exception {
+        final Path path = file();
+        final long birthTime = birthTime(path);
+        if (!OS.LINUX || Runtime.version().feature() < 22) {
+            assertEquals(FileIdentity.UNKNOWN_BIRTH_TIME, birthTime, "not read");
+            return;
+        }
+        if (birthTime == FileIdentity.UNKNOWN_BIRTH_TIME) {
+            return;//not recorded by the file system of the temp directory
+        }
+        final Path renamed = Files.move(path, tempDir.resolve("renamed.map"));
+        assertEquals(birthTime, birthTime(renamed), "renamed");
+        Files.delete(renamed);
+        Thread.sleep(20);//file system timestamps may be as coarse as the 10 ms of a kernel tick
+        assertNotEquals(birthTime, birthTime(file()), "new file, possibly reusing the inode");
+    }
+
+    private static long birthTime(final Path path) throws IOException {
+        try (final FileChannel channel = FileChannel.open(path)) {
+            return FileChannels.birthTime(channel);
+        }
+    }
+
     private static long fileId(final Path path) throws IOException {
         try (final FileChannel channel = FileChannel.open(path)) {
             return FileChannels.fileId(channel);

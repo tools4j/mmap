@@ -29,7 +29,7 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.internal.BootIds;
-import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.internal.FileIdentity;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FixedMapping;
 import org.tools4j.mmap.mapping.api.FixedMutableMapping;
@@ -50,44 +50,55 @@ import static java.util.Objects.requireNonNull;
 /**
  * The sync file of a queue whose {@linkplain org.tools4j.mmap.queue.config.QueueLayoutConfig#syncMode() sync mode} is
  * {@link SyncMode#ON ON}, holding the durable index, the record of the last sync, and the state that crash recovery
- * relies on. The file is binary, little-endian, and has 128 bytes; its format is covered by the format version of the
+ * relies on. The file is binary, little-endian, and has 256 bytes; its format is covered by the format version of the
  * {@link QueueMetaFile meta file}:
  * <pre>
  *     offset  size  field
- *          0     8  persisted durable index + 1, zero if nothing is durable; written before the file is synced
- *          8     8  sync counter, incremented by every sync
+ *          0    16  boot ID of the host whose first writer started the term, see {@link BootIds}, most significant
+ *                   bits first, written with every new term; zero if unknown or no term was started
  *         16     8  term, the current period of writing, incremented when the first writer opens; zero when created
  *         24     8  closed term, the last term that ended cleanly, when the last writer closed with all entries
  *                   durable; zero when created
- *         32     8  file ID of the sync file, see {@link FileChannels#fileId(FileChannel)}, written when the file is
- *                   created and with every new term, so that it differs in a copy of the file
- *         40     4  flags: bit 0 failed, set when a sync fails, cleared only by a repair; other bits zero
- *         44     4  reserved, zero
- *         48    16  boot ID of the host whose first writer started the term, see {@link BootIds}, most significant
- *                   bits first, written with every new term; zero if unknown or no term was started
- *         64     8  visible durable index + 1, zero if nothing is durable; written after the file is synced
- *         72    56  reserved, zero
+ *         32     8  file ID of the sync file, see {@link FileIdentity}, written when the file is created and with
+ *                   every new term, so that it differs in a copy of the file
+ *         40     8  birth time of the sync file, see {@link FileIdentity}, written with the file ID; zero if unknown
+ *         48     4  flags: bit 0 failed, set when a sync fails, cleared only by a repair; other bits zero
+ *         52    12  reserved, zero
+ *         64     8  persisted durable index + 1, zero if nothing is durable; written before the file is synced
+ *         72     8  sync counter, incremented by every sync
+ *         80    48  reserved, zero
+ *        128     8  visible durable index + 1, zero if nothing is durable; written after the file is synced
+ *        136   120  reserved, zero
  * </pre>
- * The visible durable index is on its own cache line, as readers poll it while the syncer writes the other values.
+ * The fields are grouped by how often they are written:
+ * <pre>
+ *     bytes     written            fields
+ *       0..63   per term           boot ID, term, closed term, file ID, birth time, flags
+ *      64..127  per sync round     persisted durable index, sync counter
+ *     128..255  polled by readers  visible durable index, alone
+ * </pre>
+ * The visible durable index is alone in the second 128 bytes, so that the syncer's other writes never touch its cache
+ * line, also with 128-byte lines or adjacent-line prefetching.
  * <p>
- * The queue is {@linkplain #clean(long) clean} if the closed term equals the term and the file ID is that of the
- * sync file: no writer has opened since the last clean close, and the queue is not a copy.
+ * The queue is {@linkplain #clean(FileIdentity) clean} if the closed term equals the term and the stored identity is
+ * that of the sync file: no writer has opened since the last clean close, and the queue is not a copy.
  * <p>
- * The file is {@linkplain #create(File) created} with the queue, zero-filled but for its file ID, so that a new queue
+ * The file is {@linkplain #create(File) created} with the queue, zero-filled but for its identity, so that a new queue
  * is clean, under the open lock, before the meta file is complete. An instance is the file {@linkplain #open(File, AccessMode, LifecycleListener, ErrorListener) opened} through a fixed mapping it owns,
  * read-only or for writing; its methods are thread-safe, as the values are read with acquire semantics and raised with
  * compare-and-set.
  */
 final class QueueSyncFile implements Closeable {
-    static final int LENGTH = 128;
-    private static final int PERSISTED_INDEX_OFFSET = 0;
-    private static final int SYNC_COUNTER_OFFSET = 8;
+    static final int LENGTH = 256;
+    private static final int BOOT_ID_OFFSET = 0;
     private static final int TERM_OFFSET = 16;
     private static final int CLOSED_TERM_OFFSET = 24;
     private static final int FILE_ID_OFFSET = 32;
-    private static final int FLAGS_OFFSET = 40;
-    private static final int BOOT_ID_OFFSET = 48;
-    private static final int VISIBLE_INDEX_OFFSET = 64;
+    private static final int BIRTH_TIME_OFFSET = 40;
+    private static final int FLAGS_OFFSET = 48;
+    private static final int PERSISTED_INDEX_OFFSET = 64;
+    private static final int SYNC_COUNTER_OFFSET = 72;
+    private static final int VISIBLE_INDEX_OFFSET = 128;
     private static final int FAILED_FLAG = 1;
 
     private final File file;
@@ -104,7 +115,7 @@ final class QueueSyncFile implements Closeable {
     }
 
     /**
-     * Creates the sync file zero-filled but for its file ID, written through a mapping, replacing the file of an
+     * Creates the sync file zero-filled but for its identity, written through a mapping, replacing the file of an
      * incomplete queue creation, and syncs it.
      *
      * @param file the sync file
@@ -118,7 +129,7 @@ final class QueueSyncFile implements Closeable {
             //written through a mapping, which needs no lock file for a file of its length
             try (final FixedMutableMapping mapping = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0,
                     LENGTH)) {
-                mapping.buffer().putLong(FILE_ID_OFFSET, FileChannels.fileId(channel));
+                putIdentity(mapping.buffer(), FileIdentity.of(channel));
                 mapping.sync();
             }
             channel.force(true);
@@ -209,24 +220,35 @@ final class QueueSyncFile implements Closeable {
     }
 
     /**
-     * Returns the file ID stored in the sync file, which differs from the ID of the file itself in a copy.
+     * Returns the file identity stored in the sync file, which differs from the {@linkplain #identityOfFile() identity
+     * of the file itself} in a copy. Allocates the identity, once per call, invoked when a writer or reader opens.
      *
-     * @return the stored file ID
+     * @return the stored identity
      */
-    long fileId() {
-        return buffer.getLongAcquire(FILE_ID_OFFSET);
+    FileIdentity storedIdentity() {
+        return new FileIdentity(buffer.getLongAcquire(FILE_ID_OFFSET), buffer.getLongAcquire(BIRTH_TIME_OFFSET));
+    }
+
+    /**
+     * Returns whether the stored identity is that of the given file, the sync file itself: false for a copy.
+     *
+     * @param identity the identity of the sync file, see {@link #identityOfFile()}
+     * @return true if not a copy
+     */
+    boolean identifies(final FileIdentity identity) {
+        return storedIdentity().matches(identity);
     }
 
     /**
      * Returns whether the queue is clean: the closed term equals the term, so that no writer has opened since the last
-     * clean close, and the stored file ID is that of the sync file, so that the queue is not a copy. To be invoked
+     * clean close, and the stored identity is that of the sync file, so that the queue is not a copy. To be invoked
      * while holding the open lock, so that no writer opens or closes meanwhile.
      *
-     * @param fileId the ID of the sync file, see {@link FileChannels#fileId(FileChannel)}
+     * @param identity the identity of the sync file, see {@link #identityOfFile()}
      * @return true if the queue is clean
      */
-    boolean clean(final long fileId) {
-        return closedTerm() == term() && fileId() == fileId;
+    boolean clean(final FileIdentity identity) {
+        return closedTerm() == term() && identifies(identity);
     }
 
     /**
@@ -243,24 +265,29 @@ final class QueueSyncFile implements Closeable {
     }
 
     /**
-     * Starts a new term: stores the file ID and the boot ID of this host, then the incremented term with release
-     * semantics, so that a reader seeing the new term also sees both IDs; to be invoked by the first writer to open,
-     * holding the open lock exclusively, after any recovery, and followed by {@linkplain #sync() syncing} the sync file
+     * Starts a new term: stores the identity of the sync file and the boot ID of this host, then the incremented term
+     * with release semantics, so that a reader seeing the new term also sees both; to be invoked by the first writer
+     * to open, holding the open lock exclusively, after any recovery, and followed by {@linkplain #sync() syncing} the sync file
      * before any entry is appended.
      *
-     * @param fileId the ID of the sync file, see {@link FileChannels#fileId(FileChannel)}
+     * @param identity the identity of the sync file, see {@link #identityOfFile()}
      * @return the new term
      * @throws IllegalStateException if the file was opened read-only
      */
-    long startTerm(final long fileId) {
+    long startTerm(final FileIdentity identity) {
         final MutableMemoryBuffer writable = writableBuffer();
         final long term = writable.getLong(TERM_OFFSET) + 1;
         final UUID bootId = BootIds.current();
-        writable.putLong(FILE_ID_OFFSET, fileId);
+        putIdentity(writable, identity);
         writable.putLong(BOOT_ID_OFFSET, bootId == null ? 0 : bootId.getMostSignificantBits());
         writable.putLong(BOOT_ID_OFFSET + Long.BYTES, bootId == null ? 0 : bootId.getLeastSignificantBits());
         writable.putLongRelease(TERM_OFFSET, term);
         return term;
+    }
+
+    private static void putIdentity(final MutableMemoryBuffer writable, final FileIdentity identity) {
+        writable.putLong(FILE_ID_OFFSET, identity.id());
+        writable.putLong(BIRTH_TIME_OFFSET, identity.birthTime());
     }
 
     /**
@@ -332,15 +359,16 @@ final class QueueSyncFile implements Closeable {
     }
 
     /**
-     * Returns the ID of the sync file itself, to compare with the {@linkplain #fileId() stored one}; opens a channel
-     * on the file, which holds no lock, and allocates, once per check when a writer opens or a reader checks the queue.
+     * Returns the identity of the sync file itself, to compare with the {@linkplain #storedIdentity() stored one};
+     * opens a channel on the file, which holds no lock, and allocates, once per check when a writer opens or a reader
+     * checks the queue.
      *
-     * @return the ID of the sync file, see {@link FileChannels#fileId(FileChannel)}
+     * @return the identity of the sync file
      * @throws UncheckedIOException if the file cannot be opened or identified
      */
-    long idOfFile() {
+    FileIdentity identityOfFile() {
         try (final FileChannel channel = FileChannel.open(file.toPath())) {
-            return FileChannels.fileId(channel);
+            return FileIdentity.of(channel);
         } catch (final IOException e) {
             throw new UncheckedIOException("Identifying queue sync file " + file + " failed: " + e, e);
         }

@@ -57,13 +57,18 @@ The sync file of the queue (`<name>_sync.mmq`) holds the state that recovery rel
 | failed flag | the syncer, if a sync fails | syncing stopped, until the queue is repaired |
 | term | the first writer, when it opens, after any recovery | the current period of writing: first open to last close |
 | closed term | the last writer, when it closes with all entries durable | the last term that ended cleanly |
-| file ID | the creator of the queue, and the first writer with the term | ID of the sync file: inode (Linux, macOS), file index (Windows) |
+| file identity | the creator of the queue, and the first writer with the term | ID of the sync file, inode (Linux, macOS) or file index (Windows), and its birth time on Linux |
 | boot ID | the first writer with the term | the host and boot that started the term, see [Network file systems](#network-file-systems) |
 
-The queue is **clean** if the closed term equals the term and the file ID is that of the sync file: no writer has
-opened since the last clean close, the queue is not a copy, and there are no entries after the durable index. A new
-queue is clean: both terms are zero, and the file ID is written when the sync file is created. A copied
-or restored file gets a new ID, unlike a file that is moved or renamed.
+The queue is **clean** if the closed term equals the term and the file identity is that of the sync file: no writer
+has opened since the last clean close, the queue is not a copy, and there are no entries after the durable index. A
+new queue is clean: both terms are zero, and the identity is written when the sync file is created. A copied or
+restored file gets a new identity, unlike a file that is moved or renamed. The inode number alone is not enough on
+Linux, whose file systems reuse the inode numbers of deleted files at once: a backup restored where the queue was
+deleted may get the inode number stored in it. The birth time tells them apart, as it cannot be set; it is read
+through `statx` on Linux with Java 22 or later and native access enabled (see [JVM options](jvm-options.md)).
+Without it, as on Java 17 to 21, only the inode number is compared, so restore a backup into a new directory, or copy
+it with `QueueAdmin.copyTo(..)`. Windows and macOS do not reuse file IDs this way.
 
 ## Locks
 Whole-file locks of the operating system on empty lock files, ending in `.lck`, which are only ever locked, never read
@@ -105,7 +110,7 @@ lock the open lock exclusively
     otherwise, this is the first writer:
         release all appender IDs                        // no writer is alive, so no ID is in use
         if not clean: recover the queue                 // may fail in MANUAL mode, see below
-        term = term + 1, file ID, synced to disk        // before the first entry is appended
+        term = term + 1, file identity, synced to disk        // before the first entry is appended
         release the exclusive writer lock, take it shared
 release the open lock
 ```
@@ -175,7 +180,7 @@ A failed sync is not recovered automatically: the queue cannot be opened for wri
 by a writer joining others still open. Readers read it as before, with sync state `FAILED`.
 
 ## Copies
-A copy of a queue gets new files, so its file ID differs from the one stored, and the copy is not clean. Its durable
+A copy of a queue gets new files, so its file identity differs from the one stored, and the copy is not clean. Its durable
 index is not trusted either: a copy is not known to be on disk, as copying does not sync the files, and copied file
 by file while writers were appending, the sync file may have been copied after the header and payload files, with a
 durable index beyond the entries they contained, or before, looking clean while later entries were copied. So the
@@ -184,8 +189,8 @@ recovers as above, then resets the durable index and syncs the entries kept, in 
 appended; durable-only readers of the copy read them as they are synced. So `AUTO_TRUNCATE_TO_DURABLE` removes all
 entries of a copy, and `MANUAL` fails for a copy without checksums that has entries, as none can be checked; open it
 once with `AUTO_TRUNCATE_AT_FIRST_INVALID` instead, which keeps the entries up to the first gap or missing payload,
-or copy it with `QueueAdmin.copyTo(..)`, which creates a new queue, synced. Then the first writer writes the file ID
-of the copy.
+or copy it with `QueueAdmin.copyTo(..)`, which creates a new queue, synced. Then the first writer writes the file
+identity of the copy.
 
 A copy of a queue closed cleanly, for instance one restored from a backup, is scanned and synced once as well, which
 reads all its entries. Readers of a copy wait until a writer has opened it. A copy taken as an atomic snapshot of the
@@ -320,5 +325,5 @@ later recovery ever checks them.
   same result.
 * The term is synced to disk before any entry is appended, and the closed term only once all entries are durable,
   so a power loss can never make a queue look clean that is not.
-* A copy never looks clean, as its file ID differs, and it is scanned from its first entry, so a copy inconsistent
+* A copy never looks clean, as its file identity differs, and it is scanned from its first entry, so a copy inconsistent
   with its durable index is recovered too.
