@@ -71,6 +71,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     /** Last region position that may be mapped ahead without exceeding the file mapper's mapping limit */
     private final long maxAheadPosition;
     private long lastPositionMapped;
+    /** Orders the requests, here rather than in the shared state, whose fields the mapping thread reads all the time */
+    private long requestSequence;
     private long asyncStats;
     private long syncStats;
     private long busyStats;
@@ -213,7 +215,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             final SharedState shared = sharedState;
             long nextPosition = position;
             for (int i = 0; i < mapAhead && (nextPosition += increment) >= 0 && nextPosition <= maxAheadPosition; i++) {
-                if (!isMappedInCache(nextPosition) && !shared.requestMapping(nextPosition)) {
+                if (!isMappedInCache(nextPosition) && !shared.requestMapping(nextPosition, ++requestSequence)) {
                     busyStats++;
                 }
             }
@@ -375,7 +377,6 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         final int indexMask;
         final RegionMetrics regionMetrics;
         final int regionSizeShift;
-        long requestSequence;
 
         SharedState(final int aheadCache, final RegionMetrics regionMetrics) {
             final int regionSize = regionMetrics.regionSize();
@@ -446,7 +447,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             return ADDRESS_UNAVAILABLE;
         }
 
-        boolean requestMapping(final long position) {
+        /** Requests mapping the position as the given request, unless requested or mapped already */
+        boolean requestMapping(final long position, final long sequence) {
             final int index = indexForPosition(position);
             if (recordValues[recordValueIndex(index, REQ_POSITION_OFFSET)] == position) {
                 return true;
@@ -463,7 +465,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                 recordValues[recordValueIndex(index, MAP_POSITION_OFFSET)] = NULL_POSITION;
             }
             recordValues[recordValueIndex(index, REQ_POSITION_OFFSET)] = position;
-            recordValues[recordValueIndex(index, REQ_SEQUENCE_OFFSET)] = ++requestSequence;
+            recordValues[recordValueIndex(index, REQ_SEQUENCE_OFFSET)] = sequence;
             assignToMapper(index);
             return true;
         }
