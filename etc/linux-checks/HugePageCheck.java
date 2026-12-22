@@ -32,6 +32,8 @@ import java.lang.foreign.StructLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,6 +69,7 @@ public enum HugePageCheck {
     private static final long CHECK_SIZE = 64 * MB;
     private static final long OVERLAP = 64 * KB;
     private static final String CHILD = "child";
+    private static final String LOCK_FILE = "check.lck";
 
     public static void main(final String... args) throws Throwable {
         if (args.length == 0 || args[0].equals("-h") || args[0].equals("--help")) {
@@ -162,6 +165,7 @@ public enum HugePageCheck {
         report.row("FileStore.type()", Files.getFileStore(dir).type());
         report.row("FileStore.getBlockSize()", blockSize + " bytes");
         final long hugePageSize = hugetlbfs ? hugetlbPageSize(mount, blockSize) : 0;
+        lockFiles(report, checkDir);
         if (hugetlbfs) {
             report.row("huge page size (mount option or meminfo)", hugePageSize + " bytes");
             hugetlbfs(report, checkDir, hugePageSize);
@@ -223,6 +227,39 @@ public enum HugePageCheck {
         final long after = freeHugePages();
         Files.deleteIfExists(file);
         return result + ": " + before + " → " + after + ", " + freeHugePages() + " after deleting the file";
+    }
+
+    //--- lock files ---
+
+    /** Checks empty lock files with fcntl locks, as the queue's lock files, a child process trying to lock them */
+    private static void lockFiles(final Report report, final Path dir) throws Throwable {
+        final Path file = Files.createFile(dir.resolve(LOCK_FILE));
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            report.row("lock file: create empty, open read-write", "ok, size " + Files.size(file));
+            try (FileLock ignored = channel.lock()) {
+                report.row("lock file: exclusive lock", "acquired");
+                report.row("lock file: exclusive held, other process tries exclusive",
+                        childCheck("tryLockExclusive", dir, 0));
+                report.row("lock file: exclusive held, other process tries shared",
+                        childCheck("tryLockShared", dir, 0));
+            }
+            try (FileLock ignored = channel.lock(0, Long.MAX_VALUE, true)) {
+                report.row("lock file: shared lock", "acquired");
+                report.row("lock file: shared held, other process tries shared", childCheck("tryLockShared", dir, 0));
+                report.row("lock file: shared held, other process tries exclusive",
+                        childCheck("tryLockExclusive", dir, 0));
+            }
+            report.row("lock file: released, other process tries exclusive", childCheck("tryLockExclusive", dir, 0));
+        }
+        Files.delete(file);
+        report.row("lock file: delete", "ok");
+    }
+
+    private static String tryLock(final Path file, final boolean shared) throws IOException {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
+             FileLock lock = channel.tryLock(0, Long.MAX_VALUE, shared)) {
+            return lock == null ? "refused" : "acquired";
+        }
     }
 
     //--- populate and touch ---
@@ -376,6 +413,8 @@ public enum HugePageCheck {
                     mapping.set(JAVA_BYTE, 0, (byte) 1);
                     yield "touched without a fault";
                 }
+                case "tryLockExclusive" -> tryLock(dir.resolve(LOCK_FILE), false);
+                case "tryLockShared" -> tryLock(dir.resolve(LOCK_FILE), true);
                 default -> throw new IllegalArgumentException("Unknown check: " + check);
             };
         } catch (final Throwable t) {
