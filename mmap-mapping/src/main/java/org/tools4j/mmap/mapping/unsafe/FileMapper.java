@@ -51,8 +51,8 @@ public interface FileMapper extends Closeable {
      * @param position absolute position, a multiple of
      *                 {@link org.tools4j.mmap.mapping.impl.Constants#REGION_SIZE_GRANULARITY REGION_SIZE_GRANULARITY}
      * @param length region length
-     * @param mode     whether the file may be created or extended, and whether the pages are touched; ignored by
-     *                 read-only mappers, which map only what exists and never touch
+     * @param mode     whether the file may be created or extended, and whether the pages are pre-touched;
+     *                 read-only mappers map only what exists, and pre-touch only through {@code madvise}
      * @return positive value if address has been mapped, or {@code NULL_ADDRESS} if the region is not available yet,
      *         for instance because a read-only file does not exist or is not long enough yet, or because the region
      *         does not exist yet and the mode is {@link MappingMode#MAP_IF_EXISTS}

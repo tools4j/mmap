@@ -511,24 +511,10 @@ public enum FileChannels {
 
     /** Whether native calls are possible at all, initialised on the first allocation or birth time */
     private static final class AllocationSupport {
-        static final int FFM_JAVA_VERSION = 22;
         /** Why native allocation is not possible, whatever the mode, or null if it may be */
-        static final FileAllocation UNSUPPORTED = Runtime.version().feature() < FFM_JAVA_VERSION
-                ? FileAllocation.JDK_UNSUPPORTED
+        static final FileAllocation UNSUPPORTED = !NativeSupport.FFM_JDK ? FileAllocation.JDK_UNSUPPORTED
                 : OS.LINUX ? null : FileAllocation.PLATFORM_UNSUPPORTED;
-        static final boolean NATIVE_ACCESS_ENABLED = UNSUPPORTED == null && nativeAccessEnabled();
-
-        /** Returns Module.isNativeAccessEnabled() of this module, public API since Java 22 */
-        private static boolean nativeAccessEnabled() {
-            try {
-                //noinspection JavaLangInvokeHandleSignature: public API since Java 22, only invoked there
-                return (boolean) MethodHandles.publicLookup()
-                        .findVirtual(Module.class, "isNativeAccessEnabled", MethodType.methodType(boolean.class))
-                        .invokeExact(FileChannels.class.getModule());
-            } catch (final Throwable e) {
-                throw new IllegalStateException("Failed to check whether native access is enabled", e);
-            }
-        }
+        static final boolean NATIVE_ACCESS_ENABLED = UNSUPPORTED == null && NativeSupport.nativeAccessEnabled();
     }
 
     /** The native birth time reader, initialised when first needed only, if native access is enabled */

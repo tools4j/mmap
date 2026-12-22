@@ -23,20 +23,62 @@
  */
 package org.tools4j.mmap.mapping.unsafe;
 
+import org.tools4j.mmap.core.base.Describable;
+import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.internal.PagePopulation;
+import org.tools4j.mmap.core.internal.Pages;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.core.unsafe.UnsafeAccess;
+import org.tools4j.mmap.mapping.config.PreTouchMode;
 
+import java.io.File;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
+import static org.tools4j.mmap.mapping.config.MappingConfigurations.PRE_TOUCH_PROPERTY;
 
+/**
+ * Pre-touches the pages of a file mapper's mappings the first time a position is mapped, tracked by a forward
+ * high-water mark: populates them through {@code madvise} as the {@link PreTouchMode} and platform allow, and
+ * otherwise touches them if the mapping is writable, warning as the mode asks for.
+ */
 @Unsafe
 final class PreToucher {
     /** The OS page size; not the mapping granularity, which is larger on Windows (64k with 4k pages) */
     //TODO FFM: page size without Unsafe, e.g. by a downcall to sysconf / GetSystemInfo
     private static final int PAGE_SIZE = UnsafeAccess.pageSize();
+    /** The page population results reported once per JVM, as bits by ordinal */
+    private static final AtomicInteger REPORTED_POPULATIONS = new AtomicInteger();
 
+    private final Describable owner;
+    private final File file;
+    private final boolean writable;
+    private final PreTouchMode preTouchMode;
+    private final ErrorListener errorListener;
     private final AtomicLong touchedSize = new AtomicLong();
+
+    /**
+     * Constructor.
+     *
+     * @param owner         the file mapper whose mappings are pre-touched, the source of warnings
+     * @param file          the file, for reference in warnings
+     * @param writable      whether the mappings are writable, so that pages can be touched
+     * @param preTouchMode  how to pre-touch
+     * @param errorListener the listener warned when pages are touched instead of populated
+     */
+    PreToucher(final Describable owner,
+               final File file,
+               final boolean writable,
+               final PreTouchMode preTouchMode,
+               final ErrorListener errorListener) {
+        this.owner = requireNonNull(owner);
+        this.file = requireNonNull(file);
+        this.writable = writable;
+        this.preTouchMode = requireNonNull(preTouchMode);
+        this.errorListener = requireNonNull(errorListener);
+    }
 
     void preTouch(final long position, final int length, final long address) {
         if (address == NULL_ADDRESS) {
@@ -53,14 +95,63 @@ final class PreToucher {
                 return;
             }
         }
-        for (long i = 0; i < length; i += PAGE_SIZE) {
-            //TODO FFM: touch through the MemoryAccess in use (getAndAddLong) instead of Unsafe
-            UnsafeAccess.touchPage(address + i);
+        if (preTouchMode != PreTouchMode.TOUCH && populatedOrFailed(address, length)) {
+            return;
         }
+        if (writable) {
+            for (long i = 0; i < length; i += PAGE_SIZE) {
+                //TODO FFM: touch through the MemoryAccess in use (getAndAddLong) instead of Unsafe
+                UnsafeAccess.touchPage(address + i);
+            }
+        }
+    }
+
+    /**
+     * Populates the pages through madvise, returning true if populated, or if populating failed, for instance beyond
+     * the end of the file, where touching would fault, and false if madvise could not be used, so that the pages are
+     * still to be touched
+     */
+    private boolean populatedOrFailed(final long address, final int length) {
+        final PagePopulation population = Pages.populate(address, length, writable,
+                preTouchMode == PreTouchMode.MADVISE);
+        if (!population.unsupported()) {
+            return true;
+        }
+        if (warns(preTouchMode, population) && firstReport(population)) {
+            errorListener.onWarning(owner, "Pre-touching does not use madvise, as " + population.description() +
+                    ", for file " + file + " and others: writable pages are touched, read-only ones not; set " +
+                    PRE_TOUCH_PROPERTY + "=TOUCH to touch without warning");
+        }
+        return false;
     }
 
     void reset() {
         touchedSize.set(0);
     }
 
+    /**
+     * Returns true if the pre-touch mode warns about the population result: AUTO only about native access not being
+     * enabled, MADVISE about any reason for not using madvise
+     */
+    static boolean warns(final PreTouchMode preTouchMode, final PagePopulation population) {
+        return switch (population) {
+            case POPULATED, FAILED -> false;
+            case NATIVE_ACCESS_DISABLED -> preTouchMode != PreTouchMode.TOUCH;
+            case JDK_UNSUPPORTED, PLATFORM_UNSUPPORTED, NATIVE_ACCESS_DENIED, KERNEL_UNSUPPORTED ->
+                    preTouchMode == PreTouchMode.MADVISE;
+        };
+    }
+
+    /** Returns true the first time per JVM for the given population result */
+    private static boolean firstReport(final PagePopulation population) {
+        final int bit = 1 << population.ordinal();
+        int reported;
+        do {
+            reported = REPORTED_POPULATIONS.get();
+            if ((reported & bit) != 0) {
+                return false;
+            }
+        } while (!REPORTED_POPULATIONS.compareAndSet(reported, reported | bit));
+        return true;
+    }
 }

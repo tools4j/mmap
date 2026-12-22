@@ -141,6 +141,12 @@ Notable changes per release. Entries are curated from the commits since the prev
   property `mmap.mapping.zeroFill` selects the mode: `AUTO` (the default, allocating if native access is enabled),
   `FALLOCATE` (allocating whenever the JVM allows it, warning when writing zeros instead) or `WRITE` (always writing
   zeros), see [Zero fill](docs/jvm-options.md#zero-fill). A file system without `fallocate` is detected once per file.
+- Mapping ahead pre-touches pages with one `madvise` call on 64-bit Linux 5.14 or later with Java 22 or later instead
+  of touching every page: `MADV_POPULATE_WRITE` for writable mappings, about three times as fast on a disk, and
+  `MADV_POPULATE_READ` for read-only ones, which were not pre-touched before; it needs native access, enabled with
+  `--enable-native-access=ALL-UNNAMED`. The system property `mmap.mapping.preTouch` selects the mode: `AUTO` (the
+  default, through `madvise` if native access is enabled), `MADVISE` (whenever the JVM allows it, warning when
+  touching instead) or `TOUCH` (always touching), see [Pre-touching](docs/jvm-options.md#pre-touching).
 - `ErrorLogThrottle` (`org.tools4j.mmap.core.logging`), which the logging error listener uses to suppress
   repetitions of recent errors, is public, so that own error listeners can throttle alike, with the repeat interval
   and the clock measuring it (`NanoClock` in `org.tools4j.mmap.core.base`) as options.

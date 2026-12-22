@@ -73,8 +73,8 @@ public interface RegionMapper extends Closeable {
      * mapping size} and the given mode, and returns the address at which the region was mapped.
      *
      * @param position      the requested position, a non-negative value and a multiple of region size
-     * @param mode          whether the file may be created or extended, and whether the pages are touched; ignored by
-     *                      read-only mappers, which map only what exists and never touch
+     * @param mode          whether the file may be created or extended, and whether the pages are pre-touched;
+     *                      read-only mappers map only what exists, and pre-touch only through {@code madvise}
      * @return  the address at which the region was mapped, or {@code NULL_ADDRESS} if the region is not available yet,
      *          for instance because the file to map does not exist yet, or because the region does not exist yet and
      *          the mode is {@link MappingMode#MAP_IF_EXISTS}
