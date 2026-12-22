@@ -34,7 +34,8 @@ import java.nio.ByteOrder;
  * writes beyond their capacity instead of throwing, or in advance with {@link #ensureCapacity(int)}; reads beyond the
  * capacity throw as for any buffer.
  * <p>
- * Writes to {@linkplain #isReadOnly() read-only} memory, wrapped by a {@link MemoryBufferFlyweight}, throw
+ * Writes through a {@linkplain #isReadOnly() read-only} buffer, such as a {@link MemoryBufferFlyweight} wrapping
+ * read-only memory, a slice of it, or a {@linkplain MemoryBuffers#readOnly(MemoryBuffer) read-only view}, throw
  * {@link java.nio.ReadOnlyBufferException}; writes beyond the capacity throw {@link IndexOutOfBoundsException} as for
  * any buffer.
  */

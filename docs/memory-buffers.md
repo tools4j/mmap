@@ -13,6 +13,9 @@ Package `org.tools4j.mmap.core.buffer` of `mmap-core`, with `MemoryBuffers` as t
 * slices sharing a range of another buffer's memory (`slice(..)`), read-only views that writes cannot get through, not
   even after a cast (`readOnly(..)`), and copies in the same kind of memory, heap or direct, with ordered access
   (`copyOf(..)`)
+* the array or byte buffer holding a buffer's memory (`byteArray()`, `longArray()`, `byteBuffer()`, with `wrapOffset()`
+  the offset of index 0 in it), to pass it to APIs taking arrays or byte buffers, such as channels; like `address()`
+  for direct memory, it gives access to the memory itself, also of a read-only buffer
 * little endian unless another byte order is given, all accesses bounds checked
 * ordered and atomic accesses (`putLongRelease`, `getLongAcquire`, `compareAndSetLong`, `getAndBitwiseOrLong`, ...) on
   direct memory and on heap memory backed by a `long[]`, as allocated by `MemoryBuffers.allocateHeap(..)`, at naturally

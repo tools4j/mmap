@@ -426,8 +426,9 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
         }
         final ByteBuffer memory = ByteBuffer.allocateDirect(capacity + alignment - 1);
         final long address = ACCESS.address(memory);
-        final long misalignment = address % alignment;
-        wrapDirect(misalignment == 0 ? address : address + alignment - misalignment, capacity, 0, memory);
+        final int misalignment = (int) (address % alignment);
+        final int offset = misalignment == 0 ? 0 : alignment - misalignment;
+        wrapDirect(address + offset, capacity, offset, memory);
     }
 
     @Unsafe
@@ -609,6 +610,21 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
     @Override
     public long address() {
         return heapBase == null ? addressOrOffset : MemoryBuffers.NULL_ADDRESS;
+    }
+
+    @Override
+    public byte[] byteArray() {
+        return owner instanceof byte[] array && array != NO_BYTES ? array : null;
+    }
+
+    @Override
+    public long[] longArray() {
+        return owner instanceof long[] array ? array : null;
+    }
+
+    @Override
+    public ByteBuffer byteBuffer() {
+        return owner instanceof ByteBuffer buffer ? buffer : null;
     }
 
     //--- checks ---

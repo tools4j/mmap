@@ -65,9 +65,11 @@ public interface MemoryBuffer {
     boolean isDirect();
 
     /**
-     * Returns whether this buffer's memory is read-only: writes to it throw {@link java.nio.ReadOnlyBufferException},
-     * see {@link MutableMemoryBuffer}. A buffer with capacity 0 is not read-only, since a write to it is out of bounds
-     * like a write beyond the capacity of any buffer, or grows an expandable one.
+     * Returns whether this buffer's memory is read-only: writes through this buffer throw
+     * {@link java.nio.ReadOnlyBufferException}, see {@link MutableMemoryBuffer}. The memory itself may still be
+     * writable by other means, such as another buffer or the object returned by {@link #byteArray()},
+     * {@link #longArray()} or {@link #byteBuffer()}. A buffer with capacity 0 is not read-only, since a write to it is
+     * out of bounds like a write beyond the capacity of any buffer, or grows an expandable one.
      *
      * @return true for read-only memory, false for writable memory
      */
@@ -103,16 +105,55 @@ public interface MemoryBuffer {
     long address();
 
     /**
-     * Returns the offset of index 0 within the underlying array or {@code ByteBuffer}: index {@code i} of this buffer
-     * is element {@code wrapOffset() + i} of the wrapped byte array or byte buffer. A flyweight wrapping a range of
-     * another buffer has the other buffer's offset plus the index of the range, so it stays relative to the underlying
-     * array or byte buffer; for a buffer created with {@link MemoryBuffers#wrap(long[], int, int)}, it is the byte
-     * offset from the start of its {@code long[]}, 8 bytes per element. An allocated buffer, and a flyweight wrapping a
-     * raw address, have offset 0.
+     * Returns the offset of index 0 within the array or byte buffer holding this buffer's memory, the one returned by
+     * {@link #byteArray()}, {@link #longArray()} or {@link #byteBuffer()}: index {@code i} of this buffer is byte
+     * {@code wrapOffset() + i} of it, 8 bytes per element of a {@code long[]}. A buffer wrapping a range of another
+     * buffer has the other buffer's offset plus the index of the range, so that it stays relative to the same array
+     * or byte buffer; an allocated direct buffer has the offset of its aligned memory within its byte buffer. A
+     * flyweight wrapping a raw address, or nothing, has offset 0.
      *
      * @return the offset in bytes
      */
     int wrapOffset();
+
+    /**
+     * Returns the {@code byte[]} holding this buffer's memory, for instance to pass it with {@link #wrapOffset()} to an
+     * API taking an array and an offset, or null if the memory is not in a {@code byte[]}.
+     * <p>
+     * The array is returned also if this buffer is {@linkplain #isReadOnly() read-only}: like {@link #address()} for
+     * direct memory, it gives access to the memory itself, and writes to it bypass the checks of this buffer.
+     *
+     * @return the array, or null if there is none
+     */
+    byte[] byteArray();
+
+    /**
+     * Returns the {@code long[]} holding this buffer's memory, also the array allocated by
+     * {@link MemoryBuffers#allocateHeap(int)}, or null if the memory is not in a {@code long[]}; byte
+     * {@code wrapOffset() + i} of the array, little endian, is index {@code i} of this buffer.
+     * <p>
+     * The array is returned also if this buffer is {@linkplain #isReadOnly() read-only}: like {@link #address()} for
+     * direct memory, it gives access to the memory itself, and writes to it bypass the checks and the ordered access
+     * of this buffer. An {@linkplain MemoryBinding#EXPANDABLE expandable} buffer replaces its array when it grows, so
+     * the returned array is its current one.
+     *
+     * @return the array, or null if there is none
+     */
+    long[] longArray();
+
+    /**
+     * Returns the {@code ByteBuffer} holding this buffer's memory, as it was wrapped, writable or read-only, or the
+     * direct byte buffer allocated by {@link MemoryBuffers#allocateDirect(int)}, for instance to write its memory to a
+     * channel; or null if the memory is not in a byte buffer, such as a raw address or an array.
+     * <p>
+     * The byte buffer is returned also if this buffer is {@linkplain #isReadOnly() read-only}: like {@link #address()}
+     * for direct memory, it gives access to the memory itself, and writes to it bypass the checks of this buffer. Its
+     * position, limit and byte order are not used by this buffer. An {@linkplain MemoryBinding#EXPANDABLE expandable}
+     * direct buffer replaces its byte buffer when it grows, so the returned one is its current one.
+     *
+     * @return the byte buffer, or null if there is none
+     */
+    ByteBuffer byteBuffer();
 
     /**
      * Returns the byte at the given index.

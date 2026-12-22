@@ -50,6 +50,9 @@ import static java.nio.ByteOrder.LITTLE_ENDIAN;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -552,7 +555,63 @@ class MemoryBufferImplTest {
         assertFalse(buffer.isReadOnly());
         assertEquals(0, buffer.wrapOffset());
         assertEquals(MemoryBuffers.NULL_ADDRESS, buffer.address());
+        assertNull(buffer.byteArray());
+        assertNull(buffer.longArray());
+        assertNull(buffer.byteBuffer());
         assertThrows(IndexOutOfBoundsException.class, () -> buffer.getByte(0));
+    }
+
+    @ParameterizedTest(name = "memory={0}")
+    @EnumSource(TestMemory.class)
+    void objectHoldingMemoryIsReturnedWithOffsetOfIndexZero(final TestMemory memory) {
+        final MutableMemoryBuffer buffer = memory.create(32);
+        buffer.putByte(3, (byte) 42);
+        final MemoryBuffer view = MemoryBuffers.readOnly(MemoryBuffers.slice(buffer, 1, 16));
+        for (final MemoryBuffer b : new MemoryBuffer[] {buffer, view}) {
+            final int nonNull = (b.byteArray() != null ? 1 : 0) + (b.longArray() != null ? 1 : 0) +
+                    (b.byteBuffer() != null ? 1 : 0);
+            assertEquals(memory == TestMemory.RAW_ADDRESS ? 0 : 1, nonNull, "at most one holds the memory");
+        }
+        final int index = 3 - 1;//index 3 of the buffer, index 2 of the view
+        if (view.byteArray() != null) {
+            assertEquals(42, view.byteArray()[view.wrapOffset() + index]);
+        } else if (view.longArray() != null) {
+            final int offset = view.wrapOffset() + index;
+            assertEquals(42, (byte) (view.longArray()[offset / Long.BYTES] >>> (8 * (offset % Long.BYTES))));
+        } else if (view.byteBuffer() != null) {
+            assertEquals(42, view.byteBuffer().get(view.wrapOffset() + index));
+        }
+        assertTrue(view.isReadOnly());
+        assertSame(buffer.byteArray(), view.byteArray(), "returned also if read-only");
+        assertSame(buffer.longArray(), view.longArray());
+        assertSame(buffer.byteBuffer(), view.byteBuffer());
+    }
+
+    @ParameterizedTest(name = "alignment={0}")
+    @ValueSource(ints = {8, 64, 4096})
+    void allocatedDirectBufferHasOffsetIntoItsByteBuffer(final int alignment) {
+        final MutableMemoryBuffer buffer = MemoryBuffers.allocateDirect(64, alignment);
+        buffer.putLong(8, 0x0102030405060708L);
+        final ByteBuffer memory = buffer.byteBuffer();
+        assertTrue(memory.isDirect());
+        assertEquals(0x08, memory.get(buffer.wrapOffset() + 8), "little endian");
+        final MemoryBufferFlyweight flyweight = MemoryBuffers.flyweight();
+        flyweight.wrap(buffer, 8, 8);
+        flyweight.wrap(memory, buffer.wrapOffset() + 8, 8);//re-wraps the byte buffer it holds already
+        assertEquals(buffer.address() + 8, flyweight.address());
+        assertEquals(0x0102030405060708L, flyweight.getLong(0));
+    }
+
+    @Test
+    void expandableBufferReturnsItsCurrentArray() {
+        final MutableMemoryBuffer buffer = MemoryBuffers.expandableHeap(16);
+        final long[] before = buffer.longArray();
+        buffer.putLong(1024, 1);
+        assertNotSame(before, buffer.longArray(), "replaced when growing");
+        assertEquals(1, buffer.longArray()[1024 / Long.BYTES]);
+        assertNull(MemoryBuffers.EMPTY.byteArray());
+        assertNull(MemoryBuffers.EMPTY.longArray());
+        assertNull(MemoryBuffers.EMPTY.byteBuffer());
     }
 
     @Test

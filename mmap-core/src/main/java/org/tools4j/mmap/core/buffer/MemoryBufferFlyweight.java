@@ -35,7 +35,8 @@ import java.nio.ByteBuffer;
  * buffer that {@linkplain #isReadOnly() is read-only}, makes it read-only, as does {@link #makeReadOnly()}, until it
  * wraps writable memory again. Writes to read-only memory throw {@link java.nio.ReadOnlyBufferException} instead of
  * crashing the JVM. Read-only is a property of the memory or a request of the user, not a lifetime guarantee: code
- * that must never write keeps the flyweight to itself, or hands it out typed as a {@link MemoryBuffer}.
+ * that must never write is handed a {@linkplain MemoryBuffers#readOnly(MemoryBuffer) read-only view} instead, which a
+ * cast does not make writable.
  * <p>
  * A flyweight wrapping an array or a {@code ByteBuffer} keeps a reference to it, so that its memory stays valid as
  * long as the flyweight wraps it. Wrapping a raw address leaves the validity of the memory to the caller.

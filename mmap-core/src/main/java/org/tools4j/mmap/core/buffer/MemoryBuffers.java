@@ -269,8 +269,12 @@ public enum MemoryBuffers {
 
     /**
      * Returns a new {@linkplain MemoryBinding#FIXED fixed} {@linkplain MemoryBuffer#isReadOnly() read-only} buffer
-     * over another buffer's memory as a whole, sharing it without copying; see
-     * {@link #readOnly(MemoryBuffer, int, int)}.
+     * over another buffer's memory as a whole, sharing it without copying, so that code it is passed to cannot write
+     * through it, not even after a cast to {@link MutableMemoryBuffer}: writes throw
+     * {@link java.nio.ReadOnlyBufferException}. Like {@link MemoryBuffer#address()}, its
+     * {@link MemoryBuffer#byteArray() byteArray()}, {@link MemoryBuffer#longArray() longArray()} and
+     * {@link MemoryBuffer#byteBuffer() byteBuffer()} return the object holding the memory, through which it remains
+     * writable; see {@link #readOnly(MemoryBuffer, int, int)}.
      *
      * @param buffer the buffer whose memory to share
      * @return the buffer
@@ -284,8 +288,11 @@ public enum MemoryBuffers {
     /**
      * Returns a new {@linkplain MemoryBinding#FIXED fixed} {@linkplain MemoryBuffer#isReadOnly() read-only} buffer
      * over a range of another buffer's memory, sharing it without copying, so that code it is passed to cannot write
-     * to the memory, not even after a cast to {@link MutableMemoryBuffer}: writes throw
-     * {@link java.nio.ReadOnlyBufferException}. Index 0 of the buffer is byte {@code index} of the other buffer.
+     * through it, not even after a cast to {@link MutableMemoryBuffer}: writes throw
+     * {@link java.nio.ReadOnlyBufferException}. Index 0 of the buffer is byte {@code index} of the other buffer. Like
+     * {@link MemoryBuffer#address()}, its {@link MemoryBuffer#byteArray() byteArray()},
+     * {@link MemoryBuffer#longArray() longArray()} and {@link MemoryBuffer#byteBuffer() byteBuffer()} return the object
+     * holding the memory, through which it remains writable.
      * <p>
      * The buffer is a view, not a copy: writes through the other buffer are visible in it. Like a
      * {@linkplain #slice(MemoryBuffer, int, int) slice}, it shares the other buffer's memory as it is now, keeps a
