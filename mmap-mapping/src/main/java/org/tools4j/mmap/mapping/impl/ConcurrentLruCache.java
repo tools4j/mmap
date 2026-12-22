@@ -34,6 +34,8 @@ import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.IntFunction;
 
+import static org.tools4j.mmap.core.internal.CacheLines.PADDING_LENGTH;
+
 /**
  * Fixed-capacity, lock-free, allocation-free-after-setup LRU cache keyed by int index, for at most {@code capacity}
  * concurrent borrowers, each holding at most one entry at a time.
@@ -102,8 +104,8 @@ public final class ConcurrentLruCache<E> {
     private static final int EVICTING = 3;
     private static final long EMPTY_META = pack(0, EMPTY);
     private static final int NONE = -1;
-    /** Longs between hazard cells: 128 bytes, avoiding false sharing also with adjacent-line prefetching */
-    private static final int HAZARD_STRIDE = 16;
+    /** Longs between hazard cells, avoiding false sharing also with adjacent-line prefetching */
+    private static final int HAZARD_STRIDE = PADDING_LENGTH / Long.BYTES;
     /**
      * Claim attempts per unit of capacity in claimSlot(). Relies on the THREADING ASSUMPTIONS in the class doc: an
      * EMPTY slot or unheld entry always exists, so every failed attempt is caused by a state change of another

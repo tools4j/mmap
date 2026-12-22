@@ -34,4 +34,11 @@ public enum CacheLines {
      * platforms; 64 bytes on x86 and most ARM processors.
      */
     public static final int CACHE_LINE_LENGTH = 64;
+
+    /**
+     * Padding in bytes on each side of a value written by one thread and read by another in a hot loop: two cache
+     * lines, as Intel's adjacent-line prefetcher fetches lines in 128-byte pairs, and some ARM processors, Apple's for
+     * instance, have 128-byte lines.
+     */
+    public static final int PADDING_LENGTH = 2 * CACHE_LINE_LENGTH;
 }

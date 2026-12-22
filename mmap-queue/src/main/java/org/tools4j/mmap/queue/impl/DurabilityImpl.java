@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
-import static org.tools4j.mmap.core.internal.CacheLines.CACHE_LINE_LENGTH;
+import static org.tools4j.mmap.core.internal.CacheLines.PADDING_LENGTH;
 
 /**
  * Implementation of {@link Durability}, one per queue instance, in two parts. The state part reads the
@@ -63,7 +63,7 @@ import static org.tools4j.mmap.core.internal.CacheLines.CACHE_LINE_LENGTH;
  * the task within the close timeout, after a final sync up to the requested index, then closes the sync file.
  */
 final class DurabilityImpl implements Durability, Describable {
-    private static final int PADDING = CACHE_LINE_LENGTH / Long.BYTES;
+    private static final int PADDING = PADDING_LENGTH / Long.BYTES;
     private static final int REQUESTED_INDEX = PADDING;
 
     private final QueueFiles files;
@@ -77,7 +77,7 @@ final class DurabilityImpl implements Durability, Describable {
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
     private final AtomicReference<QueueSyncFile> syncFile = new AtomicReference<>();
-    /** The requested index alone on its cache line, as appending threads raise it while the syncer reads it */
+    /** The requested index, padded on both sides, as appending threads raise it while the syncer reads it */
     private final AtomicLongArray requested = new AtomicLongArray(REQUESTED_INDEX + 1 + PADDING);
     /** The sync task, null until syncing starts, replaced by a new one when syncing is started after it aborted */
     private final AtomicReference<SyncTask> task = new AtomicReference<>();
