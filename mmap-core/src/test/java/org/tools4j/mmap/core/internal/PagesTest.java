@@ -36,6 +36,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Unit test for {@link Pages}.
@@ -83,6 +84,7 @@ class PagesTest {
 
     @Test
     void populatingBeyondTheEndOfTheFileFails() throws IOException {
+        assumeTrue(OS.LINUX, "Windows cannot map a read-only file beyond its end, other platforms have no madvise");
         try (final RandomAccessFile file = new RandomAccessFile(tempDir.resolve("short.map").toFile(), "rw")) {
             file.setLength(PAGE_SIZE);
             final long address = FileChannels.map(file.getChannel(), MapMode.READ_ONLY, 0, LENGTH);
