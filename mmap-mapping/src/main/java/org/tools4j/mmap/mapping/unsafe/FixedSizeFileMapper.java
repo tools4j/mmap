@@ -77,7 +77,9 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
      * Constructor for a file guarded by the given lock file, the one of its stream if it is a rolling file.
      *
      * @param file              the file
-     * @param lockFile          the lock file guarding the file, ignored in read-only mode
+     * @param lockFile          the lock file guarding the file, ignored in read-only mode; null for a writable file
+     *                          that exists with at least the file size already, which is then never created,
+     *                          initialised or extended, so that no lock file is created for it
      * @param fileSize          the file size
      * @param accessMode        the access mode
      * @param fileInitialiser   the file initialiser

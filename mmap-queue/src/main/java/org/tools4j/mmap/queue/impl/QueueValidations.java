@@ -30,6 +30,9 @@ import org.tools4j.mmap.mapping.impl.MappingValidations;
  */
 public enum QueueValidations {
     ;
+    /** The max number of appenders of a queue, as many as appender IDs fit into a header */
+    public static final int MAX_APPENDERS = Headers.MAX_APPENDERS;
+
     /**
      * The granularity of the payload overlap size, independent of the OS page size, so that a queue can be opened on
      * systems with larger pages; mappings need not be a multiple of the page size in length.
@@ -68,5 +71,18 @@ public enum QueueValidations {
     public static void validatePayloadOverlapSize(final int payloadRegionSize, final int payloadOverlapSize) {
         validatePayloadOverlapSize(payloadOverlapSize);
         MappingValidations.validateOverlapSize(payloadRegionSize, payloadOverlapSize);
+    }
+
+    /**
+     * Validates the max appenders of a queue, the max appender IDs acquired by a queue instance.
+     *
+     * @param maxAppenders the max appenders
+     * @throws IllegalArgumentException if max appenders is not in {@code [1, 256]}
+     */
+    public static void validateMaxAppenders(final int maxAppenders) {
+        if (maxAppenders < 1 || maxAppenders > MAX_APPENDERS) {
+            throw new IllegalArgumentException("Max appenders must be in [1, " + MAX_APPENDERS + "] but was " +
+                    maxAppenders);
+        }
     }
 }

@@ -55,7 +55,7 @@ class QueueFilesTest {
         final File other = new File(dir, "other.txt");
         final File headerLockFile = LockFile.fileFor(files.headerFile());
         for (final File file : new File[] {files.metaFile(), files.openLockFile(), files.headerFile(), headerLockFile,
-                files.idPoolFile(), files.payloadFile(0), files.payloadFile(7), other}) {
+                files.payloadFile(0), files.payloadFile(7), other}) {
             assertTrue(file.createNewFile(), file.toString());
         }
 
@@ -73,7 +73,6 @@ class QueueFilesTest {
         assertEquals("q_head_0.mmq", files.firstHeaderFile(true).getName());
         assertEquals("q_data_7.mmq", files.payloadFile(7).getName());
         assertEquals("q_data_7_0.mmq", files.firstPayloadFile(7, true).getName());
-        assertEquals("q_apid.mmq", files.idPoolFile().getName());
         assertEquals("q_sync.mmq", files.syncFile().getName());
         assertEquals("q_open.lck", files.openLockFile().getName());
         assertEquals("q_writ.lck", files.writerLockFile().getName());

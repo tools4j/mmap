@@ -266,10 +266,10 @@ final class QueueSyncer implements Closeable, Describable {
      * instance reused for every round
      */
     private static final class Round {
-        private final int[] appenderIds = new int[AppenderIdPool.MAX_IDS];
-        private final boolean[] inRound = new boolean[AppenderIdPool.MAX_IDS];
-        private final long[] firstPositions = new long[AppenderIdPool.MAX_IDS];
-        private final long[] lastPositions = new long[AppenderIdPool.MAX_IDS];
+        private final int[] appenderIds = new int[Headers.MAX_APPENDERS];
+        private final boolean[] inRound = new boolean[Headers.MAX_APPENDERS];
+        private final long[] firstPositions = new long[Headers.MAX_APPENDERS];
+        private final long[] lastPositions = new long[Headers.MAX_APPENDERS];
         private final long limit;
         private int appenders;
         private long bytes;
@@ -383,8 +383,8 @@ final class QueueSyncer implements Closeable, Describable {
         private final MappingConfig payloadConfig;
         private final long maxHeaderFileSize;
         private final long maxPayloadFileSize;
-        private final DynamicMutableMapping[] payloads = new DynamicMutableMapping[AppenderIdPool.MAX_IDS];
-        private final long[] lastPayloadFiles = new long[AppenderIdPool.MAX_IDS];
+        private final DynamicMutableMapping[] payloads = new DynamicMutableMapping[Headers.MAX_APPENDERS];
+        private final long[] lastPayloadFiles = new long[Headers.MAX_APPENDERS];
         private DynamicMutableMapping header;
         private long lastHeaderFile = NO_FILE;
 

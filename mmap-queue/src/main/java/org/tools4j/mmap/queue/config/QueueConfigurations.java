@@ -33,7 +33,6 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfigurator;
 import org.tools4j.mmap.mapping.config.SharingPolicy;
 import org.tools4j.mmap.mapping.impl.MappingValidations;
-import org.tools4j.mmap.queue.impl.AppenderIdPool;
 import org.tools4j.mmap.queue.impl.QueueValidations;
 import org.tools4j.mmap.queue.impl.SyncerRuntimes;
 
@@ -87,7 +86,7 @@ public enum QueueConfigurations {
      * The default {@linkplain QueueConfig#maxAppenders() maximum number of appenders}, used if system property
      * {@value #MAX_APPENDERS_PROPERTY} is not set.
      */
-    public static final int MAX_APPENDERS_DEFAULT = AppenderIdPool.MAX_IDS;
+    public static final int MAX_APPENDERS_DEFAULT = QueueValidations.MAX_APPENDERS;
     /**
      * Name of the system property to override the default lifecycle listener of queues and their appenders and
      * readers, with the values of {@value MappingConfigurations#LIFECYCLE_LISTENER_PROPERTY}, see
@@ -655,7 +654,7 @@ public enum QueueConfigurations {
      * @throws IllegalArgumentException if the system property value is invalid
      */
     public static int defaultMaxAppenders() {
-        return intProperty(MAX_APPENDERS_PROPERTY, AppenderIdPool::validateMaxAppenders, MAX_APPENDERS_DEFAULT);
+        return intProperty(MAX_APPENDERS_PROPERTY, QueueValidations::validateMaxAppenders, MAX_APPENDERS_DEFAULT);
     }
 
     /**

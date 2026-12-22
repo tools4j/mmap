@@ -49,7 +49,7 @@ Notable changes per release. Entries are curated from the commits since the prev
   next payload region if it does not fit at the next position. **`AppendingContext.ensureCapacity(..)` is removed**:
   use `appending()`, or `appending(capacity)` with the capacity needed. The new `Queue.layout()` returns the layout
   stored with the queue. Payload files are larger than the max payload file size by the overlap size. The queue
-  format version is 2: queues created with version 1 can't be opened.
+  format version is 3: queues created with earlier versions can't be opened.
 - Mappings and queues expose mmap-core's memory buffers instead of Agrona's: `MutableMapping.buffer()` and
   `AppendingContext.buffer()` return a `MutableMemoryBuffer`, `Mapping.buffer()`, `Entry.buffer()` and the buffer
   passed to `EntryHandler.onEntry(..)` are `MemoryBuffer`s, and `Appender.append(MemoryBuffer, int, int)` replaces
@@ -104,15 +104,18 @@ Notable changes per release. Entries are curated from the commits since the prev
     of the process on it, also one held through another descriptor. Read-write file mappers lock an empty lock file
     next to the data file instead, while they create, initialise or extend it: named like it, with its ending replaced
     by `.lck`, or `.lck` appended if it has none, for instance `data.lck` for `data.map`; the files of a stream of
-    rolling files share the lock file of their base file. Lock files are only ever locked, never read or written, and
-    stay next to the data files.
-  - The queue files are renamed: `<name>_meta.mmq`, `<name>_head.mmq`, `<name>_apid.mmq` and `<name>_data_<id>.mmq`
-    (were `_met`, `_hdr`, `_ids` and `_dat_<id>`), next to the new sync file `<name>_sync.mmq`. A queue is locked
+    rolling files share the lock file of their base file. A fixed mapping opened with `OpenMode.READ_WRITE` of a file
+    long enough already creates none, as it never extends the file. Lock files are only ever locked, never read or
+    written, and stay next to the data files.
+  - The queue files are renamed: `<name>_meta.mmq`, `<name>_head.mmq` and `<name>_data_<id>.mmq` (were `_met`,
+    `_hdr` and `_dat_<id>`), next to the new sync file `<name>_sync.mmq`. The appender IDs (were in `_ids`) are kept
+    in the meta file, after the layout, which is written through a mapping, is 128 bytes long (or longer, the bytes
+    beyond ignored) and has a CRC-32C of its layout, so that a corrupt meta file is rejected. A queue is locked
     through lock files created with it: the open lock `<name>_open.lck`, held while opening, closing and creating the
     queue (it replaces the lock on the meta file), the writer lock `<name>_writ.lck`, held by every queue instance
     open for writing, and the reader lock `<name>_read.lck`, besides one lock file per growing file stream, for
     instance `<name>_head.lck`; see [Locks](docs/crash-recovery.md#locks).
-  - Queues of earlier versions can't be opened anyway, as the queue format version is 2.
+  - Queues of earlier versions can't be opened anyway, as the queue format version is 3.
 
 ### Added
 - Memory buffers in `mmap-core` (`org.tools4j.mmap.core.buffer`, entry point `MemoryBuffers`), to replace Agrona's

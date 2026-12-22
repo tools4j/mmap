@@ -75,8 +75,8 @@ public final class QueueImpl implements Queue, Describable {
     private final Factory<ReaderConfig, EntryIterator> entryIteratorFactory;
     private final Factory<IndexReaderConfig, IndexReader> indexReaderFactory;
     private final Factory<AppenderConfig, Appender> appenderFactory;
-    /** ID pool of appenders, null in read-only mode; closed last, after appenders have released their IDs */
-    private final AppenderIdPool idPool;
+    /** Meta file holding the appender IDs, null in read-only mode; closed last, after appenders released their IDs */
+    private final QueueMetaFile metaFile;
     private final DurabilityImpl durability;
     /** The writer lock held shared while the queue instance is open for writing, null in read-only mode */
     private final QueueWriterLock writerLock;
@@ -149,19 +149,19 @@ public final class QueueImpl implements Queue, Describable {
                 lifecycleListener
         ));
         if (openMode.accessMode() == AccessMode.READ_ONLY) {
-            this.idPool = null;
+            this.metaFile = null;
             this.appenderFactory = appenderConfig -> {
                 throw new IllegalStateException("Cannot open appender in read-only mode for queue '" +
                         queueNameIfNotClosed() + "'");
             };
         } else {
             final QueueConfig writerConfig = effectiveConfig.get();
-            final AppenderIdPool pool = new AppenderIdPool(files.idPoolFile(), writerConfig.maxAppenders(), lifecycleListener,
-                    errorListener);
-            this.idPool = pool;
+            this.metaFile = QueueMetaFile.open(files.metaFile(), writerConfig.maxAppenders(), false,
+                    lifecycleListener, errorListener);
             this.appenderFactory = factory((appenderConfig, onClose) -> {
                 final String queueName = queueNameIfNotClosed();
-                final AppenderMappings mappings = AppenderMappings.create(files, pool, writerConfig, appenderConfig);
+                final AppenderMappings mappings = AppenderMappings.create(files, metaFile, writerConfig,
+                        appenderConfig);
                 return new AppenderImpl(queueName, mappings, writerConfig, onClose, durability, lifecycleListener);
             });
         }
@@ -204,14 +204,14 @@ public final class QueueImpl implements Queue, Describable {
     private QueueLayoutConfig readLayout(final ReadOnlyOpenMode openMode) {
         return switch (openMode) {
             case READ_ONLY -> {
-                final QueueLayoutConfig existing = QueueMetaFile.read(files);
+                final QueueLayoutConfig existing = QueueMetaFile.readLayout(files);
                 if (existing == null) {
                     throw new IllegalArgumentException("Queue does not exist: " +
                             files.directory().getAbsolutePath());
                 }
                 yield existing;
             }
-            case READ_ONLY_LAZY -> QueueMetaFile.read(files);
+            case READ_ONLY_LAZY -> QueueMetaFile.readLayout(files);
         };
     }
 
@@ -235,7 +235,7 @@ public final class QueueImpl implements Queue, Describable {
                     throw new IllegalStateException("Queue '" + files.queueName() + "' cannot be recreated while " +
                             "it is open for writing");
                 }
-                final QueueConfig effective = applyLayout(QueueMetaFile.open(files, openMode, config));
+                final QueueConfig effective = applyLayout(QueueMetaFile.openLayout(files, openMode, config));
                 final long syncIndex = QueueRecovery.openWriter(files, effective, lock.exclusive(), this,
                         errorListener);
                 lock.share();
@@ -304,7 +304,7 @@ public final class QueueImpl implements Queue, Describable {
      * publishing the config, so that readers wait if recovery is pending.
      */
     private QueueConfig effectiveConfigIfQueueExists() {
-        final QueueLayoutConfig layout = QueueMetaFile.read(files);
+        final QueueLayoutConfig layout = QueueMetaFile.readLayout(files);
         if (layout == null) {
             return null;
         }
@@ -493,8 +493,8 @@ public final class QueueImpl implements Queue, Describable {
             if (writerLock != null) {
                 closeWriter();
             }
-            if (idPool != null) {
-                closeReportingError(idPool);
+            if (metaFile != null) {
+                closeReportingError(metaFile);
             }
             lifecycleListener.onClosed(this);
         }

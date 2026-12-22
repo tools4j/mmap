@@ -23,9 +23,19 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.core.base.Closeable;
+import org.tools4j.mmap.core.base.Describable;
+import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.buffer.MemoryBuffers;
+import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.core.concurrent.AtomicIdBitSet;
+import org.tools4j.mmap.core.internal.Closeables;
+import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.mapping.api.FixedMutableMapping;
+import org.tools4j.mmap.mapping.api.Mappings;
 import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.api.ReadWriteOpenMode;
-import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
@@ -33,71 +43,235 @@ import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
-import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
+import static org.tools4j.mmap.queue.impl.QueueMetaFormat.LENGTH;
 
 /**
- * Reads and writes the queue meta file, which stores the {@link QueueLayoutConfig queue layout}. The file is
- * binary, little-endian, and starts with a magic number and a format version; version 2 has the following layout:
- * <pre>
- *     offset  size  field
- *          0     8  magic, the ASCII bytes "t4jmmapq"
- *          8     4  format version
- *         12     4  flags: bit 0 expand header file, bit 1 expand payload files, bit 2 roll header file,
- *                   bit 3 roll payload files, bit 4 sync, bit 5 checksums, bit 30 compacting, bit 31
- *                   repairing; other bits zero
- *         16     4  header region size
- *         20     4  payload region size
- *         24     8  min header file size
- *         32     8  max header file size
- *         40     8  min payload file size
- *         48     8  max payload file size
- *         56     4  payload overlap size
- *         60     4  reserved, zero
- * </pre>
- * The format version also covers the layout of the other queue files, such as the header encoding and the
- * index-to-header-position bijection defined in {@link Headers}. Version 1 had no payload overlap, and is not
- * supported.
+ * The queue meta file, which stores the {@link QueueLayoutConfig queue layout} and the appender IDs in use, in the
+ * format of {@link QueueMetaFormat}.
  * <p>
- * The meta file holds data only: it is written while the {@linkplain QueueOpenLock open lock} of the queue is held
- * exclusively, and read while it is held shared. The magic number is written last, so that a meta file without magic
- * number is incomplete, for instance because its creator crashed, and is treated as if the queue did not exist, unless
- * it is longer than a meta file, which makes it a foreign file.
+ * The file is written through mappings only, never with {@code write(2)}, as {@code hugetlbfs} has none, and needs no
+ * lock file of its own, as it is created at its full length and never grows. The layout is written while the
+ * {@linkplain QueueOpenLock open lock} of the queue is held exclusively, and read while it is held shared, through
+ * the static methods. The magic number is written last, so that a meta file without magic number is incomplete, for
+ * instance because its creator crashed, and is treated as if the queue did not exist, unless it is longer than a meta
+ * file, which makes it a foreign file. The compacting and repairing {@linkplain QueueMetaFlag flags} are set while a
+ * compaction replaces the queue files, and while a repair moves entries, so that the queue cannot be opened until the
+ * change is complete; they are mutually exclusive: writing one clears the other.
  * <p>
- * The compacting and repairing flags are not part of the layout: they are set while a compaction replaces the queue
- * files, and while a repair moves entries, so that the queue cannot be opened, also by library versions not knowing
- * the flags, until the compaction or repair is complete. They are mutually exclusive: setting one rewrites the flags
- * without the other.
+ * An instance is the meta file opened for writing, mapped for its lifetime: queue instances open for writing acquire
+ * and release appender IDs through it, atomically, concurrently with other threads and processes, and the queue admin
+ * rewrites the layout and flags. Instances with different max appender IDs share the IDs, each acquiring only IDs
+ * below its own max, lowest available ID first.
  */
-enum QueueMetaFile {
-    ;
-    static final int VERSION = 2;
-    static final int LENGTH = 64;
+final class QueueMetaFile implements Closeable, Describable {
+    private final File file;
+    private final FixedMutableMapping mapping;
+    private final QueueMetaFormat format;
+    private final AtomicIdBitSet appenderIds;
+    private final LifecycleListener lifecycleListener;
+    private int acquiredWhenClosed;//only used for the description after close
 
-    /** The ASCII bytes "t4jmmapq" read as a little-endian long */
-    private static final long MAGIC = ByteBuffer.wrap("t4jmmapq".getBytes(StandardCharsets.US_ASCII))
-            .order(ByteOrder.LITTLE_ENDIAN).getLong();
-    private static final long NO_MAGIC = 0;
-    private static final int VERSION_OFFSET = 8;
-    private static final int FLAGS_OFFSET = 12;
-    private static final int HEADER_REGION_SIZE_OFFSET = 16;
-    private static final int PAYLOAD_REGION_SIZE_OFFSET = 20;
-    private static final int MIN_HEADER_FILE_SIZE_OFFSET = 24;
-    private static final int MAX_HEADER_FILE_SIZE_OFFSET = 32;
-    private static final int MIN_PAYLOAD_FILE_SIZE_OFFSET = 40;
-    private static final int MAX_PAYLOAD_FILE_SIZE_OFFSET = 48;
-    private static final int PAYLOAD_OVERLAP_SIZE_OFFSET = 56;
-    static final int EXPAND_HEADER_FILE_FLAG = 1;
-    static final int EXPAND_PAYLOAD_FILES_FLAG = 1 << 1;
-    static final int ROLL_HEADER_FILE_FLAG = 1 << 2;
-    static final int ROLL_PAYLOAD_FILES_FLAG = 1 << 3;
-    static final int SYNC_FLAG = 1 << 4;
-    static final int CHECKSUMS_FLAG = 1 << 5;
-    static final int ALL_FLAGS = (CHECKSUMS_FLAG << 1) - 1;
-    private static final int COMPACTING_FLAG = 1 << 30;
-    private static final int REPAIRING_FLAG = 1 << 31;
-    private static final int CHANGING_FLAGS = COMPACTING_FLAG | REPAIRING_FLAG;
+    private QueueMetaFile(final File file,
+                          final FixedMutableMapping mapping,
+                          final int maxAppenderIds,
+                          final boolean changing,
+                          final LifecycleListener lifecycleListener) {
+        this.file = requireNonNull(file);
+        this.mapping = requireNonNull(mapping);
+        this.format = new QueueMetaFormat(mapping.buffer());
+        if (!validate(file, LENGTH, format, changing)) {
+            throw queueDoesNotExist(file);
+        }
+        this.appenderIds = new AtomicIdBitSet(format.appenderIds(), maxAppenderIds);
+        this.lifecycleListener = requireNonNull(lifecycleListener);
+        lifecycleListener.onOpened(this);
+    }
+
+    /**
+     * Opens the complete meta file of an existing queue, mapping it for reading and writing.
+     *
+     * @param file              the meta file
+     * @param maxAppenderIds    the max appender IDs of this instance, only IDs below this value are acquired
+     * @param changing          true to open the file also if the queue is being compacted or repaired
+     * @param lifecycleListener the listener notified when the mapping and the meta file are opened and closed
+     * @param errorListener     the listener notified about errors of the mapping that cannot be thrown
+     * @return the meta file, to be closed by the caller
+     * @throws IllegalArgumentException if the max appender IDs are not in {@code [1, 256]}, or the queue does not
+     *                                  exist, its meta file missing or incomplete
+     * @throws IllegalStateException if the file is not a queue meta file of the supported format version, or the queue
+     *                               is being compacted or repaired and changing is false
+     */
+    static QueueMetaFile open(final File file,
+                              final int maxAppenderIds,
+                              final boolean changing,
+                              final LifecycleListener lifecycleListener,
+                              final ErrorListener errorListener) {
+        QueueValidations.validateMaxAppenders(maxAppenderIds);
+        if (file.length() < LENGTH) {
+            throw invalidOrMissing(file, changing);
+        }
+        final FixedMutableMapping mapping = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0, LENGTH,
+                lifecycleListener, errorListener);
+        try {
+            return new QueueMetaFile(file, mapping, maxAppenderIds, changing, lifecycleListener);
+        } catch (final Throwable t) {
+            Closeables.closeOnFailure(mapping, t);
+            throw t;
+        }
+    }
+
+    /**
+     * Acquires the lowest free appender ID below the max of this instance.
+     *
+     * @return the acquired ID
+     * @throws IllegalStateException if no IDs are left or if this meta file is closed
+     */
+    int acquireAppenderId() {
+        final int id = tryAcquireAppenderId();
+        if (id == AtomicIdBitSet.NO_ID) {
+            throw new IllegalStateException("Exceeded max number of " + appenderIds.maxIds() + " appender IDs " +
+                    "of queue meta file: " + file);
+        }
+        return id;
+    }
+
+    /**
+     * Acquires the lowest free appender ID below the max of this instance, if there is one.
+     *
+     * @return the acquired ID, or {@link AtomicIdBitSet#NO_ID} if all IDs below the max are acquired
+     * @throws IllegalStateException if this meta file is closed
+     */
+    int tryAcquireAppenderId() {
+        validateNotClosed(this);
+        return appenderIds.acquire();
+    }
+
+    /**
+     * Releases the given appender ID.
+     *
+     * @param id the ID to release
+     * @return true if the ID was released, and false if it was not acquired
+     * @throws IllegalArgumentException if the ID is not below the max of this instance
+     * @throws IllegalStateException if this meta file is closed
+     */
+    boolean releaseAppenderId(final int id) {
+        validateNotClosed(this);
+        return appenderIds.release(id);
+    }
+
+    /**
+     * Releases all acquired appender IDs below the max of this instance, when no appender holding them is running any
+     * more, for instance as their writers ended without closing. Allocates the returned array.
+     *
+     * @return the released IDs in ascending order
+     * @throws IllegalStateException if this meta file is closed
+     */
+    int[] releaseAllAppenderIds() {
+        validateNotClosed(this);
+        final int[] released = new int[appenderIds.maxIds()];
+        int count = 0;
+        for (int id = 0; id < released.length; id++) {
+            if (appenderIds.release(id)) {
+                released[count++] = id;
+            }
+        }
+        return Arrays.copyOf(released, count);
+    }
+
+    /**
+     * Returns the number of appender IDs currently acquired, including IDs above the max of this instance.
+     *
+     * @return the IDs currently acquired, or zero if this meta file is closed
+     */
+    int acquiredAppenderIdCount() {
+        return isClosed() ? 0 : appenderIds.acquired();
+    }
+
+    /**
+     * Returns the stored layout.
+     *
+     * @return the layout
+     * @throws IllegalStateException if this meta file is closed
+     */
+    QueueLayoutConfig layout() {
+        validateNotClosed(this);
+        return format.layout();
+    }
+
+    /**
+     * Returns whether the given flag is set, for instance that of a change in progress.
+     *
+     * @param flag the flag
+     * @return true if set
+     * @throws IllegalStateException if this meta file is closed
+     */
+    boolean isSet(final QueueMetaFlag flag) {
+        validateNotClosed(this);
+        return format.isSet(flag);
+    }
+
+    /**
+     * Writes the given layout without the flag of a change in progress, while the caller holds the open lock
+     * exclusively, and syncs it to disk; the magic number, the format version and the appender IDs are unchanged.
+     *
+     * @param layout the layout to write, with sync and checksum modes resolved
+     * @throws IllegalStateException if this meta file is closed
+     */
+    void writeLayout(final QueueLayoutConfig layout) {
+        write(layout, 0);
+    }
+
+    /**
+     * Writes the given layout like {@link #writeLayout(QueueLayoutConfig)}, with the given flag of a change in
+     * progress set.
+     *
+     * @param layout     the layout to write, with sync and checksum modes resolved
+     * @param changeFlag {@link QueueMetaFlag#COMPACTING} or {@link QueueMetaFlag#REPAIRING}
+     * @throws IllegalStateException if this meta file is closed
+     */
+    void writeLayout(final QueueLayoutConfig layout, final QueueMetaFlag changeFlag) {
+        assert changeFlag == QueueMetaFlag.COMPACTING || changeFlag == QueueMetaFlag.REPAIRING;
+        write(layout, changeFlag.mask());
+    }
+
+    private void write(final QueueLayoutConfig layout, final int changeFlags) {
+        validateNotClosed(this);
+        format.putLayout(layout, changeFlags);
+        mapping.sync();
+    }
+
+    @Override
+    public boolean isClosed() {
+        return mapping.isClosed();
+    }
+
+    @Override
+    public void close() {
+        if (!isClosed()) {
+            acquiredWhenClosed = appenderIds.acquired();
+            mapping.close();
+            lifecycleListener.onClosed(this);
+        }
+    }
+
+    @Override
+    public StringBuilder describeTo(final StringBuilder sb) {
+        return sb.append("QueueMetaFile")
+                .append(":file=").append(file)
+                .append("|maxAppenderIds=").append(appenderIds.maxIds())
+                .append("|acquiredAppenderIds=").append(isClosed() ? acquiredWhenClosed : appenderIds.acquired())
+                .append("|closed=").append(isClosed());
+    }
+
+    @Override
+    public String toString() {
+        return Describable.describe(this);
+    }
 
     /**
      * Reads the queue layout from the meta file of the given queue files, if it exists and is complete.
@@ -105,24 +279,24 @@ enum QueueMetaFile {
      * @param files the queue files
      * @return the queue layout, or null if the meta file does not exist or is incomplete
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
-     *                               queue is being compacted
+     *                               queue is being compacted or repaired
      */
-    static QueueLayoutConfigImpl read(final QueueFiles files) {
-        return read(files, false);
+    static QueueLayoutConfig readLayout(final QueueFiles files) {
+        return readLayout(files, false);
     }
 
     /**
-     * Reads the queue layout from the meta file of the given queue files, if it exists and is complete, also while
-     * the queue is being compacted.
+     * Reads the queue layout from the meta file of the given queue files, if it exists and is complete, optionally
+     * also while the queue is being compacted or repaired.
      *
-     * @param files      the queue files
+     * @param files    the queue files
      * @param changing true to read the layout also if the queue is being compacted or repaired
      * @return the queue layout, or null if the meta file does not exist or is incomplete
      * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
      *                               queue is being compacted or repaired and changing is false
      */
-    static QueueLayoutConfigImpl read(final QueueFiles files, final boolean changing) {
-        return read(files.metaFile(), files.openLockFile(), changing);
+    static QueueLayoutConfig readLayout(final QueueFiles files, final boolean changing) {
+        return readLayout(files.metaFile(), files.openLockFile(), changing);
     }
 
     /**
@@ -137,21 +311,128 @@ enum QueueMetaFile {
      *                               queue is being compacted or repaired and changing is false, or the open lock
      *                               file is missing
      */
-    static QueueLayoutConfigImpl read(final File file, final File openLockFile, final boolean changing) {
+    static QueueLayoutConfig readLayout(final File file, final File openLockFile, final boolean changing) {
         if (!file.isFile()) {
             return null;
         }
         try (final QueueOpenLock ignored = QueueOpenLock.lockShared(openLockFile);
              final RandomAccessFile raf = new RandomAccessFile(file, "r")) {
-            return read(file, raf.getChannel(), changing);
+            final QueueMetaFormat format = read(file, raf.getChannel(), changing);
+            return format == null ? null : format.layout();
         } catch (final IOException e) {
             throw new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
         }
     }
 
     /**
-     * Opens the meta file for writing as defined by the open mode, and returns the existing or newly written queue
-     * layout; to be invoked while holding the {@linkplain QueueOpenLock open lock} exclusively.
+     * Reads the bytes of the meta file from the given channel, while the caller holds the open lock, and validates
+     * them. Reads them into direct memory aligned to 8 bytes, allocated once per call, without a further copy, so that
+     * the appender IDs can be read with ordered access.
+     *
+     * @param file     the meta file, used in exceptions
+     * @param channel  the channel of the meta file
+     * @param changing true to accept a queue being compacted or repaired
+     * @return the format over the bytes read, or null if the file is incomplete
+     * @throws IOException if reading fails
+     * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
+     *                               queue is being compacted or repaired and changing is false
+     */
+    static QueueMetaFormat read(final File file, final FileChannel channel, final boolean changing)
+            throws IOException {
+        final long length = channel.size();
+        //NOTES: - we need aligned memory for ordered access of appender IDs
+        //       - bytes after LENGTH are ignored
+        //       - if not enough bytes are read they stay zero in the buffer
+        final MutableMemoryBuffer buffer = MemoryBuffers.allocateDirect(LENGTH);
+        final ByteBuffer bytes = buffer.byteBuffer();
+        final int offset = buffer.wrapOffset();
+        bytes.position(offset).limit(offset + LENGTH);
+        int read;
+        do {
+            read = channel.read(bytes, bytes.position() - offset);
+        } while (read >= 0 && bytes.hasRemaining());
+        final QueueMetaFormat format = new QueueMetaFormat(buffer);
+        return validate(file, length, format, changing) ? format : null;
+    }
+
+    /**
+     * Validates the meta file of the given length and content, returning false if it is incomplete, its magic number
+     * not written yet.
+     */
+    private static boolean validate(final File file,
+                                    final long length,
+                                    final QueueMetaFormat format,
+                                    final boolean changing) {
+        final long magic = format.magic();
+        if (magic == QueueMetaFormat.NO_MAGIC && length <= LENGTH) {
+            return false;
+        }
+        if (magic != QueueMetaFormat.MAGIC) {
+            throw new IllegalStateException("Not a queue meta file: " + file);
+        }
+        if (length < QueueMetaFormat.VERSION_OFFSET + Integer.BYTES) {
+            throw invalidLength(file, length);
+        }
+        final int version = format.version();
+        if (version != QueueMetaFormat.VERSION) {
+            throw new IllegalStateException("Unsupported queue format version " + version + ", expected " +
+                    QueueMetaFormat.VERSION + ": " + file);
+        }
+        if (length < LENGTH) {
+            throw invalidLength(file, length);
+        }
+        if (!format.isChecksumValid()) {
+            throw new IllegalStateException("Corrupt queue meta file, its checksum does not match: " + file);
+        }
+        final int unknownFlags = format.flags() & ~QueueMetaFlag.KNOWN_MASK;
+        if (unknownFlags != 0) {
+            throw new IllegalStateException("Unknown flags 0x" + Integer.toHexString(unknownFlags) +
+                    " in queue meta file: " + file);
+        }
+        if (!changing && format.isSet(QueueMetaFlag.COMPACTING)) {
+            throw new IllegalStateException("Queue '" + file.getAbsoluteFile().getParent() + "' is being compacted, " +
+                    "or its compaction was interrupted: complete it with QueueAdmin.compact() or mmap-admin compact");
+        }
+        if (!changing && format.isSet(QueueMetaFlag.REPAIRING)) {
+            throw new IllegalStateException("Queue '" + file.getAbsoluteFile().getParent() + "' is being repaired, " +
+                    "or its repair was interrupted: complete it with QueueAdmin.repair(..) or mmap-admin repair");
+        }
+        return true;
+    }
+
+    /**
+     * Returns the exception for a meta file shorter than the meta file length: an invalid file, or a missing or
+     * incomplete one, as determined by reading it.
+     */
+    private static RuntimeException invalidOrMissing(final File file, final boolean changing) {
+        if (!file.isFile()) {
+            return queueDoesNotExist(file);
+        }
+        try (final RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            final long length = raf.length();
+            return read(file, raf.getChannel(), changing) == null ? queueDoesNotExist(file) :
+                    invalidLength(file, length);
+        } catch (final IOException e) {
+            return new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
+        } catch (final IllegalStateException e) {
+            return e;
+        }
+    }
+
+    private static IllegalArgumentException queueDoesNotExist(final File file) {
+        return new IllegalArgumentException("Queue does not exist: " + file.getAbsoluteFile().getParent());
+    }
+
+    private static IllegalStateException invalidLength(final File file, final long length) {
+        return new IllegalStateException("Invalid queue meta file of length " + length + ", expected at least " +
+                LENGTH + ": " + file);
+    }
+
+    /**
+     * Opens the meta file for writing as defined by the open mode, creating it if the queue is created, and returns
+     * the existing or newly written queue layout; to be invoked while holding the {@linkplain QueueOpenLock open lock}
+     * exclusively. A created meta file is durable, and so are the names of the queue files and of the queue directory,
+     * as both directories are synced, whatever the sync mode of the queue.
      *
      * @param files           the queue files, all but the meta and lock files deleted under the open lock if the
      *                        queue is recreated
@@ -161,32 +442,32 @@ enum QueueMetaFile {
      * @throws IllegalArgumentException if the queue cannot be opened as defined by the open mode
      * @throws IllegalStateException if the file is not a queue meta file, or has an unsupported format version
      */
-    static QueueLayoutConfig open(final QueueFiles files,
-                                  final ReadWriteOpenMode openMode,
-                                  final QueueLayoutConfig layoutToCreate) {
+    static QueueLayoutConfig openLayout(final QueueFiles files,
+                                        final ReadWriteOpenMode openMode,
+                                        final QueueLayoutConfig layoutToCreate) {
         final File file = files.metaFile();
         if (openMode == OpenMode.READ_WRITE && !file.isFile()) {
-            throw new IllegalArgumentException("Queue does not exist: " + file.getAbsoluteFile().getParent());
+            throw queueDoesNotExist(file);
         }
         try (final RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
-            return openLocked(files, raf.getChannel(), openMode, layoutToCreate);
+            return openLayout(files, raf, openMode, layoutToCreate);
         } catch (final IOException e) {
             throw new IllegalStateException("Opening queue meta file " + file + " failed: " + e, e);
         }
     }
 
-    private static QueueLayoutConfig openLocked(final QueueFiles files,
-                                                final FileChannel channel,
+    private static QueueLayoutConfig openLayout(final QueueFiles files,
+                                                final RandomAccessFile raf,
                                                 final ReadWriteOpenMode openMode,
                                                 final QueueLayoutConfig layoutToCreate) throws IOException {
         final File file = files.metaFile();
-        final QueueLayoutConfig existing = read(file, channel);
+        final QueueMetaFormat existing = read(file, raf.getChannel(), false);
         switch (openMode) {
             case READ_WRITE -> {
                 if (existing == null) {
-                    throw new IllegalArgumentException("Queue does not exist: " + file.getAbsoluteFile().getParent());
+                    throw queueDoesNotExist(file);
                 }
-                return existing;
+                return existing.layout();
             }
             case CREATE -> {
                 if (existing != null) {
@@ -195,11 +476,12 @@ enum QueueMetaFile {
             }
             case OPEN_OR_CREATE -> {
                 if (existing != null) {
-                    return existing;
+                    return existing.layout();
                 }
             }
             case RECREATE -> {
-                channel.truncate(0);
+                //the queue does not exist any more before its other files are deleted
+                raf.setLength(0);
                 files.deleteAllButMetaFile();
             }
             default -> throw new IllegalArgumentException("Unsupported open mode: " + openMode);
@@ -209,217 +491,31 @@ enum QueueMetaFile {
         if (layout.syncMode() == SyncMode.ON) {
             QueueSyncFile.create(files.syncFile());
         }
-        write(channel, layout);
+        create(file, raf, layout);
+        //the names of the queue files, and of the queue directory, durable with the content of the meta file
+        final File directory = file.getAbsoluteFile().getParentFile();
+        FileChannels.forceDirectory(directory);
+        if (directory.getParentFile() != null) {
+            FileChannels.forceDirectory(directory.getParentFile());
+        }
         return layout;
     }
 
     /**
-     * Reads the queue layout from the given channel of the meta file, while the caller holds the open lock.
-     *
-     * @param file    the meta file, used in exceptions
-     * @param channel the channel of the meta file
-     * @return the queue layout, or null if the file is incomplete
-     * @throws IOException if reading fails
-     * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
-     *                               queue is being compacted
+     * Creates the meta file with the given layout, replacing the content of an incomplete one, through a mapping, the
+     * magic number last and only once everything else is durable; the appender IDs start with none in use.
      */
-    static QueueLayoutConfigImpl read(final File file, final FileChannel channel) throws IOException {
-        return read(file, channel, false);
-    }
-
-    /**
-     * Reads the queue layout from the given channel of the meta file, while the caller holds the open lock, also while
-     * the queue is being compacted.
-     *
-     * @param file       the meta file, used in exceptions
-     * @param channel    the channel of the meta file
-     * @param changing true to read the layout also if the queue is being compacted or repaired
-     * @return the queue layout, or null if the file is incomplete
-     * @throws IOException if reading fails
-     * @throws IllegalStateException if the file is not a queue meta file, has an unsupported format version, or the
-     *                               queue is being compacted or repaired and changing is false
-     */
-    static QueueLayoutConfigImpl read(final File file, final FileChannel channel, final boolean changing)
+    private static void create(final File file, final RandomAccessFile raf, final QueueLayoutConfig layout)
             throws IOException {
-        final long length = channel.size();
-        final ByteBuffer buffer = ByteBuffer.allocate(LENGTH).order(ByteOrder.LITTLE_ENDIAN);
-        int read;
-        do {
-            read = channel.read(buffer, buffer.position());
-        } while (read >= 0 && buffer.hasRemaining());
-        final long magic = buffer.getLong(0);//NOTE: bytes beyond the end of the file remain zero
-        if (magic == NO_MAGIC && length <= LENGTH) {
-            return null;
+        raf.setLength(0);
+        raf.setLength(LENGTH);
+        try (final FixedMutableMapping mapping = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0, LENGTH)) {
+            final QueueMetaFormat format = new QueueMetaFormat(mapping.buffer());
+            format.putLayout(layout, 0);
+            mapping.sync();
+            raf.getChannel().force(true);
+            format.putMagic();
+            mapping.sync();
         }
-        if (magic != MAGIC) {
-            throw new IllegalStateException("Not a queue meta file: " + file);
-        }
-        if (length < VERSION_OFFSET + Integer.BYTES) {
-            throw invalidLength(file, length);
-        }
-        final int version = buffer.getInt(VERSION_OFFSET);
-        if (version != VERSION) {
-            throw new IllegalStateException("Unsupported queue format version " + version + ", expected " +
-                    VERSION + ": " + file);
-        }
-        if (length != LENGTH) {
-            throw invalidLength(file, length);
-        }
-        final int flags = buffer.getInt(FLAGS_OFFSET);
-        if ((flags & ~(ALL_FLAGS | CHANGING_FLAGS)) != 0) {
-            throw new IllegalStateException("Unknown flags 0x" +
-                    Integer.toHexString(flags & ~(ALL_FLAGS | CHANGING_FLAGS)) + " in queue meta file: " + file);
-        }
-        if (!changing && (flags & COMPACTING_FLAG) != 0) {
-            throw new IllegalStateException("Queue '" + file.getAbsoluteFile().getParent() + "' is being compacted, " +
-                    "or its compaction was interrupted: complete it with QueueAdmin.compact() or mmap-admin compact");
-        }
-        if (!changing && (flags & REPAIRING_FLAG) != 0) {
-            throw new IllegalStateException("Queue '" + file.getAbsoluteFile().getParent() + "' is being repaired, " +
-                    "or its repair was interrupted: complete it with QueueAdmin.repair(..) or mmap-admin repair");
-        }
-        return new QueueLayoutConfigImpl(
-                buffer.getInt(HEADER_REGION_SIZE_OFFSET),
-                buffer.getInt(PAYLOAD_REGION_SIZE_OFFSET),
-                buffer.getInt(PAYLOAD_OVERLAP_SIZE_OFFSET),
-                buffer.getLong(MIN_HEADER_FILE_SIZE_OFFSET),
-                buffer.getLong(MAX_HEADER_FILE_SIZE_OFFSET),
-                buffer.getLong(MIN_PAYLOAD_FILE_SIZE_OFFSET),
-                buffer.getLong(MAX_PAYLOAD_FILE_SIZE_OFFSET),
-                (flags & EXPAND_HEADER_FILE_FLAG) != 0,
-                (flags & EXPAND_PAYLOAD_FILES_FLAG) != 0,
-                (flags & ROLL_HEADER_FILE_FLAG) != 0,
-                (flags & ROLL_PAYLOAD_FILES_FLAG) != 0,
-                (flags & SYNC_FLAG) != 0 ? SyncMode.ON : SyncMode.OFF,
-                (flags & CHECKSUMS_FLAG) != 0 ? ChecksumMode.ON : ChecksumMode.OFF);
-    }
-
-    private static IllegalStateException invalidLength(final File file, final long length) {
-        return new IllegalStateException("Invalid queue meta file of length " + length + ", expected " + LENGTH +
-                ": " + file);
-    }
-
-    private static void write(final FileChannel channel, final QueueLayoutConfig layout) throws IOException {
-        final ByteBuffer buffer = ByteBuffer.allocate(LENGTH).order(ByteOrder.LITTLE_ENDIAN);
-        buffer.putInt(VERSION_OFFSET, VERSION);
-        buffer.putInt(HEADER_REGION_SIZE_OFFSET, layout.headerRegionSize());
-        buffer.putInt(PAYLOAD_REGION_SIZE_OFFSET, layout.payloadRegionSize());
-        buffer.putInt(PAYLOAD_OVERLAP_SIZE_OFFSET, layout.payloadOverlapSize());
-        buffer.putInt(FLAGS_OFFSET, flags(layout));
-        buffer.putLong(MIN_HEADER_FILE_SIZE_OFFSET, layout.minHeaderFileSize());
-        buffer.putLong(MAX_HEADER_FILE_SIZE_OFFSET, layout.maxHeaderFileSize());
-        buffer.putLong(MIN_PAYLOAD_FILE_SIZE_OFFSET, layout.minPayloadFileSize());
-        buffer.putLong(MAX_PAYLOAD_FILE_SIZE_OFFSET, layout.maxPayloadFileSize());
-        //magic last, and only once everything else is durable
-        writeFully(channel, buffer.position(Long.BYTES));
-        channel.force(true);
-        writeFully(channel, buffer.putLong(0, MAGIC).position(0).limit(Long.BYTES));
-        channel.force(true);
-    }
-
-    /**
-     * Rewrites the flags of the given layout to the given channel of an existing meta file, while the caller holds
-     * the open lock exclusively, and forces them to disk: the flags are a 4-byte aligned value written in one piece,
-     * and all other values of the layout are unchanged.
-     *
-     * @param channel the channel of the meta file
-     * @param layout  the layout with the flags to write
-     * @throws IOException if writing fails
-     */
-    static void rewriteFlags(final FileChannel channel, final QueueLayoutConfig layout) throws IOException {
-        rewriteFlags(channel, layout, false);
-    }
-
-    /**
-     * Rewrites the flags of the given layout like {@link #rewriteFlags(FileChannel, QueueLayoutConfig)}, with or
-     * without the repairing flag.
-     *
-     * @param channel   the channel of the meta file
-     * @param layout    the layout with the flags to write
-     * @param repairing true to set the repairing flag
-     * @throws IOException if writing fails
-     */
-    static void rewriteFlags(final FileChannel channel, final QueueLayoutConfig layout, final boolean repairing)
-            throws IOException {
-        final ByteBuffer buffer = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        buffer.putInt(0, flags(layout) | (repairing ? REPAIRING_FLAG : 0));
-        while (buffer.hasRemaining()) {
-            channel.write(buffer, FLAGS_OFFSET + buffer.position());
-        }
-        channel.force(true);
-    }
-
-    /**
-     * Returns whether the compacting flag is set in the given channel of an existing meta file, while the caller
-     * holds the open lock.
-     *
-     * @param channel the channel of the meta file
-     * @return true if the queue is being compacted
-     * @throws IOException if reading fails
-     */
-    static boolean compacting(final FileChannel channel) throws IOException {
-        return (readFlags(channel) & COMPACTING_FLAG) != 0;
-    }
-
-    /**
-     * Returns whether the repairing flag is set in the given channel of an existing meta file, while the caller holds
-     * the open lock.
-     *
-     * @param channel the channel of the meta file
-     * @return true if the queue is being repaired
-     * @throws IOException if reading fails
-     */
-    static boolean repairing(final FileChannel channel) throws IOException {
-        return (readFlags(channel) & REPAIRING_FLAG) != 0;
-    }
-
-    private static int readFlags(final FileChannel channel) throws IOException {
-        final ByteBuffer buffer = ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN);
-        int read;
-        do {
-            read = channel.read(buffer, FLAGS_OFFSET + buffer.position());
-        } while (read >= 0 && buffer.hasRemaining());
-        return buffer.getInt(0);
-    }
-
-    /**
-     * Rewrites the given layout to the given channel of an existing meta file, while the caller holds the open lock
-     * exclusively, with or without the compacting flag, and forces it to disk: the flags and layout values are written
-     * in one piece, the magic number and format version are unchanged.
-     *
-     * @param channel    the channel of the meta file
-     * @param layout     the layout to write
-     * @param compacting true to set the compacting flag
-     * @throws IOException if writing fails
-     */
-    @SuppressWarnings("SameParameterValue")
-    static void rewrite(final FileChannel channel, final QueueLayoutConfig layout, final boolean compacting)
-            throws IOException {
-        final ByteBuffer buffer = ByteBuffer.allocate(LENGTH).order(ByteOrder.LITTLE_ENDIAN);
-        buffer.putInt(FLAGS_OFFSET, flags(layout) | (compacting ? COMPACTING_FLAG : 0));
-        buffer.putInt(HEADER_REGION_SIZE_OFFSET, layout.headerRegionSize());
-        buffer.putInt(PAYLOAD_REGION_SIZE_OFFSET, layout.payloadRegionSize());
-        buffer.putInt(PAYLOAD_OVERLAP_SIZE_OFFSET, layout.payloadOverlapSize());
-        buffer.putLong(MIN_HEADER_FILE_SIZE_OFFSET, layout.minHeaderFileSize());
-        buffer.putLong(MAX_HEADER_FILE_SIZE_OFFSET, layout.maxHeaderFileSize());
-        buffer.putLong(MIN_PAYLOAD_FILE_SIZE_OFFSET, layout.minPayloadFileSize());
-        buffer.putLong(MAX_PAYLOAD_FILE_SIZE_OFFSET, layout.maxPayloadFileSize());
-        writeFully(channel, buffer.position(FLAGS_OFFSET));
-        channel.force(true);
-    }
-
-    private static void writeFully(final FileChannel channel, final ByteBuffer buffer) throws IOException {
-        while (buffer.hasRemaining()) {
-            channel.write(buffer, buffer.position());
-        }
-    }
-
-    private static int flags(final QueueLayoutConfig layout) {
-        return (layout.expandHeaderFile() ? EXPAND_HEADER_FILE_FLAG : 0)
-                | (layout.expandPayloadFiles() ? EXPAND_PAYLOAD_FILES_FLAG : 0)
-                | (layout.rollHeaderFile() ? ROLL_HEADER_FILE_FLAG : 0)
-                | (layout.rollPayloadFiles() ? ROLL_PAYLOAD_FILES_FLAG : 0)
-                | (layout.syncMode() == SyncMode.ON ? SYNC_FLAG : 0)
-                | (layout.checksumMode() == ChecksumMode.ON ? CHECKSUMS_FLAG : 0);
     }
 }

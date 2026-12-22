@@ -48,7 +48,6 @@ final class QueueFiles {
     private static final String READER_LOCK_FILE_SUFFIX = "_read" + LockFile.ENDING;
     private static final String META_FILE_SUFFIX = "_meta" + FILE_ENDING;
     private static final String HEADER_FILE_SUFFIX = "_head" + FILE_ENDING;
-    private static final String ID_POOL_FILE_SUFFIX = "_apid" + FILE_ENDING;
     private static final String SYNC_FILE_SUFFIX = "_sync" + FILE_ENDING;
     private static final String REPAIR_JOURNAL_FILE_SUFFIX = "_jrnl" + FILE_ENDING;
     /** Followed by the appender ID and the file ending */
@@ -61,7 +60,6 @@ final class QueueFiles {
     private final File metaFile;
     private final File headerFile;
     private final File firstRollingHeaderFile;
-    private final File idPoolFile;
     private final File syncFile;
     private final File repairJournalFile;
     //NOTE: lazily filled by plain writes from appender and reader threads; the race is benign: File is immutable with
@@ -80,7 +78,6 @@ final class QueueFiles {
         this.metaFile = new File(queueFile, queueFile.getName() + META_FILE_SUFFIX);
         this.headerFile = new File(queueFile, queueFile.getName() + HEADER_FILE_SUFFIX);
         this.firstRollingHeaderFile = RollingFiles.fileForIndex(headerFile, 0);
-        this.idPoolFile = new File(queueFile, queueFile.getName() + ID_POOL_FILE_SUFFIX);
         this.syncFile = new File(queueFile, queueFile.getName() + SYNC_FILE_SUFFIX);
         this.repairJournalFile = new File(queueFile, queueFile.getName() + REPAIR_JOURNAL_FILE_SUFFIX);
         this.payloadFiles = new File[Headers.MAX_APPENDERS];
@@ -167,10 +164,6 @@ final class QueueFiles {
      */
     public File firstHeaderFile(final boolean rollFiles) {
         return rollFiles ? firstRollingHeaderFile : headerFile;
-    }
-
-    public File idPoolFile() {
-        return idPoolFile;
     }
 
     public File syncFile() {

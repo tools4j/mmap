@@ -161,13 +161,13 @@ class RecoveryScanTest {
     private static Result scan(final File dir, final long fromIndex, final RecoveryScan.DefectHandler handler) {
         final QueueFiles files = new QueueFiles(dir);
         return RecoveryScan.scan(files, QueueLayoutConfigs.applyLayout(QueueConfig.getDefault(),
-                QueueMetaFile.read(files)), fromIndex, handler);
+                QueueMetaFile.readLayout(files)), fromIndex, handler);
     }
 
     private static Result scanFromFirst(final File dir, final RecoveryScan.ScanHandler handler) {
         final QueueFiles files = new QueueFiles(dir);
         return RecoveryScan.scan(files, QueueLayoutConfigs.applyLayout(QueueConfig.getDefault(),
-                QueueMetaFile.read(files)), Index.FIRST, handler);
+                QueueMetaFile.readLayout(files)), Index.FIRST, handler);
     }
 
     private static void noDefect(final long index, final EntryFinding defect) {

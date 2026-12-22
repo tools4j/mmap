@@ -296,13 +296,10 @@ enum QueueRecovery {
                                            final QueueConfig config,
                                            final Describable source,
                                            final ErrorListener errorListener) {
-        if (!files.idPoolFile().isFile()) {
-            return;
-        }
         final int[] released;
-        try (final AppenderIdPool idPool = new AppenderIdPool(files.idPoolFile(), AppenderIdPool.MAX_IDS,
+        try (final QueueMetaFile metaFile = QueueMetaFile.open(files.metaFile(), Headers.MAX_APPENDERS, false,
                 config.lifecycleListener(), errorListener)) {
-            released = idPool.releaseAll();
+            released = metaFile.releaseAllAppenderIds();
         }
         if (released.length > 0) {
             errorListener.onWarning(source, "Released appender IDs " + Arrays.toString(released) + " of queue '" +

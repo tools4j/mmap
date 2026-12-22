@@ -54,7 +54,7 @@ enum Headers {
      */
     public static final int APPENDER_ID_BITS = Byte.SIZE;
     /**
-     * At most 256 appenders, whose IDs can for instance be managed by {@link AppenderIdPool}
+     * At most 256 appenders, whose IDs are kept in the {@linkplain QueueMetaFile queue meta file}
      */
     public static final int MAX_APPENDERS = 1 << APPENDER_ID_BITS;
     /**

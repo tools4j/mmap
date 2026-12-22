@@ -119,15 +119,28 @@ record QueueLayoutConfigImpl(int headerRegionSize,
     }
 
     /**
-     * Returns this layout with the given checksum mode.
+     * Returns a copy of the given stored layout with the given checksum mode.
      *
+     * @param layout       the layout to copy, with sync and checksum modes resolved
      * @param checksumMode {@link ChecksumMode#ON ON} or {@link ChecksumMode#OFF OFF}
-     * @return a layout equal to this one but for the checksum mode
+     * @return a layout equal to the given one but for the checksum mode
      */
-    QueueLayoutConfigImpl withChecksumMode(final ChecksumMode checksumMode) {
-        return new QueueLayoutConfigImpl(headerRegionSize, payloadRegionSize, payloadOverlapSize, minHeaderFileSize,
-                maxHeaderFileSize, minPayloadFileSize, maxPayloadFileSize, expandHeaderFile, expandPayloadFiles,
-                rollHeaderFile, rollPayloadFiles, syncMode, checksumMode);
+    static QueueLayoutConfigImpl copyWithChecksumMode(final QueueLayoutConfig layout,
+                                                      final ChecksumMode checksumMode) {
+        return new QueueLayoutConfigImpl(
+                layout.headerRegionSize(),
+                layout.payloadRegionSize(),
+                layout.payloadOverlapSize(),
+                layout.minHeaderFileSize(),
+                layout.maxHeaderFileSize(),
+                layout.minPayloadFileSize(),
+                layout.maxPayloadFileSize(),
+                layout.expandHeaderFile(),
+                layout.expandPayloadFiles(),
+                layout.rollHeaderFile(),
+                layout.rollPayloadFiles(),
+                layout.syncMode(),
+                checksumMode);
     }
 
     @Override

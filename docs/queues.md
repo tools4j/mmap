@@ -3,6 +3,7 @@ Contents:
 * [Introduction](#introduction)
 * [Quick example](#quick-example)
 * [Concurrent Access](#concurrent-access)
+* [Locks](#locks)
 * [Entry length](#entry-length)
 * [Durability](#durability)
   * [Sync mode](#sync-mode)
@@ -88,21 +89,14 @@ append to the same queue concurrently, and pollers and readers can read the queu
 
 Several processes can open the same queue at the same time, appending and reading concurrently as threads do: each
 process opens its own `Queue` instance on the directory, and entries appended in one process are visible to the readers
-of all others. Creating the queue files is guarded by a file lock, so processes may open a queue concurrently with
-`OpenMode.OPEN_OR_CREATE`, which creates it once (`CREATE` succeeds in one process only, and `RECREATE` fails while
-another queue instance has the queue open for writing, and must only be used while no other process reads it); a reader
-in a process started before the queue exists can open it with `READ_ONLY_LAZY`. Appender IDs come from a pool file
-shared by all processes, with up to 256 appenders at a time; the IDs of a process that crashed stay taken until the
-first writer opens the queue again, when no writer is alive, or until released, see [Queue admin](#queue-admin). Syncing
-is shared as well: the durable index and a failed sync are seen by all processes, see [Durability](#durability). Closing
-a queue closes only the instances of its own process.
-
-The queue directory holds the data files, ending in `.mmq`, and empty lock files, ending in `.lck`, which the
-processes lock to coordinate. Locks of the operating system belong to the process on Linux and macOS, and closing any
-descriptor of a lock file releases all locks of the process on it, so a process using a queue must never open its lock
-files, by whatever means, such as copying them; checking their existence, size or attributes opens none. The data
-files are never locked, and opening them affects no lock, but they change while the queue is used: read and change the
-queue through its API and `QueueAdmin`.
+of all others. Creating the queue files is guarded by a file lock (see [Locks](#locks)), so processes may open a queue
+concurrently with `OpenMode.OPEN_OR_CREATE`, which creates it once (`CREATE` succeeds in one process only, and
+`RECREATE` fails while another queue instance has the queue open for writing, and must only be used while no other
+process reads it); a reader in a process started before the queue exists can open it with `READ_ONLY_LAZY`. Appender IDs
+are kept in the queue's meta file, shared by all processes, with up to 256 appenders at a time; the IDs of a process
+that crashed stay taken until the first writer opens the queue again, when no writer is alive, or until released, see
+[Queue admin](#queue-admin). Syncing is shared as well: the durable index and a failed sync are seen by all processes,
+see [Durability](#durability). Closing a queue closes only the instances of its own process.
 
 Closing a queue also closes the appenders, pollers and readers created through it that are still open, but it does not
 stop the threads using them: closing one while another thread still uses it can crash the JVM, as its memory is
@@ -110,6 +104,27 @@ unmapped. Close the queue only once those threads have finished, with a happens-
 or a volatile flag they set when done; preferably each thread closes its own instances. Before closing any of them,
 the queue warns through its error listener of each one still open that another thread created, so that the warning
 precedes a crash if that thread still uses it (with a synchronous log appender).
+
+## Locks
+The queue directory holds the data files, ending in `.mmq`, and empty lock files, ending in `.lck`, which the
+processes lock to coordinate, with locks of the operating system, released when the process holding them ends, also
+by a crash:
+* the open lock `<name>_open.lck`, held while a queue instance opens or closes for writing, while it opens for reading,
+  and while `QueueAdmin` changes the queue
+* the writer lock `<name>_writ.lck`, held shared by every queue instance open for writing, so that a writer that is
+  alive can be told apart from one that crashed
+* the reader lock `<name>_read.lck`, held by a reader while it tests whether a writer is alive
+* a growth lock per growing file stream, `<name>_head.lck` for the header files and `<name>_data_<id>.lck` for the
+  payload files of each appender ID, held while a file is created, initialised or extended
+
+The open, writer and reader lock files are created with the queue, the growth locks when first needed. [Locks in the
+crash recovery documentation](crash-recovery.md#locks) describes who holds which lock in which mode, and why.
+
+Locks of the operating system belong to the process on Linux and macOS, and closing any descriptor of a lock file
+releases all locks of the process on it, so a process using a queue must never open its lock files, by whatever means,
+such as copying them; checking their existence, size or attributes opens none. The data files are never locked, and
+opening them affects no lock, but they change while the queue is used: read and change the queue through its API and
+`QueueAdmin`.
 
 ## Entry length
 An entry is stored in the payload file of its appender as an 8-byte header, the data length and a checksum of the data

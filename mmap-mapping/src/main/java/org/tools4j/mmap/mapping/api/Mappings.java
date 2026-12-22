@@ -27,6 +27,7 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.config.CoreConfigurations;
 import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.impl.DynamicMappingImpl;
@@ -192,7 +193,9 @@ public enum Mappings {
     /**
      * Creates a fixed mutable mapping over the specified slice of the given file, notifying the given listeners.
      * <p>
-     * A file shorter than the mapped slice is extended with {@link FileInitialiser#ZERO zero bytes}.
+     * A file shorter than the mapped slice is extended with {@link FileInitialiser#ZERO zero bytes}, holding the
+     * lock of its lock file, named like the file with the ending {@code .lck}; for an existing file opened with
+     * {@link OpenMode#READ_WRITE} that is long enough already, which is never extended, no lock file is created.
      *
      * @param file              the file to map
      * @param openMode          the mode to open the file with for reading and writing
@@ -212,6 +215,19 @@ public enum Mappings {
         return fixedMappingImpl(file, openMode, offset, length, lifecycleListener, errorListener);
     }
 
+    /**
+     * Returns the lock file guarding the file of a fixed mapping, or null if none is needed: in read-only mode, and for
+     * an existing file opened for reading and writing that is long enough already, as it is never created, initialised
+     * or extended
+     */
+    private static File lockFile(final File file, final OpenMode openMode, final long fileSize) {
+        if (openMode.accessMode() == AccessMode.READ_ONLY || (openMode == OpenMode.READ_WRITE &&
+                file.length() >= fileSize)) {
+            return null;
+        }
+        return LockFile.fileFor(file);
+    }
+
     private static FixedMappingImpl fixedMappingImpl(final File file,
                                                      final OpenMode openMode,
                                                      final long offset,
@@ -220,8 +236,8 @@ public enum Mappings {
                                                      final ErrorListener errorListener) {
         final long fileSize = length >= 0 ? offset + length : file.length();
         validateFixedMappingLength(offset, fileSize);
-        final FileMapper fileMapper = new FixedSizeFileMapper(file, fileSize, openMode.accessMode(),
-                FileInitialiser.ZERO, lifecycleListener, errorListener);
+        final FileMapper fileMapper = new FixedSizeFileMapper(file, lockFile(file, openMode, fileSize), fileSize,
+                openMode.accessMode(), FileInitialiser.ZERO, lifecycleListener, errorListener);
         return new FixedMappingImpl(fileMapper, offset, (int)(fileSize - offset), true);
     }
 

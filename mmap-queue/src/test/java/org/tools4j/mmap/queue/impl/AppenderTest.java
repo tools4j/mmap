@@ -726,9 +726,9 @@ class AppenderTest {
         final QueueFiles files = new QueueFiles(dir);
         final List<String> expected = new ArrayList<>();
         try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config);
-             final AppenderIdPool idPool = new AppenderIdPool(files.idPoolFile());
+             final QueueMetaFile meta = QueueMetaFileTest.open(files.metaFile());
              final FailingProbeMappings mappings = new FailingProbeMappings(
-                     AppenderMappings.create(files, idPool, config, config.appenderConfig()));
+                     AppenderMappings.create(files, meta, config, config.appenderConfig()));
              final Appender failing = new AppenderImpl("queue", mappings, config, () -> {},
                      (DurabilityImpl) queue.durability(), LifecycleListener.NO_OP);//safe: QueueImpl's durability
              final Appender other = queue.createAppender()) {

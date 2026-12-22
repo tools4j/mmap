@@ -80,14 +80,14 @@ class QueueLocksTest {
         final File dir = createQueue();
         final QueueFiles files = new QueueFiles(dir);
         final List<Object> keys = fileKeys(files.listLockFiles());
-        assertEquals(List.of("queue_apid.lck", "queue_data_0.lck", "queue_head.lck", "queue_open.lck",
-                "queue_read.lck", "queue_sync.lck", "queue_writ.lck"), names(files.listLockFiles()));
+        assertEquals(List.of("queue_data_0.lck", "queue_head.lck", "queue_open.lck", "queue_read.lck",
+                "queue_writ.lck"), names(files.listLockFiles()), "no lock files for the meta and sync files");
         assertArrayEquals(new File[0], QueueAdmin.of(dir).breakLocks(), "none locked");
         assertEquals(List.of("queue_open.lck", "queue_read.lck", "queue_writ.lck"), names(files.listLockFiles()),
                 "lock files guarding file growth created again when needed");
         if (!OS.WINDOWS) {
             //NOTE: on Windows, file keys are paths
-            assertNotEquals(keys.subList(3, 6), fileKeys(files.listLockFiles()), "new files");
+            assertNotEquals(keys.subList(2, 5), fileKeys(files.listLockFiles()), "new files");
         }
         appendEntry(dir);
         assertEquals(2, QueueAdmin.of(dir).size());

@@ -71,23 +71,23 @@ interface AppenderMappings extends Closeable {
      * Factory method for appender mappings.
      *
      * @param queueFiles        the queue files
-     * @param idPool            the ID pool
+     * @param metaFile          the meta file, acquiring and releasing the appender ID
      * @param queueConfig       the queue configuration settings
      * @param appenderConfig    configuration for appender mappings
      * @return a new appender mappings instance
      */
     static AppenderMappings create(final QueueFiles queueFiles,
-                                   final AppenderIdPool idPool,
+                                   final QueueMetaFile metaFile,
                                    final QueueConfig queueConfig,
                                    final AppenderConfig appenderConfig) {
         requireNonNull(queueFiles);
         requireNonNull(queueConfig);
-        requireNonNull(idPool);
+        requireNonNull(metaFile);
         final QueueConfig queueCfg = queueConfig.toImmutableQueueConfig();
         final AppenderConfig appenderCfg = appenderConfig.toImmutableAppenderConfig();
 
         return new AppenderMappings() {
-            final int appenderId = idPool.acquire();
+            final int appenderId = metaFile.acquireAppenderId();
             final MappingConfig headerCfg = headerMappingConfig(queueCfg, appenderCfg);
             final MappingConfig payloadCfg = payloadMappingConfig(queueCfg, appenderCfg);
             //NOTE: checked before the payload mapping is created, which may create the file
@@ -127,7 +127,7 @@ interface AppenderMappings extends Closeable {
                 if (!isClosed()) {
                     header.close();
                     payload.close();
-                    idPool.release(appenderId);
+                    metaFile.releaseAppenderId(appenderId);
                 }
             }
 

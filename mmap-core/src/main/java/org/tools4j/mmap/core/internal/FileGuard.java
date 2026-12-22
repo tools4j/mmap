@@ -54,11 +54,11 @@ import static java.util.Objects.requireNonNull;
  * <p>
  * The registry is a copy-on-write array: finding a guard scans it, and registering or removing one copies it, so each
  * open and close of a lock file costs O(n) for n guards, plus O(n) garbage when the array changes; locking never
- * touches it. A queue has a few guards in a JVM, one per lock file open for writing (header stream, ID pool, sync file
- * and the payload files of its appender IDs), so hundreds of queues cost a few microseconds per file opened, about as
- * much as identifying the file. Thousands of queues in one JVM would want a map with O(log n) access instead, for
- * instance a {@link java.util.concurrent.ConcurrentSkipListMap}, lock free, keyed by device and inode read through the
- * {@code unix:dev,ino} attributes, as the JDK's file key is not comparable.
+ * touches it. A queue has a few guards in a JVM, one per lock file open for writing (the open, writer and reader
+ * locks, the header stream and the payload files of its appender IDs), so hundreds of queues cost a few microseconds
+ * per file opened, about as much as identifying the file. Thousands of queues in one JVM would want a map with
+ * O(log n) access instead, for instance a {@link java.util.concurrent.ConcurrentSkipListMap}, lock free, keyed by
+ * device and inode read through the {@code unix:dev,ino} attributes, as the JDK's file key is not comparable.
  */
 final class FileGuard {
     /** The guards of the lock files with open handles in this JVM, an array replaced on change */

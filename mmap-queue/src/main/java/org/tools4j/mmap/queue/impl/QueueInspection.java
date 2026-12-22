@@ -23,6 +23,7 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.core.concurrent.AtomicIdBitSet;
 import org.tools4j.mmap.core.internal.BootIds;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
@@ -39,6 +40,7 @@ import org.tools4j.mmap.queue.admin.QueueStatus.WriterState;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
+import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 import org.tools4j.mmap.queue.impl.RecoveryScan.ScanControl;
 
@@ -76,16 +78,16 @@ enum QueueInspection {
         try (final QueueOpenLock ignored = QueueOpenLock.lockShared(files.openLockFile());
              final RandomAccessFile metaFile = new RandomAccessFile(files.metaFile(), "r")) {
             final FileChannel channel = metaFile.getChannel();
-            final QueueLayoutConfigImpl layout = QueueMetaFile.read(files.metaFile(), channel, true);
-            if (layout == null) {
+            final QueueMetaFormat format = QueueMetaFile.read(files.metaFile(), channel, true);
+            if (format == null) {
                 throw new IllegalArgumentException("Queue does not exist: " + files.directory().getAbsolutePath());
             }
-            final InterruptedChange interruptedChange = QueueMetaFile.compacting(channel) ?
-                    InterruptedChange.COMPACTION : QueueMetaFile.repairing(channel) ? InterruptedChange.REPAIR :
+            final QueueLayoutConfig layout = format.layout();
+            final InterruptedChange interruptedChange = format.isSet(QueueMetaFlag.COMPACTING) ?
+                    InterruptedChange.COMPACTION : format.isSet(QueueMetaFlag.REPAIRING) ? InterruptedChange.REPAIR :
                     InterruptedChange.NONE;
             final WriterState writerState = QueueRecovery.writerState(files);
-            final int[] appenderIds = AppenderIdPool.acquiredIds(files.idPoolFile(), defaults.lifecycleListener(),
-                    defaults.errorListener());
+            final int[] appenderIds = AtomicIdBitSet.acquiredIds(format.appenderIds(), Headers.MAX_APPENDERS);
             if (interruptedChange != InterruptedChange.NONE) {
                 return new QueueStatus(layout, interruptedChange, writerState, appenderIds, null, Index.NULL, null);
             }
@@ -129,7 +131,7 @@ enum QueueInspection {
      * @throws IllegalStateException    if a change of the queue was interrupted, or mapping fails
      */
     static long size(final QueueFiles files, final QueueConfig defaults) {
-        final QueueLayoutConfigImpl layout = QueueMetaFile.read(files);
+        final QueueLayoutConfig layout = QueueMetaFile.readLayout(files);
         if (layout == null) {
             throw new IllegalArgumentException("Queue does not exist: " + files.directory().getAbsolutePath());
         }
@@ -160,7 +162,7 @@ enum QueueInspection {
         if (fromIndex < 0) {
             throw new IllegalArgumentException("Invalid index " + fromIndex + ", must not be negative");
         }
-        final QueueLayoutConfigImpl layout = QueueMetaFile.read(files);
+        final QueueLayoutConfig layout = QueueMetaFile.readLayout(files);
         if (layout == null) {
             throw new IllegalArgumentException("Queue does not exist: " + files.directory().getAbsolutePath());
         }

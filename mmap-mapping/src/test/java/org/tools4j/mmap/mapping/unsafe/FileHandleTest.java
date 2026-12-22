@@ -84,6 +84,32 @@ class FileHandleTest {
     }
 
     @Test
+    void writableFileWithoutLockFileIsValidatedLikeReadOnlyFile() throws IOException {
+        Files.write(tempDir.resolve("handle.map"), new byte[SIZE]);
+        final List<AccessMode> hooksInvoked = new ArrayList<>();
+        final FileInitialiser initialiser = accessMode -> new PreAccessHook() {
+            @Override
+            public void onOpen(final File file, final FileChannel channel, final long size) {
+                hooksInvoked.add(accessMode);
+            }
+        };
+        path = tempDir.resolve("handle.map");
+        try (final FileHandle handle = new FileHandle(OWNER, AccessMode.READ_WRITE, path.toFile(), null, initialiser,
+                SIZE, ZeroFillMode.WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
+            assertEquals(SIZE, fileSize(handle));
+            assertEquals(List.of(AccessMode.READ_ONLY), hooksInvoked, "validated, not initialised");
+            final IllegalStateException exception = assertThrows(IllegalStateException.class,
+                    () -> handle.extendTo(2L * SIZE));
+            assertTrue(exception.getMessage().startsWith("No lock file to extend file"), exception.getMessage());
+        }
+        assertEquals(SIZE, Files.size(path), "not extended");
+        try (final FileHandle handle = new FileHandle(OWNER, AccessMode.READ_WRITE, path.toFile(), null, initialiser,
+                2L * SIZE, ZeroFillMode.WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
+            assertThrows(IllegalArgumentException.class, handle::channel, "shorter than min size");
+        }
+    }
+
+    @Test
     void lazyExtendsFileWhenOpenedAndExtended() throws IOException {
         try (final FileHandle handle = fileHandle(AccessMode.READ_WRITE, FileInitialiser.LAZY, SIZE)) {
             assertEquals(SIZE, fileSize(handle));

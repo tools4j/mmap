@@ -52,8 +52,6 @@ import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.RandomAccessFile;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -88,14 +86,14 @@ public final class QueueAdminImpl implements QueueAdmin {
     public QueueAdminImpl(final File directory) {
         this.directory = requireNonNull(directory);
         this.files = new QueueFiles(directory);
-        if (QueueMetaFile.read(files, true) == null) {
+        if (QueueMetaFile.readLayout(files, true) == null) {
             throw queueDoesNotExist();
         }
     }
 
     @Override
     public QueueLayoutConfig layout() {
-        final QueueLayoutConfig layout = QueueMetaFile.read(files);
+        final QueueLayoutConfig layout = QueueMetaFile.readLayout(files);
         if (layout == null) {
             throw queueDoesNotExist();
         }
@@ -149,7 +147,7 @@ public final class QueueAdminImpl implements QueueAdmin {
                 return 0;
             }
             final long entries = checksumAllEntries(access.layout);
-            access.writeLayout(access.layout.withChecksumMode(ChecksumMode.ON));
+            access.writeLayout(QueueLayoutConfigImpl.copyWithChecksumMode(access.layout, ChecksumMode.ON));
             return entries;
         }
     }
@@ -158,7 +156,7 @@ public final class QueueAdminImpl implements QueueAdmin {
     public void disableChecksums() {
         try (final ExclusiveAccess access = exclusiveAccess()) {
             if (access.layout.checksumMode() != ChecksumMode.OFF) {
-                access.writeLayout(access.layout.withChecksumMode(ChecksumMode.OFF));
+                access.writeLayout(QueueLayoutConfigImpl.copyWithChecksumMode(access.layout, ChecksumMode.OFF));
             }
         }
     }
@@ -324,17 +322,18 @@ public final class QueueAdminImpl implements QueueAdmin {
 
     /**
      * Completes a compaction whose copy is complete and whose compacting flag is set, also one that was interrupted,
-     * each step being repeatable: deletes the queue files but the meta and ID pool files while the copy is in the
-     * copying directory, then renames it to the copied directory, moves the copied files from there into the queue
-     * directory, named after the queue, and finally rewrites the meta file with the layout of the copy, clearing the
-     * flag. The lock files of the queue are kept, as the open lock is held, and those of the copy deleted with it.
+     * each step being repeatable: deletes the queue files but the meta file while the copy is in the copying
+     * directory, then renames it to the copied directory, moves the copied files from there into the queue directory,
+     * named after the queue, and finally rewrites the meta file with the layout of the copy, clearing the flag, keeping
+     * the appender IDs of the queue. The lock files of the queue are kept, as the open lock is held, and those of the
+     * copy deleted with it.
      */
     private void completeCompaction(final ExclusiveAccess access) {
         final File copying = compactionDirectory(COPYING);
         final File copied = compactionDirectory(COPIED);
         if (copying.isDirectory()) {
             for (final File file : files.listFiles()) {
-                if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile())) {
+                if (!file.equals(files.metaFile())) {
                     delete(file);
                 }
             }
@@ -345,7 +344,7 @@ public final class QueueAdminImpl implements QueueAdmin {
                     "its copy is missing: " + copied);
         }
         final QueueFiles copy = new QueueFiles(copying);
-        final QueueLayoutConfigImpl layout = QueueMetaFile.read(new File(copied, copy.metaFile().getName()),
+        final QueueLayoutConfig layout = QueueMetaFile.readLayout(new File(copied, copy.metaFile().getName()),
                 new File(copied, copy.openLockFile().getName()), false);
         if (layout == null) {
             throw new IllegalStateException("Compaction of queue '" + files.queueName() + "' cannot be completed, " +
@@ -354,7 +353,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         final String copyPrefix = copy.queueName() + "_";
         for (final File file : QueueFiles.listFiles(copied)) {
             final String name = file.getName();
-            if (!name.equals(copy.metaFile().getName()) && !name.equals(copy.idPoolFile().getName())) {
+            if (!name.equals(copy.metaFile().getName())) {
                 assert name.startsWith(copyPrefix) : name;
                 move(file, new File(directory, files.queueName() + "_" + name.substring(copyPrefix.length())));
             }
@@ -455,10 +454,10 @@ public final class QueueAdminImpl implements QueueAdmin {
      * from the last entry, as the payload positions of an appender ID increase with the index.
      */
     private List<File> unusedFiles(final QueueLayoutConfig layout) {
-        final File[][] payloadFiles = new File[AppenderIdPool.MAX_IDS][];
-        final long[] lastPositions = new long[AppenderIdPool.MAX_IDS];
+        final File[][] payloadFiles = new File[Headers.MAX_APPENDERS][];
+        final long[] lastPositions = new long[Headers.MAX_APPENDERS];
         int pending = 0;
-        for (int id = 0; id < AppenderIdPool.MAX_IDS; id++) {
+        for (int id = 0; id < Headers.MAX_APPENDERS; id++) {
             final File file = files.payloadFile(id);
             payloadFiles[id] = layout.rollPayloadFiles() ? RollingFiles.listFiles(file) :
                     file.exists() ? new File[]{file} : new File[0];
@@ -480,7 +479,7 @@ public final class QueueAdminImpl implements QueueAdmin {
             }
         }
         final List<File> unused = new ArrayList<>();
-        for (int id = 0; id < AppenderIdPool.MAX_IDS; id++) {
+        for (int id = 0; id < Headers.MAX_APPENDERS; id++) {
             final long lastFileIndex = lastPositions[id] < 0 ? -1 : lastPositions[id] / layout.maxPayloadFileSize();
             for (final File file : payloadFiles[id]) {
                 if (lastPositions[id] < 0 || layout.rollPayloadFiles() &&
@@ -503,24 +502,24 @@ public final class QueueAdminImpl implements QueueAdmin {
 
     @Override
     public int[] releaseAllAppenderIds() {
-        try (final AppenderIdPool idPool = openIdPool()) {
-            return idPool.releaseAll();
+        try (final QueueMetaFile metaFile = openMetaFile()) {
+            return metaFile.releaseAllAppenderIds();
         }
     }
 
     @Override
     public int[] releaseAppenderIds(final int... ids) {
         for (final int id : ids) {
-            if (id < 0 || id >= AppenderIdPool.MAX_IDS) {
+            if (id < 0 || id >= Headers.MAX_APPENDERS) {
                 throw new IllegalArgumentException("Invalid appender ID " + id + ", not in [0, " +
-                        (AppenderIdPool.MAX_IDS - 1) + "]");
+                        (Headers.MAX_APPENDERS - 1) + "]");
             }
         }
-        try (final AppenderIdPool idPool = openIdPool()) {
+        try (final QueueMetaFile metaFile = openMetaFile()) {
             final int[] released = new int[ids.length];
             int count = 0;
             for (final int id : ids) {
-                if (idPool.release(id)) {
+                if (metaFile.releaseAppenderId(id)) {
                     released[count++] = id;
                 }
             }
@@ -536,11 +535,12 @@ public final class QueueAdminImpl implements QueueAdmin {
         return QueueLocks.breakLocks(files);
     }
 
-    private AppenderIdPool openIdPool() {
+    /** Opens the meta file of the queue for reading and writing, also while it is being compacted or repaired */
+    private QueueMetaFile openMetaFile() {
         if (!files.metaFile().isFile()) {
             throw queueDoesNotExist();
         }
-        return new AppenderIdPool(files.idPoolFile(), AppenderIdPool.MAX_IDS, defaults.lifecycleListener(),
+        return QueueMetaFile.open(files.metaFile(), Headers.MAX_APPENDERS, true, defaults.lifecycleListener(),
                 defaults.errorListener());
     }
 
@@ -565,12 +565,6 @@ public final class QueueAdminImpl implements QueueAdmin {
         return access;
     }
 
-    /** Reads a flag of the meta file from its channel */
-    @FunctionalInterface
-    private interface FlagReader {
-        boolean read(FileChannel channel) throws IOException;
-    }
-
     /**
      * Exclusive access to the queue while open: the open lock held exclusively, so that opening the queue waits, and
      * the writer lock, so that no writer is alive, and so no appender; closing releases both.
@@ -578,8 +572,8 @@ public final class QueueAdminImpl implements QueueAdmin {
     private final class ExclusiveAccess implements AutoCloseable {
         final QueueOpenLock openLock;
         final LockFile writerLock;
-        final RandomAccessFile metaFile;
-        QueueLayoutConfigImpl layout;
+        final QueueMetaFile metaFile;
+        QueueLayoutConfig layout;
         boolean compacting;
         boolean repairing;
 
@@ -596,22 +590,14 @@ public final class QueueAdminImpl implements QueueAdmin {
                 throw t;
             }
             try {
-                this.metaFile = new RandomAccessFile(file, "rw");
-            } catch (final IOException e) {
-                final IllegalStateException failure = new IllegalStateException("Opening queue meta file " + file +
-                        " failed: " + e, e);
-                unlockOnFailure(failure);
-                throw failure;
-            }
-            try {
-                this.layout = readLayout(metaFile.getChannel(), file);
-                this.compacting = readFlag(QueueMetaFile::compacting, file);
-                this.repairing = readFlag(QueueMetaFile::repairing, file);
+                this.metaFile = openMetaFile();
             } catch (final Throwable t) {
-                Closeables.closeOnFailure(metaFile, t);
                 unlockOnFailure(t);
                 throw t;
             }
+            this.layout = metaFile.layout();
+            this.compacting = metaFile.isSet(QueueMetaFlag.COMPACTING);
+            this.repairing = metaFile.isSet(QueueMetaFlag.REPAIRING);
         }
 
         /** Takes the writer lock exclusively, failing if a writer is alive */
@@ -639,27 +625,6 @@ public final class QueueAdminImpl implements QueueAdmin {
             return lock;
         }
 
-        private QueueLayoutConfigImpl readLayout(final FileChannel channel, final File file) {
-            final QueueLayoutConfigImpl stored;
-            try {
-                stored = QueueMetaFile.read(file, channel, true);
-            } catch (final IOException e) {
-                throw new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
-            }
-            if (stored == null) {
-                throw queueDoesNotExist();
-            }
-            return stored;
-        }
-
-        private boolean readFlag(final FlagReader reader, final File file) {
-            try {
-                return reader.read(metaFile.getChannel());
-            } catch (final IOException e) {
-                throw new IllegalStateException("Reading queue meta file " + file + " failed: " + e, e);
-            }
-        }
-
         private void unlockOnFailure(final Throwable failure) {
             Closeables.closeOnFailure(this::unlockWriterLock, failure);
             Closeables.closeOnFailure(openLock, failure);
@@ -676,11 +641,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         }
 
         void writeLayout(final QueueLayoutConfig newLayout) {
-            try {
-                QueueMetaFile.rewriteFlags(metaFile.getChannel(), newLayout);
-            } catch (final IOException e) {
-                throw new IllegalStateException("Writing queue meta file " + files.metaFile() + " failed: " + e, e);
-            }
+            metaFile.writeLayout(newLayout);
         }
 
         /** Rewrites the layout with the compacting flag set, the commit point of a compaction */
@@ -690,7 +651,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         }
 
         /** Rewrites the layout with the compacting flag set, and then clears the flag, completing a compaction */
-        void completeCompacting(final QueueLayoutConfigImpl newLayout) {
+        void completeCompacting(final QueueLayoutConfig newLayout) {
             rewriteCompacting(newLayout);
             writeLayout(newLayout);
             layout = newLayout;
@@ -709,31 +670,25 @@ public final class QueueAdminImpl implements QueueAdmin {
         }
 
         private void rewriteRepairing(final boolean set) {
-            try {
-                QueueMetaFile.rewriteFlags(metaFile.getChannel(), layout, set);
-            } catch (final IOException e) {
-                throw new IllegalStateException("Writing queue meta file " + files.metaFile() + " failed: " + e, e);
+            if (set) {
+                metaFile.writeLayout(layout, QueueMetaFlag.REPAIRING);
+            } else {
+                metaFile.writeLayout(layout);
             }
             repairing = set;
         }
 
         private void rewriteCompacting(final QueueLayoutConfig newLayout) {
-            try {
-                QueueMetaFile.rewrite(metaFile.getChannel(), newLayout, true);
-            } catch (final IOException e) {
-                throw new IllegalStateException("Writing queue meta file " + files.metaFile() + " failed: " + e, e);
-            }
+            metaFile.writeLayout(newLayout, QueueMetaFlag.COMPACTING);
         }
 
         @Override
         public void close() {
             try {
                 metaFile.close();
-            } catch (final IOException e) {
-                final IllegalStateException failure = new IllegalStateException("Closing queue meta file " +
-                        files.metaFile() + " failed: " + e, e);
-                unlockOnFailure(failure);
-                throw failure;
+            } catch (final Throwable t) {
+                unlockOnFailure(t);
+                throw t;
             }
             try {
                 unlockWriterLock();
@@ -776,7 +731,7 @@ public final class QueueAdminImpl implements QueueAdmin {
         final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
         final MappingConfig payloadConfig = payloadMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
                 config.pollerConfig().maxOpenPayloadFiles(), 0, false);
-        final List<M> payloads = new ArrayList<>(Collections.nCopies(AppenderIdPool.MAX_IDS, null));
+        final List<M> payloads = new ArrayList<>(Collections.nCopies(Headers.MAX_APPENDERS, null));
         try (final DynamicMapping header = readHeader(layout)) {
             long index = Index.FIRST;
             long hdr;

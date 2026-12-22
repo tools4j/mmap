@@ -177,9 +177,9 @@ class QueueAdminTest {
     void appenderIdsHeldWithoutWriterDoNotPreventChanges() {
         final File dir = queueDir();
         Queue.open(dir, OpenMode.CREATE, config(ChecksumMode.OFF, true)).close();
-        try (final AppenderIdPool pool = new AppenderIdPool(new QueueFiles(dir).idPoolFile())) {
+        try (final QueueMetaFile meta = QueueMetaFileTest.open(new QueueFiles(dir).metaFile())) {
             //ID of a crashed appender, released by the next first writer
-            assertEquals(0, pool.acquire());
+            assertEquals(0, meta.acquireAppenderId());
             final QueueAdmin admin = QueueAdmin.of(dir);
             admin.enableChecksums();
             assertEquals(1, acquiredIds(dir), "left to the next first writer");
@@ -192,10 +192,10 @@ class QueueAdminTest {
     void releasesGivenAppenderIdsThatAreHeld() {
         final File dir = queueDir();
         Queue.open(dir, OpenMode.CREATE, config(ChecksumMode.OFF, true)).close();
-        try (final AppenderIdPool pool = new AppenderIdPool(new QueueFiles(dir).idPoolFile())) {
+        try (final QueueMetaFile meta = QueueMetaFileTest.open(new QueueFiles(dir).metaFile())) {
             //IDs of crashed appenders
             for (int id = 0; id < 3; id++) {
-                assertEquals(id, pool.acquire());
+                assertEquals(id, meta.acquireAppenderId());
             }
             final QueueAdmin admin = QueueAdmin.of(dir);
             assertThrows(IllegalArgumentException.class, () -> admin.releaseAppenderIds(2, 256));
@@ -467,29 +467,27 @@ class QueueAdminTest {
         final File copied = compactionDir(dir, ".compacted");
         final QueueFiles files = new QueueFiles(dir);
         admin.copyTo(copying, true, newLayout, entry -> true, index -> {});
-        try (final RandomAccessFile meta = new RandomAccessFile(files.metaFile(), "rw")) {
-            QueueMetaFile.rewrite(meta.getChannel(), admin.layout(), true);
-            if (interruption.compareTo(Interruption.FILES_DELETED) >= 0) {
-                for (final File file : files.listFiles()) {
-                    if (!file.equals(files.metaFile()) && !file.equals(files.idPoolFile())) {
-                        Files.delete(file.toPath());
-                    }
+        QueueMetaFileTest.writeLayout(files.metaFile(), admin.layout(), QueueMetaFlag.COMPACTING);
+        if (interruption.compareTo(Interruption.FILES_DELETED) >= 0) {
+            for (final File file : files.listFiles()) {
+                if (!file.equals(files.metaFile())) {
+                    Files.delete(file.toPath());
                 }
-                Files.move(copying.toPath(), copied.toPath());
             }
-            if (interruption.compareTo(Interruption.FILES_PARTLY_MOVED) >= 0) {
-                final File header = new File(copied, "queue.compacting_head_0.mmq");
-                Files.move(header.toPath(), new File(dir, "queue_head_0.mmq").toPath());
-            }
-            if (interruption == Interruption.LAYOUT_WRITTEN) {
-                for (final File file : QueueFiles.listFiles(copied)) {
-                    if (file.getName().contains("_data_")) {
-                        Files.move(file.toPath(), new File(dir, file.getName().replace("queue.compacting_",
-                                "queue_")).toPath());
-                    }
+            Files.move(copying.toPath(), copied.toPath());
+        }
+        if (interruption.compareTo(Interruption.FILES_PARTLY_MOVED) >= 0) {
+            final File header = new File(copied, "queue.compacting_head_0.mmq");
+            Files.move(header.toPath(), new File(dir, "queue_head_0.mmq").toPath());
+        }
+        if (interruption == Interruption.LAYOUT_WRITTEN) {
+            for (final File file : QueueFiles.listFiles(copied)) {
+                if (file.getName().contains("_data_")) {
+                    Files.move(file.toPath(), new File(dir, file.getName().replace("queue.compacting_",
+                            "queue_")).toPath());
                 }
-                QueueMetaFile.rewrite(meta.getChannel(), QueueLayoutConfigImpl.of(newLayout, dir), true);
             }
+            QueueMetaFileTest.writeLayout(files.metaFile(), QueueLayoutConfigImpl.of(newLayout, dir), QueueMetaFlag.COMPACTING);
         }
         final IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> Queue.open(dir, OpenMode.READ_ONLY));
@@ -747,8 +745,8 @@ class QueueAdminTest {
     }
 
     private static int acquiredIds(final File dir) {
-        try (final AppenderIdPool pool = new AppenderIdPool(new QueueFiles(dir).idPoolFile())) {
-            return pool.acquired();
+        try (final QueueMetaFile meta = QueueMetaFileTest.open(new QueueFiles(dir).metaFile())) {
+            return meta.acquiredAppenderIdCount();
         }
     }
 }

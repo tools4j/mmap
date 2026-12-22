@@ -146,19 +146,19 @@ class QueueRecoveryTest {
     @Test
     void firstWriterReleasesAppenderIdsOfWritersEndedWithoutClosing() {
         final File dir = appendEntries(config(RecoveryMode.MANUAL, ChecksumMode.ON));
-        final File idPoolFile = new QueueFiles(dir).idPoolFile();
-        try (final AppenderIdPool idPool = new AppenderIdPool(idPoolFile)) {
-            idPool.acquire();
-            idPool.acquire();
+        final File metaFile = new QueueFiles(dir).metaFile();
+        try (final QueueMetaFile meta = QueueMetaFileTest.open(metaFile)) {
+            meta.acquireAppenderId();
+            meta.acquireAppenderId();
         }
         try (final Queue ignored = open(dir, RecoveryMode.MANUAL);
-             final AppenderIdPool idPool = new AppenderIdPool(idPoolFile)) {
-            assertEquals(0, idPool.acquired());
+             final QueueMetaFile meta = QueueMetaFileTest.open(metaFile)) {
+            assertEquals(0, meta.acquiredAppenderIdCount());
             assertEquals(1, warnings.size(), warnings.toString());
             assertTrue(warnings.get(0).startsWith("Released appender IDs [0, 1] of queue"), warnings.get(0));
-            assertEquals(0, idPool.acquire());
+            assertEquals(0, meta.acquireAppenderId());
             try (final Queue ignoredSecond = open(dir, RecoveryMode.MANUAL)) {
-                assertEquals(1, idPool.acquired(), "not the first writer");
+                assertEquals(1, meta.acquiredAppenderIdCount(), "not the first writer");
             }
         }
     }
@@ -586,7 +586,7 @@ class QueueRecoveryTest {
         final QueueConfig config = config(RecoveryMode.MANUAL, ChecksumMode.ON);
         final File dir = crashedWithInvalidEntries(config);
         final QueueFiles files = new QueueFiles(dir);
-        final QueueConfig layoutConfig = QueueLayoutConfigs.applyLayout(config, QueueMetaFile.read(files));
+        final QueueConfig layoutConfig = QueueLayoutConfigs.applyLayout(config, QueueMetaFile.readLayout(files));
         final IllegalStateException crash = new IllegalStateException("crash");
         assertThrows(IllegalStateException.class, () -> QueueRepair.repair(files, layoutConfig,
                 RepairStrategy.REMOVE_INVALID, () -> {
@@ -775,11 +775,7 @@ class QueueRecoveryTest {
     }
 
     private static void markRepairing(final QueueFiles files) {
-        try (final RandomAccessFile metaFile = new RandomAccessFile(files.metaFile(), "rw")) {
-            QueueMetaFile.rewriteFlags(metaFile.getChannel(), QueueMetaFile.read(files), true);
-        } catch (final IOException e) {
-            throw new IllegalStateException(e);
-        }
+        QueueMetaFileTest.writeLayout(files.metaFile(), QueueMetaFile.readLayout(files), QueueMetaFlag.REPAIRING);
     }
 
     /** Leaves the queue as a writer crashing after the durable index would: its term open */

@@ -37,12 +37,15 @@ import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import org.tools4j.mmap.queue.config.QueueConfig;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -144,15 +147,15 @@ class QueueOpenModeTest {
 
     @ParameterizedTest
     @EnumSource(ReadOnlyOpenMode.class)
-    void readOnlyQueueRejectsAppendersAndDoesNotTouchIdPool(final ReadOnlyOpenMode openMode) {
+    void readOnlyQueueRejectsAppendersAndLeavesMetaFileUnchanged(final ReadOnlyOpenMode openMode) throws IOException {
         final File dir = queueDir();
         Queue.open(dir, OpenMode.CREATE).close();
-        final File idPoolFile = new File(dir, dir.getName() + "_apid.mmq");
-        assertTrue(idPoolFile.delete());
+        final Path metaFile = new QueueFiles(dir).metaFile().toPath();
+        final byte[] meta = Files.readAllBytes(metaFile);
         try (final Queue queue = Queue.open(dir, openMode)) {
             assertThrows(IllegalStateException.class, queue::createAppender);
         }
-        assertFalse(idPoolFile.exists());
+        assertArrayEquals(meta, Files.readAllBytes(metaFile));
     }
 
     private File queueDir() {

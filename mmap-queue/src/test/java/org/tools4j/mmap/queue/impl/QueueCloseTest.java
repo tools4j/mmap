@@ -149,8 +149,8 @@ class QueueCloseTest {
         queue.createAppender();
         queue.createAppender();
         queue.close();
-        try (final AppenderIdPool idPool = new AppenderIdPool(new QueueFiles(dir).idPoolFile())) {
-            assertEquals(0, idPool.acquired());
+        try (final QueueMetaFile meta = QueueMetaFileTest.open(new QueueFiles(dir).metaFile())) {
+            assertEquals(0, meta.acquiredAppenderIdCount());
         }
     }
 

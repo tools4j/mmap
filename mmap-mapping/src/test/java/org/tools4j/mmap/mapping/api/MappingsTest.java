@@ -25,6 +25,7 @@ package org.tools4j.mmap.mapping.api;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.tools4j.mmap.core.internal.LockFile;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -82,6 +83,22 @@ class MappingsTest {
             assertEquals(4, mapping.buffer().getByte(0));
             assertEquals(15, mapping.buffer().getByte(11));
         }
+    }
+
+    @Test
+    void readWriteFixedMappingOfFileLongEnoughCreatesNoLockFile() throws IOException {
+        final File file = Files.write(tempDir.resolve("existing.dat"), new byte[16]).toFile();
+        final File lockFile = LockFile.fileFor(file);
+        try (final FixedMutableMapping mapping = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 8, 8)) {
+            mapping.buffer().putLong(0, VALUE);
+        }
+        assertFalse(lockFile.exists(), "no lock file for a file that is never extended");
+        assertEquals(16, file.length());
+        try (final FixedMutableMapping mapping = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0, 32)) {
+            assertEquals(VALUE, mapping.buffer().getLong(8));
+        }
+        assertTrue(lockFile.exists(), "lock file guarding the extension");
+        assertEquals(32, file.length());
     }
 
     @Test

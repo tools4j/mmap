@@ -57,7 +57,7 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMinHeader
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMinPayloadFileSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPayloadOverlapSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPayloadRegionSize;
-import static org.tools4j.mmap.queue.impl.AppenderIdPool.validateMaxAppenders;
+import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxAppenders;
 import static org.tools4j.mmap.queue.impl.QueueConfigDefaults.QUEUE_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validatePayloadOverlapSize;
 

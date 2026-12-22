@@ -48,7 +48,6 @@ import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -137,12 +136,10 @@ class QueueInspectionTest {
     }
 
     @Test
-    void statusOfInterruptedRepairAndInspectionFailing() throws IOException {
+    void statusOfInterruptedRepairAndInspectionFailing() {
         final File dir = appendEntries(config(SyncMode.ON, ChecksumMode.ON));
         final QueueFiles files = new QueueFiles(dir);
-        try (final RandomAccessFile metaFile = new RandomAccessFile(files.metaFile(), "rw")) {
-            QueueMetaFile.rewriteFlags(metaFile.getChannel(), QueueMetaFile.read(files), true);
-        }
+        QueueMetaFileTest.writeLayout(files.metaFile(), QueueMetaFile.readLayout(files), QueueMetaFlag.REPAIRING);
         final QueueAdmin admin = QueueAdmin.of(dir);
         final QueueStatus status = admin.status();
         assertEquals(InterruptedChange.REPAIR, status.interruptedChange());

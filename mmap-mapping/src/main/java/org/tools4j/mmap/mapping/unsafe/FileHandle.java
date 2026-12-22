@@ -47,8 +47,15 @@ import static org.tools4j.mmap.core.internal.Validations.alreadyClosedException;
 final class FileHandle implements Closeable {
     private final Describable owner;
     private final File file;
-    /** The lock file guarding the file, null in read-only mode */
+    /**
+     * The lock file guarding the file, null in read-only mode, and for a writable file that exists at its min size
+     * already, which is then never created, initialised or extended
+     */
     private final File lockFile;
+    /**
+     * The hook for the access mode, or for read-only access without lock file: a file opened without one is not
+     * initialised, but validated as for a reader
+     */
     private final PreAccessHook preAccessHook;
     private final AccessMode accessMode;
     private final long minFileSize;
@@ -57,7 +64,7 @@ final class FileHandle implements Closeable {
     private final ErrorListener errorListener;
     private final AtomicReference<OpenFile> openFile = new AtomicReference<>();
 
-    /** The open file, and the lock on its lock file, null in read-only mode */
+    /** The open file, and the lock on its lock file, null if there is no lock file */
     private record OpenFile(RandomAccessFile randomAccessFile, FileChannel channel, LockFile lock) {}
 
     private static final OpenFile CLOSED = new OpenFile(null, null, null);
@@ -69,7 +76,9 @@ final class FileHandle implements Closeable {
      * @param accessMode        the access mode of the file mapper
      * @param file              the file
      * @param lockFile          the lock file guarding the file, locked exclusively while the file is initialised or
-     *                          extended, see {@link LockFile#fileFor(File)}; ignored in read-only mode
+     *                          extended, see {@link LockFile#fileFor(File)}; ignored in read-only mode; null for a
+     *                          writable file that exists at its min size already, which is then never created,
+     *                          initialised or extended, but validated like a read-only file
      * @param fileInitialiser   the initialiser providing the hook invoked when the file is opened or extended
      * @param minFileSize       the min size to set for a writable file and to expect for a read-only file, or zero
      *                          for none
@@ -90,8 +99,9 @@ final class FileHandle implements Closeable {
         this.owner = requireNonNull(owner);
         this.file = requireNonNull(file);
         this.accessMode = requireNonNull(accessMode);
-        this.lockFile = accessMode == AccessMode.READ_ONLY ? null : requireNonNull(lockFile);
-        this.preAccessHook = requireNonNull(fileInitialiser.hook(accessMode));
+        this.lockFile = accessMode == AccessMode.READ_ONLY ? null : lockFile;
+        this.preAccessHook = requireNonNull(fileInitialiser.hook(this.lockFile == null ? AccessMode.READ_ONLY :
+                accessMode));
         this.minFileSize = minFileSize;
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.errorListener = requireNonNull(errorListener);
@@ -197,6 +207,10 @@ final class FileHandle implements Closeable {
         if (open == null) {
             throw new IllegalStateException("No file channel to extend file " + file + " to size " + size);
         }
+        if (open.lock == null) {
+            throw new IllegalStateException("No lock file to extend file " + file + " to size " + size +
+                    ", the file was opened without one");
+        }
         try {
             open.lock.lock();
             try {
@@ -259,6 +273,10 @@ final class FileHandle implements Closeable {
             return null;
         }
         if (accessMode != AccessMode.READ_ONLY && !file.exists()) {
+            if (lockFile == null) {
+                throw new IllegalStateException("File does not exist, and cannot be created without a lock file: " +
+                        file);
+            }
             createNewFile();
         }
         final RandomAccessFile raf = tryOpenRandomAccessFile();
@@ -315,7 +333,8 @@ final class FileHandle implements Closeable {
     /** Initialises the opened file, closing it on failure */
     private void initialise(final OpenFile open) {
         try {
-            if (accessMode == AccessMode.READ_ONLY) {
+            if (open.lock == null) {
+                //read-only, or writable without lock file: not initialised, so validated as for a reader
                 validateMinFileSize(open.channel);
                 preAccessHook.onOpen(file, open.channel, minFileSize);
             } else {

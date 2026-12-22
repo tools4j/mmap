@@ -42,8 +42,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.util.UUID;
 
@@ -106,8 +104,8 @@ final class QueueSyncFile implements Closeable {
     }
 
     /**
-     * Creates the sync file zero-filled but for its file ID, replacing the file of an incomplete queue creation, and
-     * syncs it. Allocates a buffer for the file ID, once per queue creation.
+     * Creates the sync file zero-filled but for its file ID, written through a mapping, replacing the file of an
+     * incomplete queue creation, and syncs it.
      *
      * @param file the sync file
      * @throws IOException if creating, identifying or syncing the file fails
@@ -117,10 +115,11 @@ final class QueueSyncFile implements Closeable {
             final FileChannel channel = raf.getChannel();
             raf.setLength(0);
             raf.setLength(LENGTH);
-            final ByteBuffer fileId = ByteBuffer.allocate(Long.BYTES).order(ByteOrder.LITTLE_ENDIAN)
-                    .putLong(0, FileChannels.fileId(channel));
-            while (fileId.hasRemaining()) {
-                channel.write(fileId, FILE_ID_OFFSET + fileId.position());
+            //written through a mapping, which needs no lock file for a file of its length
+            try (final FixedMutableMapping mapping = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0,
+                    LENGTH)) {
+                mapping.buffer().putLong(FILE_ID_OFFSET, FileChannels.fileId(channel));
+                mapping.sync();
             }
             channel.force(true);
         }
