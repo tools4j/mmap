@@ -55,6 +55,7 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
 
     private final File file;
     private final FileHandle fileHandle;
+    private final PreToucher preToucher;
     private volatile long fileSizeCache;
 
     public ReadOnlyFileMapper(final File file, final FileInitialiser fileInitialiser) {
@@ -70,6 +71,8 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
         this.fileHandle = new FileHandle(this, AccessMode.READ_ONLY, file, null, fileInitialiser, 0,
                 ZeroFillMode.WRITE,
                 lifecycleListener, errorListener);
+        this.preToucher = new PreToucher(this, file, false, MappingConfigurations.defaultPreTouchMode(),
+                errorListener);
     }
 
     public ReadOnlyFileMapper(final String fileName, final FileInitialiser fileInitialiser) {
@@ -95,7 +98,11 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
             if (end > fileSizeCache && end > (fileSizeCache = channel.size())) {
                 return NULL_ADDRESS;
             }
-            return FileChannels.map(channel, AccessMode.READ_ONLY.mapMode(), position, length);
+            final long address = FileChannels.map(channel, AccessMode.READ_ONLY.mapMode(), position, length);
+            if (mode == MappingMode.MAP_AND_TOUCH) {
+                preToucher.preTouch(position, length, address);
+            }
+            return address;
         } catch (final IOException e) {
             throw new UncheckedIOException("Failed to map position " + position + " with length " + length +
                     " of file " + file, e);

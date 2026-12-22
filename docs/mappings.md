@@ -112,6 +112,10 @@ try (var mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY, config)) {
 The full example is in
 [MappingIntroTest](../mmap-mapping/src/test/java/org/tools4j/mmap/mapping/api/MappingIntroTest.java).
 
+Mapping ahead also pre-touches the pages of the regions it maps, so that the thread using them later takes no page
+faults: through `madvise` on Linux 5.14 or later with Java 22 or later, also for mappings read only, otherwise by
+touching the pages of writable mappings, see [Pre-touching](jvm-options.md#pre-touching).
+
 ## Region overlap
 Dynamic mappings map the file in regions of the region size, and every region with an overlap beyond its end: the
 region at position `k * regionSize` is mapped with `regionSize + overlapSize` bytes, the overlap being the first bytes

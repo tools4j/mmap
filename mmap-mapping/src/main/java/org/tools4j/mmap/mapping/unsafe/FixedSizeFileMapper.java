@@ -96,7 +96,8 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
         this.file = requireNonNull(file);
         this.fileSize = fileSize;
         this.accessMode = requireNonNull(accessMode);
-        this.preToucher = new PreToucher();
+        this.preToucher = new PreToucher(this, file, accessMode != AccessMode.READ_ONLY,
+                MappingConfigurations.defaultPreTouchMode(), errorListener);
         this.fileHandle = new FileHandle(this, accessMode, file, lockFile, fileInitialiser, fileSize,
                 MappingConfigurations.defaultZeroFillMode(),
                 lifecycleListener, errorListener);
@@ -138,8 +139,7 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
             throw new IllegalStateException("Failed to open file channel for file " + file);
         }
         final long address = FileChannels.map(channel, accessMode.mapMode(), position, length);
-        //touching writes, which a read-only mapping must not
-        if (mode == MappingMode.MAP_AND_TOUCH && accessMode != AccessMode.READ_ONLY) {
+        if (mode == MappingMode.MAP_AND_TOUCH) {
             preToucher.preTouch(position, length, address);
         }
         return address;

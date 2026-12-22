@@ -275,6 +275,13 @@ public enum MappingConfigurations {
     public static final String ZERO_FILL_PROPERTY = "mmap.mapping.zeroFill";
     /** The default zero fill mode, used if the zero fill property is not set. */
     public static final ZeroFillMode ZERO_FILL_DEFAULT = ZeroFillMode.AUTO;
+    /**
+     * Name of the system property selecting how mapping ahead pre-touches the pages of a region, with the name of a
+     * {@link PreTouchMode}: {@code AUTO}, {@code MADVISE} or {@code TOUCH}.
+     */
+    public static final String PRE_TOUCH_PROPERTY = "mmap.mapping.preTouch";
+    /** The default pre-touch mode, used if the pre-touch property is not set. */
+    public static final PreTouchMode PRE_TOUCH_DEFAULT = PreTouchMode.AUTO;
 
     private static final AtomicReference<PropertyInstance> LIFECYCLE_LISTENER_INSTANCE = new AtomicReference<>();
     private static final LifecycleListener LOG_INFO = LifecycleListener.conditional(MappingResources.INTERNAL,
@@ -385,6 +392,17 @@ public enum MappingConfigurations {
      */
     public static ZeroFillMode defaultZeroFillMode() {
         return enumProperty(ZERO_FILL_PROPERTY, ZeroFillMode.class, ZERO_FILL_DEFAULT);
+    }
+
+    /**
+     * Returns how mapping ahead pre-touches the pages of a region, read when a file mapper is created.
+     *
+     * @return the pre-touch mode named by system property {@value #PRE_TOUCH_PROPERTY} if set, and
+     *         {@link #PRE_TOUCH_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a {@link PreTouchMode} constant name
+     */
+    public static PreTouchMode defaultPreTouchMode() {
+        return enumProperty(PRE_TOUCH_PROPERTY, PreTouchMode.class, PRE_TOUCH_DEFAULT);
     }
 
     /**
