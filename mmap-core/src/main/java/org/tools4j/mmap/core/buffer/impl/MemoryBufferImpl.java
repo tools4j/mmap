@@ -245,6 +245,52 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
     }
 
     /**
+     * Returns a fixed buffer over a range of another buffer's memory, read-only if the other buffer is.
+     *
+     * @param buffer the buffer whose memory to share
+     * @param index  the index of the first byte in the other buffer
+     * @param length the number of bytes
+     * @return the buffer
+     */
+    public static MutableMemoryBuffer slice(final MemoryBuffer buffer, final int index, final int length) {
+        final MemoryBufferImpl slice = new MemoryBufferImpl(FIXED);
+        slice.wrapRange(buffer, index, length);
+        return slice;
+    }
+
+    /**
+     * Returns a fixed read-only buffer over a range of another buffer's memory.
+     *
+     * @param buffer the buffer whose memory to share
+     * @param index  the index of the first byte in the other buffer
+     * @param length the number of bytes
+     * @return the buffer
+     */
+    public static MemoryBuffer readOnly(final MemoryBuffer buffer, final int index, final int length) {
+        final MemoryBufferImpl view = new MemoryBufferImpl(FIXED);
+        view.wrapRange(buffer, index, length);
+        view.writeCapacity = 0;
+        view.orderedWriteCapacity = 0;
+        return view;
+    }
+
+    /**
+     * Returns a buffer with a copy of a range of another buffer, of any implementation: direct and aligned to 8 bytes
+     * if the other buffer is direct, else on the heap, backed by a {@code long[]}.
+     *
+     * @param buffer the buffer to copy from
+     * @param index  the index of the first byte in the other buffer
+     * @param length the number of bytes
+     * @return the buffer
+     */
+    public static MutableMemoryBuffer copyOf(final MemoryBuffer buffer, final int index, final int length) {
+        Objects.checkFromIndexSize(index, length, buffer.capacity());
+        final MutableMemoryBuffer copy = buffer.isDirect() ? allocateDirect(length) : allocateHeap(length);
+        copy.putBytes(0, buffer, index, length);
+        return copy;
+    }
+
+    /**
      * Allocates a direct buffer aligned to 8 bytes.
      *
      * @param capacity the capacity in bytes

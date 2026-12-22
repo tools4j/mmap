@@ -10,6 +10,9 @@ Contents:
 Package `org.tools4j.mmap.core.buffer` of `mmap-core`, with `MemoryBuffers` as the entry point:
 * flyweights wrapping direct memory, byte buffers and arrays, and buffers of fixed or expandable capacity, on the heap
   or direct
+* slices sharing a range of another buffer's memory (`slice(..)`), read-only views that writes cannot get through, not
+  even after a cast (`readOnly(..)`), and copies in the same kind of memory, heap or direct, with ordered access
+  (`copyOf(..)`)
 * little endian unless another byte order is given, all accesses bounds checked
 * ordered and atomic accesses (`putLongRelease`, `getLongAcquire`, `compareAndSetLong`, `getAndBitwiseOrLong`, ...) on
   direct memory and on heap memory backed by a `long[]`, as allocated by `MemoryBuffers.allocateHeap(..)`, at naturally
@@ -43,6 +46,12 @@ bytes.putLong(0, 42);
 MemoryBufferFlyweight flyweight = MemoryBuffers.flyweight();
 flyweight.wrap(new byte[16]);
 flyweight.putInt(0, 7);
+
+//a slice shares a range of another buffer's memory, a read-only view can't be written through, not even after a
+//cast, and a copy is new memory of the same kind with ordered access, writable also as a copy of a read-only buffer
+MutableMemoryBuffer record = MemoryBuffers.slice(buffer, 8, 16);
+MemoryBuffer view = MemoryBuffers.readOnly(buffer, 8, 16);
+MutableMemoryBuffer copy = MemoryBuffers.copyOf(view);
 ```
 
 ## Comparison with other buffers
