@@ -58,6 +58,8 @@ import static org.mockito.Mockito.when;
 class RecurringRunnerTest {
     private static final long GENEROUS_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
     private static final long SHORT_TIMEOUT_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
+    /** Leaves a runtime thread descheduled on a small CI runner time for its last step, in the last fifth */
+    private static final long FINISHING_TIMEOUT_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
     private static final Describable SOURCE = sb -> sb.append("RecurringRunnerTest");
 
     private final List<String> errors = new CopyOnWriteArrayList<>();
@@ -115,7 +117,7 @@ class RecurringRunnerTest {
     @Test
     void terminatesOnceFinishingTimedOut() {
         task.pending.set(Integer.MAX_VALUE);
-        final RecurringRunner runner = start(SHORT_TIMEOUT_NANOS, false);
+        final RecurringRunner runner = start(FINISHING_TIMEOUT_NANOS, false);
         startRuntimeThread(runner);
         assertTrue(runner.stop());
         assertTrue(runner.isStopped());
