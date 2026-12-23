@@ -27,6 +27,7 @@ import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.mapping.api.AccessMode;
@@ -101,7 +102,8 @@ public final class QueueImpl implements Queue, Describable {
         final Supplier<QueueConfig> effectiveConfigSupplier = this::effectiveConfig;
         try {
             this.durability = new DurabilityImpl(files, openMode.accessMode(), opened.syncIndex(),
-                    config.durabilityConfig(), effectiveConfigSupplier, lifecycleListener, errorListener);
+                    config.durabilityConfig(), effectiveConfigSupplier, lifecycleListener, errorListener,
+                    NanoClock.SYSTEM);
         } catch (final Throwable t) {
             if (writerLock != null) {
                 Closeables.closeOnFailure(writerLock, t);

@@ -32,11 +32,13 @@ import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.AsyncRuntime.Recurring;
 import org.tools4j.mmap.mapping.impl.RecurringRunner.StoppableRecurring;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -58,8 +61,6 @@ import static org.mockito.Mockito.when;
 class RecurringRunnerTest {
     private static final long GENEROUS_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
     private static final long SHORT_TIMEOUT_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
-    /** Leaves a runtime thread descheduled on a small CI runner time for its last step, in the last fifth */
-    private static final long FINISHING_TIMEOUT_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
     private static final Describable SOURCE = sb -> sb.append("RecurringRunnerTest");
 
     private final List<String> errors = new CopyOnWriteArrayList<>();
@@ -117,9 +118,24 @@ class RecurringRunnerTest {
     @Test
     void terminatesOnceFinishingTimedOut() {
         task.pending.set(Integer.MAX_VALUE);
-        final RecurringRunner runner = start(FINISHING_TIMEOUT_NANOS, false);
-        startRuntimeThread(runner);
-        assertTrue(runner.stop());
+        final long gracefulNanos = SHORT_TIMEOUT_NANOS - SHORT_TIMEOUT_NANOS / 5;
+        final AtomicLong nanos = new AtomicLong();
+        final AtomicLong stopStart = new AtomicLong(-1);
+        final RecurringRunner runner = new RecurringRunnerImpl(runtime, task, SHORT_TIMEOUT_NANOS, false, SOURCE,
+                errorListener, () -> {
+                    final long now = nanos.get();
+                    stopStart.compareAndSet(-1, now);
+                    return now;
+                });
+        //time passes with the executions once stopping started, and stands still once finishing timed out, so that
+        //stopping is independent of how the threads are scheduled
+        startRuntimeThread(runner, () -> {
+            final long start = stopStart.get();
+            if (start >= 0 && nanos.get() - start < gracefulNanos) {
+                nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(1));
+            }
+        });
+        assertTimeoutPreemptively(Duration.ofNanos(GENEROUS_TIMEOUT_NANOS), () -> assertTrue(runner.stop()));
         assertTrue(runner.isStopped());
         assertEquals(1, task.terminations.get());
         assertEquals(List.of("Recurring task did not stop gracefully, stopping it immediately"), errors);
@@ -217,9 +233,15 @@ class RecurringRunnerTest {
 
     /** Executes the registered task on a runtime thread until it stopped, as the runtime would */
     private void startRuntimeThread(final RecurringRunner runner) {
+        startRuntimeThread(runner, () -> {});
+    }
+
+    /** Executes the registered task as above, running the given action before each execution */
+    private void startRuntimeThread(final RecurringRunner runner, final Runnable beforeExecution) {
         final Recurring execution = registered.get();
         runtimeThread = new Thread(() -> {
             while (runtimeRunning.get() && !runner.isStopped()) {
+                beforeExecution.run();
                 execution.execute();
                 Thread.onSpinWait();
             }

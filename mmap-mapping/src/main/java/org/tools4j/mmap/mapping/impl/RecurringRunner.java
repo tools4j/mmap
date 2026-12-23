@@ -25,6 +25,7 @@ package org.tools4j.mmap.mapping.impl;
 
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.AsyncRuntime.Recurring;
 
@@ -74,7 +75,8 @@ public interface RecurringRunner extends Describable {
                                  final boolean abortOnError,
                                  final Describable source,
                                  final ErrorListener errorListener) {
-        return new RecurringRunnerImpl(runtime, task, timeoutNanos, abortOnError, source, errorListener);
+        return new RecurringRunnerImpl(runtime, task, timeoutNanos, abortOnError, source, errorListener,
+                NanoClock.SYSTEM);
     }
 
     /** @return true once the task has stopped and deregistered */

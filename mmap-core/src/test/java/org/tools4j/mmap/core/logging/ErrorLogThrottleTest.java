@@ -29,7 +29,9 @@ import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.logging.ErrorLogThrottle.ErrorLog;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
@@ -173,5 +175,24 @@ class ErrorLogThrottleTest {
         assertThat(ErrorLogThrottle.equalThrowables(a, b)).isTrue();
         assertThat(ErrorLogThrottle.equalThrowables(a, new RuntimeException("x"))).isFalse();
         assertThat(ErrorLogThrottle.equalThrowables(a, null)).isFalse();
+    }
+
+    @Test
+    void zeroIntervalLogsEveryRepetition() {
+        final RuntimeException[] errors = sameErrors(3);
+        final ErrorLogThrottle unthrottled = new ErrorLogThrottle(log, 0);
+
+        unthrottled.error(SOURCE, MESSAGE, errors[0]);
+        unthrottled.error(SOURCE, MESSAGE, errors[1]);
+        unthrottled.error(SOURCE, MESSAGE, errors[2]);
+
+        verify(log).log(SOURCE, MESSAGE, errors[0], 0);
+        verify(log, times(2)).log(SOURCE, MESSAGE, errors[0], 1);
+        verifyNoMoreInteractions(log);
+    }
+
+    @Test
+    void negativeIntervalIsRejected() {
+        assertThrows(IllegalArgumentException.class, () -> new ErrorLogThrottle(log, -1));
     }
 }

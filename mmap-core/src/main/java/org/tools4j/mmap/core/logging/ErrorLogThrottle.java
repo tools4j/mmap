@@ -24,25 +24,32 @@
 package org.tools4j.mmap.core.logging;
 
 import org.tools4j.mmap.core.base.Describable;
+import org.tools4j.mmap.core.base.NanoClock;
 
 import java.util.Arrays;
 import java.util.Objects;
-import java.util.function.LongSupplier;
 
 import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.core.internal.Validations.validateNonNegative;
 
 /**
  * Passes errors to an {@link ErrorLog}, but suppresses repetitions of recently logged errors so that an error
- * occurring on every invocation of a busy loop does not flood the log.
+ * occurring on every invocation of a busy loop does not flood the log; for instance behind an
+ * {@link org.tools4j.mmap.core.base.ErrorListener ErrorListener}, as in {@link LoggingErrorListener}.
  * <p>
- * An error repeats a recent one if it has the same source and message, and a throwable with the same class, message,
- * stack trace and causes. A repeated error is logged again at most once per repeat interval, with the number of
- * repetitions since it was last logged.
+ * An error repeats a recent one if it has the same source (the same instance) and message, and a throwable with the
+ * same class, message, stack trace and causes. A repeated error is logged again at most once per repeat interval,
+ * with the number of repetitions since it was last logged. The throttle remembers a few recent errors; repetitions
+ * of an error it forgets for a new one are logged when it is forgotten.
  * <p>
- * <b>Note:</b> This class is <b>not</b> thread safe.
+ * Allocates a record per error that is not a repetition, which is acceptable as it happens on error paths only.
+ * <p>
+ * <b>Note:</b> This class is <b>not</b> thread safe: use one throttle per thread, for instance through a
+ * {@link ThreadLocal}.
  */
-final class ErrorLogThrottle {
-    public static final long DEFAULT_REPEAT_INTERVAL_MILLIS = 10_000;
+public final class ErrorLogThrottle {
+    /** The default repeat interval, 10 seconds */
+    public static final long DEFAULT_REPEAT_INTERVAL_NANOS = 10_000_000_000L;
     static final int RECENT_ERRORS = 8;
 
     /**
@@ -63,8 +70,8 @@ final class ErrorLogThrottle {
     }
 
     private final ErrorLog log;
-    private final LongSupplier clock;
-    private final long repeatIntervalMillis;
+    private final NanoClock clock;
+    private final long repeatIntervalNanos;
     private final RecentError[] recentErrors = new RecentError[RECENT_ERRORS];
     private int nextIndex;
 
@@ -87,14 +94,41 @@ final class ErrorLogThrottle {
         }
     }
 
+    /**
+     * Creates a throttle with the {@link #DEFAULT_REPEAT_INTERVAL_NANOS default repeat interval}.
+     *
+     * @param log the log of the errors passed through the throttle
+     */
     public ErrorLogThrottle(final ErrorLog log) {
-        this(log, System::currentTimeMillis, DEFAULT_REPEAT_INTERVAL_MILLIS);
+        this(log, DEFAULT_REPEAT_INTERVAL_NANOS);
     }
 
-    public ErrorLogThrottle(final ErrorLog log, final LongSupplier clock, final long repeatIntervalMillis) {
+    /**
+     * Creates a throttle with the given repeat interval.
+     *
+     * @param log                 the log of the errors passed through the throttle
+     * @param repeatIntervalNanos the interval in nanoseconds at which a repeated error is logged again at most, zero to
+     *                            log every repetition
+     * @throws IllegalArgumentException if the repeat interval is negative
+     */
+    public ErrorLogThrottle(final ErrorLog log, final long repeatIntervalNanos) {
+        this(log, NanoClock.SYSTEM, repeatIntervalNanos);
+    }
+
+    /**
+     * Creates a throttle with the given clock and repeat interval.
+     *
+     * @param log                 the log of the errors passed through the throttle
+     * @param clock               the clock measuring the repeat interval
+     * @param repeatIntervalNanos the interval in nanoseconds at which a repeated error is logged again at most, zero to
+     *                            log every repetition
+     * @throws IllegalArgumentException if the repeat interval is negative
+     */
+    public ErrorLogThrottle(final ErrorLog log, final NanoClock clock, final long repeatIntervalNanos) {
+        validateNonNegative("Repeat interval", repeatIntervalNanos);
         this.log = requireNonNull(log);
         this.clock = requireNonNull(clock);
-        this.repeatIntervalMillis = repeatIntervalMillis;
+        this.repeatIntervalNanos = repeatIntervalNanos;
     }
 
     /**
@@ -105,7 +139,7 @@ final class ErrorLogThrottle {
      * @param error   the error
      */
     public void error(final Describable source, final String message, final Throwable error) {
-        final long time = clock.getAsLong();
+        final long time = clock.nanoTime();
         final RecentError recent = find(source, message, error);
         if (recent == null) {
             final RecentError evicted = recentErrors[nextIndex];
@@ -118,7 +152,7 @@ final class ErrorLogThrottle {
             return;
         }
         recent.repetitions++;
-        if (time - recent.loggedTime >= repeatIntervalMillis) {
+        if (time - recent.loggedTime >= repeatIntervalNanos) {
             logRepetitions(recent);
             recent.loggedTime = time;
         }

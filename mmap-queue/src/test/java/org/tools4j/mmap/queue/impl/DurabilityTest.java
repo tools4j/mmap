@@ -28,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.idle.Idler;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
@@ -49,12 +50,14 @@ import org.tools4j.mmap.queue.config.SyncMode;
 import java.io.File;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -62,6 +65,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -581,7 +585,7 @@ class DurabilityTest {
             };
             final DurabilityImpl durability = new DurabilityImpl(new QueueFiles(dir()), AccessMode.READ_WRITE,
                     Index.NULL, DurabilityConfigurator.configure().syncerRuntimeSupplier(runtimeSupplier), config,
-                    LifecycleListener.NO_OP, errorListener);
+                    LifecycleListener.NO_OP, errorListener, NanoClock.SYSTEM);
             try {
                 assertEquals(SyncState.OK, durability.syncState());
                 failing.set(true);
@@ -612,6 +616,24 @@ class DurabilityTest {
                 durability.closer().close();
             }
             awaitStopped(runtimes.get(1));
+        }
+    }
+
+    @Test
+    void syncWaitsAtMostTheMaxWaitOnTheClock() {
+        final AtomicLong nanos = new AtomicLong();
+        final NanoClock minutePerReading = () -> nanos.addAndGet(TimeUnit.MINUTES.toNanos(1));
+        try (final Queue ignored = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST)) {
+            final DurabilityImpl durability = new DurabilityImpl(new QueueFiles(dir()), AccessMode.READ_WRITE,
+                    Index.NULL, DurabilityConfigurator.configure(), () -> SYNCING_ON_REQUEST,
+                    LifecycleListener.NO_OP, ErrorListener.NO_OP, minutePerReading);
+            try {
+                assertTimeoutPreemptively(Duration.ofSeconds(10), () ->
+                        assertEquals(Index.NULL, durability.sync(0, 1, TimeUnit.HOURS), "nothing appended"));
+                assertTrue(nanos.get() >= TimeUnit.HOURS.toNanos(1));
+            } finally {
+                durability.closer().close();
+            }
         }
     }
 

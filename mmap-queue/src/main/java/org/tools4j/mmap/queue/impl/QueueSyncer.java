@@ -26,6 +26,7 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
@@ -41,7 +42,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
-import java.util.function.LongSupplier;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
@@ -112,12 +112,12 @@ final class QueueSyncer implements Closeable, Describable {
      */
     QueueSyncer(final QueueFiles files, final QueueConfig config, final long maxSyncLagNanos,
                 final long maxSyncRoundTimeNanos, final ErrorListener errorListener) {
-        this(files, config, maxSyncLagNanos, maxSyncRoundTimeNanos, errorListener, ROUND_LIMIT, System::nanoTime);
+        this(files, config, maxSyncLagNanos, maxSyncRoundTimeNanos, errorListener, ROUND_LIMIT, NanoClock.SYSTEM);
     }
 
     QueueSyncer(final QueueFiles files, final QueueConfig config, final long maxSyncLagNanos,
                 final long maxSyncRoundTimeNanos, final ErrorListener errorListener, final long roundLimit,
-                final LongSupplier nanoClock) {
+                final NanoClock nanoClock) {
         this.files = requireNonNull(files);
         this.round = new Round(roundLimit);
         this.backlog = new Backlog(this, errorListener, nanoClock, maxSyncLagNanos, maxSyncRoundTimeNanos);
@@ -486,7 +486,7 @@ final class QueueSyncer implements Closeable, Describable {
         private static final long NONE = -1;
         private final Describable source;
         private final ErrorListener errorListener;
-        private final LongSupplier nanoClock;
+        private final NanoClock nanoClock;
         private final long maxSyncLagNanos;
         private final long maxSyncRoundTimeNanos;
         private final StringBuilder warning = new StringBuilder(256);
@@ -504,7 +504,7 @@ final class QueueSyncer implements Closeable, Describable {
 
         Backlog(final Describable source,
                 final ErrorListener errorListener,
-                final LongSupplier nanoClock,
+                final NanoClock nanoClock,
                 final long maxSyncLagNanos,
                 final long maxSyncRoundTimeNanos) {
             this.source = source;
@@ -512,7 +512,7 @@ final class QueueSyncer implements Closeable, Describable {
             this.nanoClock = requireNonNull(nanoClock);
             this.maxSyncLagNanos = maxSyncLagNanos;
             this.maxSyncRoundTimeNanos = maxSyncRoundTimeNanos;
-            final long now = nanoClock.getAsLong();
+            final long now = nanoClock.nanoTime();
             this.fallingBehind = new Alert(now);
             this.laggingBehind = new Alert(now);
             this.stalling = new Alert(now);
@@ -522,7 +522,7 @@ final class QueueSyncer implements Closeable, Describable {
          * Counts a scanned round, starting its time: capped, it updates the busy period, else it ends the busy period
          */
         void roundScanned(final Round scanned) {
-            final long now = nanoClock.getAsLong();
+            final long now = nanoClock.nanoTime();
             roundStartNanos = now;
             final long durable = scanned.firstIndex() - 1;
             final long committed = scanned.lastCommittedIndex();
@@ -561,7 +561,7 @@ final class QueueSyncer implements Closeable, Describable {
             if (maxSyncRoundTimeNanos == 0) {
                 return;
             }
-            final long now = nanoClock.getAsLong();
+            final long now = nanoClock.nanoTime();
             final long roundNanos = now - roundStartNanos;
             if (roundNanos <= maxSyncRoundTimeNanos) {
                 stalling.ended();

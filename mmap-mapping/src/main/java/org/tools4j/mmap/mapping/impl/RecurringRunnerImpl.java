@@ -25,6 +25,7 @@ package org.tools4j.mmap.mapping.impl;
 
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.idle.Idler;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.AsyncRuntime.Recurring;
@@ -48,6 +49,7 @@ final class RecurringRunnerImpl implements RecurringRunner {
     private final boolean abortOnError;
     private final Describable source;
     private final ErrorListener errorListener;
+    private final NanoClock clock;
     /** Registered rather than this, so that execute() is not exposed; allocated once */
     private final Recurring execution = this::execute;
     private final AtomicReference<Phase> phase = new AtomicReference<>(Phase.RUNNING);
@@ -60,13 +62,15 @@ final class RecurringRunnerImpl implements RecurringRunner {
                         final long timeoutNanos,
                         final boolean abortOnError,
                         final Describable source,
-                        final ErrorListener errorListener) {
+                        final ErrorListener errorListener,
+                        final NanoClock clock) {
         this.runtime = requireNonNull(runtime);
         this.task = requireNonNull(task);
         this.timeoutNanos = timeoutNanos;
         this.abortOnError = abortOnError;
         this.source = requireNonNull(source);
         this.errorListener = requireNonNull(errorListener);
+        this.clock = requireNonNull(clock);
         runtime.register(execution);
     }
 
@@ -148,13 +152,13 @@ final class RecurringRunnerImpl implements RecurringRunner {
     }
 
     private boolean stopAndWait() {
-        final long start = System.nanoTime();
+        final long start = clock.nanoTime();
         final long gracefulNanos = timeoutNanos - timeoutNanos / 5;
         final Idler idler = Idler.backoff();
         int idleCount = 0;
         Phase current;
         while ((current = phase.get()) != Phase.STOPPED) {
-            final long elapsed = System.nanoTime() - start;
+            final long elapsed = clock.nanoTime() - start;
             if (current == Phase.STOP_GRACEFULLY && elapsed >= gracefulNanos
                     && phase.compareAndSet(Phase.STOP_GRACEFULLY, Phase.STOP_IMMEDIATELY)) {
                 current = Phase.STOP_IMMEDIATELY;

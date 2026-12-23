@@ -141,6 +141,9 @@ Notable changes per release. Entries are curated from the commits since the prev
   property `mmap.mapping.zeroFill` selects the mode: `AUTO` (the default, allocating if native access is enabled),
   `FALLOCATE` (allocating whenever the JVM allows it, warning when writing zeros instead) or `WRITE` (always writing
   zeros), see [Zero fill](docs/jvm-options.md#zero-fill). A file system without `fallocate` is detected once per file.
+- `ErrorLogThrottle` (`org.tools4j.mmap.core.logging`), which the logging error listener uses to suppress
+  repetitions of recent errors, is public, so that own error listeners can throttle alike, with the repeat interval
+  and the clock measuring it (`NanoClock` in `org.tools4j.mmap.core.base`) as options.
 - `DynamicMapping.moveToExisting(position)` and `moveToExisting(position, length)` move only to regions the file
   already has, returning false instead of creating the file or extending it, for instance to search a file without
   growing it.

@@ -27,6 +27,7 @@ import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.core.internal.SystemProperties;
 import org.tools4j.mmap.core.idle.Idler;
@@ -76,6 +77,7 @@ final class DurabilityImpl implements Durability, Describable {
     private final long closeTimeoutNanos;
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
+    private final NanoClock clock;
     private final AtomicReference<QueueSyncFile> syncFile = new AtomicReference<>();
     /** The requested index, padded on both sides, as appending threads raise it while the syncer reads it */
     private final AtomicLongArray requested = new AtomicLongArray(REQUESTED_INDEX + 1 + PADDING);
@@ -105,6 +107,7 @@ final class DurabilityImpl implements Durability, Describable {
      * @param lifecycleListener the listener of the sync file mappings
      * @param errorListener     the listener notified about errors aborting the sync task, and warned when syncing
      *                          falls or lags behind
+     * @param clock             the clock of the sync interval, of waiting for a sync and of the syncer's warnings
      * @throws RuntimeException if syncing cannot be started
      */
     DurabilityImpl(final QueueFiles files,
@@ -113,7 +116,8 @@ final class DurabilityImpl implements Durability, Describable {
                    final DurabilityConfig durabilityConfig,
                    final Supplier<? extends QueueConfig> config,
                    final LifecycleListener lifecycleListener,
-                   final ErrorListener errorListener) {
+                   final ErrorListener errorListener,
+                   final NanoClock clock) {
         this.files = requireNonNull(files);
         this.accessMode = requireNonNull(accessMode);
         this.syncIntervalNanos = durabilityConfig.syncIntervalNanos();
@@ -124,6 +128,7 @@ final class DurabilityImpl implements Durability, Describable {
         this.config = requireNonNull(config);
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.errorListener = requireNonNull(errorListener);
+        this.clock = requireNonNull(clock);
         this.requested.set(REQUESTED_INDEX, syncIndex);
         if (accessMode == AccessMode.READ_WRITE && (syncIntervalNanos > 0 || syncIndex != Index.NULL)) {
             try {
@@ -227,12 +232,12 @@ final class DurabilityImpl implements Durability, Describable {
         final QueueSyncFile file = requestableSyncFile();
         raiseRequestedIndex(index);
         startIfNotStarted();
-        final long start = System.nanoTime();
+        final long start = clock.nanoTime();
         final long maxWaitNanos = unit.toNanos(maxWait);
         final Idler idler = Idler.backoff();
         int idleCount = 0;
         long durable;
-        while ((durable = file.visibleIndex()) < index && System.nanoTime() - start < maxWaitNanos) {
+        while ((durable = file.visibleIndex()) < index && clock.nanoTime() - start < maxWaitNanos) {
             idleCount = idler.idle(idleCount);
             raiseRequestedIndex(index);
             validateNotClosed();
@@ -497,12 +502,12 @@ final class DurabilityImpl implements Durability, Describable {
             if (capped || requestedIndex() > syncer().durableIndex()) {
                 return true;
             }
-            return syncIntervalNanos > 0 && System.nanoTime() - lastRoundNanos >= syncIntervalNanos;
+            return syncIntervalNanos > 0 && clock.nanoTime() - lastRoundNanos >= syncIntervalNanos;
         }
 
         /** Runs a round, returning 1 if it was capped, so that the next follows right away, and 0 otherwise */
         private int round() {
-            lastRoundNanos = System.nanoTime();
+            lastRoundNanos = clock.nanoTime();
             capped = syncer().sync();
             if (!capped) {
                 lowerRequestBeyondCommitted();
@@ -558,7 +563,7 @@ final class DurabilityImpl implements Durability, Describable {
         private QueueSyncer syncer() {
             if (syncer == null) {
                 syncer = new QueueSyncer(files, config.get(), maxSyncLagNanos, maxSyncRoundTimeNanos,
-                        errorListener);
+                        errorListener, QueueSyncer.ROUND_LIMIT, clock);
             }
             return syncer;
         }
