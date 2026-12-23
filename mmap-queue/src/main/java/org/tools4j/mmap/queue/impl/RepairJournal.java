@@ -178,13 +178,19 @@ final class RepairJournal {
     /**
      * Returns the config of the journal mapping: the system defaults, with one expandable file whose max size holds
      * the slots before the headers and one header per index in the header files, rounded up to a power of two and at
-     * least the region size, no overlap, as slots never cross a region, and a synchronous mapping strategy
+     * least the region size, no overlap, as slots never cross a region, and a synchronous mapping strategy; on
+     * hugetlbfs, regions are at least one huge page, and the file grows by regions
      */
     private static MappingConfig mappingConfig(final QueueFiles files, final QueueConfig queueConfig) {
         final MappingConfig defaults = MappingConfig.getDefault();
+        final long hugePageSize = QueueFiles.hugePageSize(files.directory());
+        final int regionSize = Math.toIntExact(Math.max(defaults.regionSize(), hugePageSize));
+        final long minFileSize = hugePageSize == 0 ? defaults.minFileSize() : 0;
         final long length = Math.max(HEADERS_POSITION + headerFileBytes(files, queueConfig.rollHeaderFile()),
-                Math.max(defaults.regionSize(), defaults.minFileSize()));
+                Math.max(regionSize, minFileSize));
         return MappingConfig.configure()
+                .regionSize(regionSize)
+                .minFileSize(minFileSize)
                 .maxFileSize(Long.highestOneBit(length - 1) << 1)
                 .overlapSize(0)
                 .expandFile(true)

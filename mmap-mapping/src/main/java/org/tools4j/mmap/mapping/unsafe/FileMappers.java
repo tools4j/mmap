@@ -23,11 +23,15 @@
  */
 package org.tools4j.mmap.mapping.unsafe;
 
+import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
+import org.tools4j.mmap.mapping.impl.MappingValidations;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 
 import static java.util.Objects.requireNonNull;
 
@@ -47,6 +51,7 @@ public enum FileMappers {
                 return new ReadOnlyFileMapper(file, config.fileInitialiser(), config.lifecycleListener(),
                         config.errorListener());
             case READ_WRITE:
+                MappingValidations.validateHugePageSizes(config, hugePageSize(file), file);
                 if (config.rollFiles()) {
                     return isAsyncMapping(config)
                             ? ConcurrentRollingFileMapper.forReadWrite(file, accessMode, config)
@@ -61,6 +66,15 @@ public enum FileMappers {
                         config.fileInitialiser(), config.lifecycleListener(), config.errorListener());
             default:
                 throw new IllegalArgumentException("Unsupported access mode: " + accessMode);
+        }
+    }
+
+    /** Returns the huge page size of the file system of the file, 0 unless {@code hugetlbfs} */
+    static long hugePageSize(final File file) {
+        try {
+            return FileStores.hugePageSize(file);
+        } catch (final IOException e) {
+            throw new UncheckedIOException("Determining the file system of file " + file + " failed: " + e, e);
         }
     }
 

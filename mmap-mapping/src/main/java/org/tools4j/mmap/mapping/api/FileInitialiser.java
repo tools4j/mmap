@@ -38,6 +38,10 @@ import org.tools4j.mmap.mapping.impl.StandardFileInitialiser;
  *     <li>{@link #MINUS_ONE}: new space is allocated by writing bytes with all bits set</li>
  * </ul>
  * Existing file content is never overwritten.
+ * <p>
+ * On {@code hugetlbfs}, which has no {@code write(2)} and whose kernel zeroes new pages itself, {@link #ZERO}
+ * allocates the space natively where possible and otherwise only extends the file, {@link #MINUS_ONE} is rejected,
+ * and a custom initialiser must not write through the channel either.
  */
 @FunctionalInterface
 public interface FileInitialiser {
@@ -49,8 +53,8 @@ public interface FileInitialiser {
     FileInitialiser MINUS_ONE = StandardFileInitialiser.MINUS_ONE;
 
     /**
-     * Returns the hook for a file opened with the given access mode, invoked once per file mapper, which uses the
-     * returned hook for its file only; the standard initialisers return the same thread safe hook for all files.
+     * Returns the hook for a file opened with the given access mode, invoked each time a file is opened, the returned
+     * hook used for that file only; the standard initialisers return the same thread safe hook for all files.
      *
      * @param accessMode the access mode the file is opened with
      * @return the hook, {@link PreAccessHook#NO_OP} if the file needs no initialisation or validation

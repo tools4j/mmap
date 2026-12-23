@@ -23,6 +23,9 @@
  */
 package org.tools4j.mmap.mapping.impl;
 
+import org.tools4j.mmap.mapping.config.MappingConfig;
+
+import java.io.File;
 
 import static org.tools4j.mmap.core.internal.PowersOfTwo.isPowerOfTwo;
 import static org.tools4j.mmap.core.internal.Validations.validateGreaterThanZero;
@@ -33,6 +36,42 @@ import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
 public enum MappingValidations {
     ;
+
+    /**
+     * Validates the sizes of a mapping config for a writable file on {@code hugetlbfs}, whose mappings and file
+     * lengths must be multiples of its huge page size.
+     *
+     * @param config       the mapping config of the file
+     * @param hugePageSize the huge page size of the file system of the file, 0 if not on {@code hugetlbfs}, which
+     *                     validates nothing
+     * @param file         the file, or base file of rolling files
+     * @throws IllegalArgumentException if a size is not a multiple of the huge page size
+     */
+    public static void validateHugePageSizes(final MappingConfig config, final long hugePageSize, final File file) {
+        validateHugePageMultiple("Region size", config.regionSize(), hugePageSize, file);
+        validateHugePageMultiple("Overlap size", config.overlapSize(), hugePageSize, file);
+        validateHugePageMultiple("Min file size", config.minFileSize(), hugePageSize, file);
+        validateHugePageMultiple("Max file size", config.maxFileSize(), hugePageSize, file);
+    }
+
+    /**
+     * Validates that a size of a file on {@code hugetlbfs} is a multiple of its huge page size.
+     *
+     * @param name         the name of the size in the message, for instance {@code Region size}
+     * @param size         the size, zero being a multiple
+     * @param hugePageSize the huge page size, 0 if not on {@code hugetlbfs}, which validates nothing
+     * @param file         the file, for the message
+     * @throws IllegalArgumentException if the size is not a multiple of the huge page size
+     */
+    public static void validateHugePageMultiple(final String name,
+                                                final long size,
+                                                final long hugePageSize,
+                                                final File file) {
+        if (hugePageSize > 0 && size % hugePageSize != 0) {
+            throw new IllegalArgumentException(name + " " + size + " is not a multiple of the huge page size " +
+                    hugePageSize + " of hugetlbfs: " + file);
+        }
+    }
 
     public static void validateAddress(final long address) {
         if (address <= NULL_ADDRESS) {

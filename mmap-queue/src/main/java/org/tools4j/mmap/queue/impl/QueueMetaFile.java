@@ -112,10 +112,11 @@ final class QueueMetaFile implements Closeable, Describable {
                               final LifecycleListener lifecycleListener,
                               final ErrorListener errorListener) {
         QueueValidations.validateMaxAppenders(maxAppenderIds);
-        if (file.length() < LENGTH) {
+        final int length = lengthIn(file.getAbsoluteFile().getParentFile());
+        if (file.length() < length) {
             throw invalidOrMissing(file, changing);
         }
-        final FixedMutableMapping mapping = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0, LENGTH,
+        final FixedMutableMapping mapping = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0, length,
                 lifecycleListener, errorListener);
         try {
             return new QueueMetaFile(file, mapping, maxAppenderIds, changing, lifecycleListener);
@@ -364,7 +365,8 @@ final class QueueMetaFile implements Closeable, Describable {
                                     final QueueMetaFormat format,
                                     final boolean changing) {
         final long magic = format.magic();
-        if (magic == QueueMetaFormat.NO_MAGIC && length <= LENGTH) {
+        if (magic == QueueMetaFormat.NO_MAGIC &&
+                (length <= LENGTH || length <= QueueFiles.hugePageSize(file.getAbsoluteFile().getParentFile()))) {
             return false;
         }
         if (magic != QueueMetaFormat.MAGIC) {
@@ -417,6 +419,14 @@ final class QueueMetaFile implements Closeable, Describable {
         } catch (final IllegalStateException e) {
             return e;
         }
+    }
+
+    /**
+     * Returns the length of the meta file of a queue in the given directory: one huge page on hugetlbfs, as its
+     * files and mappings are huge page multiples in length, else {@link QueueMetaFormat#LENGTH}
+     */
+    private static int lengthIn(final File directory) {
+        return Math.toIntExact(Math.max(LENGTH, QueueFiles.hugePageSize(directory)));
     }
 
     private static IllegalArgumentException queueDoesNotExist(final File file) {
@@ -486,14 +496,14 @@ final class QueueMetaFile implements Closeable, Describable {
             }
             default -> throw new IllegalArgumentException("Unsupported open mode: " + openMode);
         }
-        final QueueLayoutConfig layout = QueueLayoutConfigImpl.of(layoutToCreate, file.getParentFile());
+        final File directory = file.getAbsoluteFile().getParentFile();
+        final QueueLayoutConfig layout = QueueLayoutConfigImpl.of(layoutToCreate, directory);
         files.createLockFiles();
         if (layout.syncMode() == SyncMode.ON) {
             QueueSyncFile.create(files.syncFile());
         }
-        create(file, raf, layout);
+        create(file, raf, layout, lengthIn(directory));
         //the names of the queue files, and of the queue directory, durable with the content of the meta file
-        final File directory = file.getAbsoluteFile().getParentFile();
         FileChannels.forceDirectory(directory);
         FileChannels.forceDirectory(directory.getParentFile());
         return layout;
@@ -503,11 +513,13 @@ final class QueueMetaFile implements Closeable, Describable {
      * Creates the meta file with the given layout, replacing the content of an incomplete one, through a mapping, the
      * magic number last and only once everything else is durable; the appender IDs start with none in use.
      */
-    private static void create(final File file, final RandomAccessFile raf, final QueueLayoutConfig layout)
-            throws IOException {
+    private static void create(final File file,
+                               final RandomAccessFile raf,
+                               final QueueLayoutConfig layout,
+                               final int length) throws IOException {
         raf.setLength(0);
-        raf.setLength(LENGTH);
-        try (final FixedMutableMapping mapping = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0, LENGTH)) {
+        raf.setLength(length);
+        try (final FixedMutableMapping mapping = Mappings.fixedMutableMapping(file, OpenMode.READ_WRITE, 0, length)) {
             final QueueMetaFormat format = new QueueMetaFormat(mapping.buffer());
             format.putLayout(layout, 0);
             mapping.sync();
