@@ -221,7 +221,9 @@ public interface Queue extends Closeable {
      * @param config    the queue configuration
      * @return a new queue instance
      * @throws IllegalArgumentException  if the queue cannot be opened as defined by the open mode, for instance if it
-     *                                   must exist but does not, or if the parent directory does not exist
+     *                                   must exist but does not, or if the parent directory does not exist, or if the
+     *                                   directory has no name of its own, as the root of a file system or {@code .}
+     *                                   or {@code ..}
      * @throws IllegalStateException     if the queue was created with an unsupported format version, or if it is to
      *                                   be recreated while another queue instance has it open for writing
      * @throws RecoveryRequiredException if the queue requires recovery after a crash of a writer, which the

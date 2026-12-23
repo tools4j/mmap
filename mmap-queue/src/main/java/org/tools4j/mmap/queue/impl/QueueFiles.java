@@ -32,7 +32,6 @@ import java.nio.channels.FileChannel;
 import java.nio.file.StandardOpenOption;
 import java.util.function.IntFunction;
 
-import static java.util.Objects.requireNonNull;
 
 /**
  * Files used for a queue, named after the queue directory: the data files, ending in {@link #FILE_ENDING}, and the lock
@@ -70,8 +69,20 @@ final class QueueFiles {
     private final IntFunction<File> payloadFileFactory;
     private final IntFunction<File> firstRollingPayloadFileFactory;
 
+    /**
+     * Creates the files of the queue in the given directory, named after it.
+     *
+     * @param queueFile the queue directory
+     * @throws IllegalArgumentException if the directory has no name of its own, as the root of a file system or
+     *                                  {@code .} or {@code ..}
+     */
     public QueueFiles(final File queueFile) {
-        this.queueFile = requireNonNull(queueFile);
+        final String name = queueFile.getName();
+        if (name.isEmpty() || name.equals(".") || name.equals("..")) {
+            throw new IllegalArgumentException("Queue directory has no name of its own: " +
+                    queueFile.getAbsolutePath());
+        }
+        this.queueFile = queueFile;
         this.openLockFile = new File(queueFile, queueFile.getName() + OPEN_LOCK_FILE_SUFFIX);
         this.writerLockFile = new File(queueFile, queueFile.getName() + WRITER_LOCK_FILE_SUFFIX);
         this.readerLockFile = new File(queueFile, queueFile.getName() + READER_LOCK_FILE_SUFFIX);

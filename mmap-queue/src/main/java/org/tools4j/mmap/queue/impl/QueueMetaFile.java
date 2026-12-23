@@ -495,9 +495,7 @@ final class QueueMetaFile implements Closeable, Describable {
         //the names of the queue files, and of the queue directory, durable with the content of the meta file
         final File directory = file.getAbsoluteFile().getParentFile();
         FileChannels.forceDirectory(directory);
-        if (directory.getParentFile() != null) {
-            FileChannels.forceDirectory(directory.getParentFile());
-        }
+        FileChannels.forceDirectory(directory.getParentFile());
         return layout;
     }
 

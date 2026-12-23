@@ -37,6 +37,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -46,6 +47,21 @@ class QueueFilesTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void directoryWithoutNameOfItsOwnIsRejected() {
+        for (final File dir : new File[] {File.listRoots()[0], new File("."), new File("././"), new File("a/..")}) {
+            assertThrows(IllegalArgumentException.class, () -> new QueueFiles(dir), dir.getPath());
+        }
+    }
+
+    @Test
+    void filesAreNamedAfterTheDirectory() {
+        final QueueFiles files = new QueueFiles(tempDir.resolve("orders").toFile());
+        assertEquals("orders", files.queueName());
+        assertEquals("orders_meta.mmq", files.metaFile().getName());
+        assertEquals("orders_data_3.mmq", files.payloadFile(3).getName());
+    }
 
     @Test
     void deleteAllButMetaFileKeepsMetaFileLockFilesAndNonQueueFiles() throws IOException {
