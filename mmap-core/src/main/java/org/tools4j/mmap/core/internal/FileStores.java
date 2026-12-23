@@ -25,6 +25,7 @@ package org.tools4j.mmap.core.internal;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.FileStore;
 import java.nio.file.Files;
 
 /**
@@ -34,6 +35,8 @@ import java.nio.file.Files;
  */
 public enum FileStores {
     ;
+    /** The type of the file system of huge pages on Linux */
+    public static final String HUGETLBFS = "hugetlbfs";
 
     /**
      * Returns the type of the file system of the given file or directory.
@@ -47,6 +50,21 @@ public enum FileStores {
     }
 
     /**
+     * Returns the size of the huge pages of the file system of the given file or directory if it is {@code hugetlbfs},
+     * and 0 otherwise. A file that does not exist yet is looked up through its parent directory.
+     *
+     * @param file a file or directory, or a file not created yet in an existing directory
+     * @return the huge page size in bytes, for instance 2097152, or 0 if the file system is not {@code hugetlbfs}
+     * @throws IOException if neither the file nor its parent directory exists, or the file system cannot be determined
+     */
+    public static long hugePageSize(final File file) throws IOException {
+        final File absolute = file.getAbsoluteFile();
+        final File existing = absolute.exists() ? absolute : absolute.getParentFile();//a root always exists
+        final FileStore store = Files.getFileStore(existing.toPath());
+        return HUGETLBFS.equals(store.type()) ? store.getBlockSize() : 0;
+    }
+
+    /**
      * Returns whether the file system type is one in memory: {@code tmpfs}, {@code ramfs} or {@code hugetlbfs}.
      *
      * @param type the file system type
@@ -54,7 +72,7 @@ public enum FileStores {
      */
     public static boolean isInMemory(final String type) {
         return switch (type) {
-            case "tmpfs", "ramfs", "hugetlbfs" -> true;
+            case "tmpfs", "ramfs", HUGETLBFS -> true;
             default -> false;
         };
     }

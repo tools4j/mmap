@@ -96,13 +96,14 @@ record QueueLayoutConfigImpl(int headerRegionSize,
      *
      * @param config    the layout configuration of the queue to create
      * @param directory the directory of the queue, an existing directory, whose file system resolves
-     *                  {@link SyncMode#AUTO AUTO}
+     *                  {@link SyncMode#AUTO AUTO} and may limit the layout, as {@code hugetlbfs} does
      * @return the layout to store
      * @throws UncheckedIOException if the file system of the directory cannot be determined
+     * @throws IllegalArgumentException if the layout is not supported on {@code hugetlbfs}
      */
     static QueueLayoutConfigImpl of(final QueueLayoutConfig config, final File directory) {
         final SyncMode syncMode = config.syncMode().resolve(directory);
-        return new QueueLayoutConfigImpl(
+        final QueueLayoutConfigImpl layout = new QueueLayoutConfigImpl(
                 config.headerRegionSize(),
                 config.payloadRegionSize(),
                 config.payloadOverlapSize(),
@@ -116,6 +117,8 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                 config.rollPayloadFiles(),
                 syncMode,
                 config.checksumMode().resolve(syncMode));
+        QueueValidations.validateHugePageLayout(layout, directory, QueueFiles.hugePageSize(directory));
+        return layout;
     }
 
     /**

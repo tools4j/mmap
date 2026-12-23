@@ -30,7 +30,6 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
-import org.tools4j.mmap.mapping.api.PreAccessHook;
 import org.tools4j.mmap.mapping.config.ZeroFillMode;
 
 import java.io.File;
@@ -52,22 +51,19 @@ final class FileHandle implements Closeable {
      * already, which is then never created, initialised or extended
      */
     private final File lockFile;
-    /**
-     * The hook for the access mode, or for read-only access without lock file: a file opened without one is not
-     * initialised, but validated as for a reader
-     */
-    private final PreAccessHook preAccessHook;
     private final AccessMode accessMode;
-    private final long minFileSize;
-    private final ZeroFillAllocator zeroFillAllocator;
+    private final FileProvisioning provisioning;
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
     private final AtomicReference<OpenFile> openFile = new AtomicReference<>();
 
-    /** The open file, and the lock on its lock file, null if there is no lock file */
-    private record OpenFile(RandomAccessFile randomAccessFile, FileChannel channel, LockFile lock) {}
+    /** The open file, the lock on its lock file, null if there is no lock file, and the provisioner of its space */
+    private record OpenFile(RandomAccessFile randomAccessFile,
+                            FileChannel channel,
+                            LockFile lock,
+                            FileProvisioner provisioner) {}
 
-    private static final OpenFile CLOSED = new OpenFile(null, null, null);
+    private static final OpenFile CLOSED = new OpenFile(null, null, null, null);
 
     /**
      * Constructor for the handle of the file of a file mapper, opening the file on first use.
@@ -100,13 +96,9 @@ final class FileHandle implements Closeable {
         this.file = requireNonNull(file);
         this.accessMode = requireNonNull(accessMode);
         this.lockFile = accessMode == AccessMode.READ_ONLY ? null : lockFile;
-        this.preAccessHook = requireNonNull(fileInitialiser.hook(this.lockFile == null ? AccessMode.READ_ONLY :
-                accessMode));
-        this.minFileSize = minFileSize;
+        this.provisioning = new FileProvisioning(owner, fileInitialiser, minFileSize, zeroFillMode, errorListener);
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.errorListener = requireNonNull(errorListener);
-        this.zeroFillAllocator = new ZeroFillAllocator(owner, accessMode, file, fileInitialiser, zeroFillMode,
-                errorListener);
     }
 
     /**
@@ -218,37 +210,13 @@ final class FileHandle implements Closeable {
                 if (currentSize >= size) {
                     return currentSize;
                 }
-                fillNewSpace(open, currentSize, size, false);
-                ensureSize(open.randomAccessFile, size);
+                open.provisioner.extend(open.lock, open.randomAccessFile, currentSize, size);
                 return size;
             } finally {
                 open.lock.unlock();
             }
         } catch (final IOException e) {
             throw new UncheckedIOException("Failed to extend file " + file + " to size " + size, e);
-        }
-    }
-
-    /**
-     * Fills the new space of the writable file through the hook, unless the zero fill allocator allocates it natively
-     * instead; invoked while holding the exclusive lock.
-     */
-    private void fillNewSpace(final OpenFile open, final long currentSize, final long size, final boolean opening)
-            throws IOException {
-        if (zeroFillAllocator.allocate(open.lock, open.channel, currentSize, size)) {
-            return;
-        }
-        if (opening) {
-            preAccessHook.onOpen(file, open.channel, size);
-        } else {
-            preAccessHook.onExtend(file, open.channel, size);
-        }
-    }
-
-    /** Extends the file without writing if the initialiser left it shorter than the size, never truncating it */
-    private static void ensureSize(final RandomAccessFile raf, final long size) throws IOException {
-        if (raf.length() < size) {
-            raf.setLength(size);
         }
     }
 
@@ -272,6 +240,8 @@ final class FileHandle implements Closeable {
         if (accessMode == AccessMode.READ_ONLY && file.length() == 0L) {
             return null;
         }
+        final FileProvisioner provisioner = provisioning.forFile(file, lockFile == null ? AccessMode.READ_ONLY :
+                accessMode);
         if (accessMode != AccessMode.READ_ONLY && !file.exists()) {
             if (lockFile == null) {
                 throw new IllegalStateException("File does not exist, and cannot be created without a lock file: " +
@@ -283,7 +253,7 @@ final class FileHandle implements Closeable {
         if (raf == null) {
             return null;
         }
-        final OpenFile open = new OpenFile(raf, raf.getChannel(), openLock(raf));
+        final OpenFile open = new OpenFile(raf, raf.getChannel(), openLock(raf), provisioner);
         initialise(open);
         return publish(open);
     }
@@ -334,14 +304,11 @@ final class FileHandle implements Closeable {
     private void initialise(final OpenFile open) {
         try {
             if (open.lock == null) {
-                //read-only, or writable without lock file: not initialised, so validated as for a reader
-                validateMinFileSize(open.channel);
-                preAccessHook.onOpen(file, open.channel, minFileSize);
+                open.provisioner.open(null, open.randomAccessFile);
             } else {
                 open.lock.lock();
                 try {
-                    fillNewSpace(open, open.channel.size(), minFileSize, true);
-                    ensureSize(open.randomAccessFile, minFileSize);
+                    open.provisioner.open(open.lock, open.randomAccessFile);
                 } finally {
                     open.lock.unlock();
                 }
@@ -354,14 +321,6 @@ final class FileHandle implements Closeable {
             throw e;
         }
         assert open.channel.isOpen() : "channel must be open";
-    }
-
-    private void validateMinFileSize(final FileChannel channel) throws IOException {
-        final long size = channel.size();
-        if (size < minFileSize) {
-            throw new IllegalArgumentException("Invalid file, expected file of size at least " + minFileSize +
-                    " but found only " + size + ": " + file);
-        }
     }
 
     /**

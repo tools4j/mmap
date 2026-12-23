@@ -23,11 +23,13 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.impl.RollingFiles;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.StandardOpenOption;
 import java.util.function.IntFunction;
@@ -226,6 +228,22 @@ final class QueueFiles {
      */
     public File[] listFiles() {
         return listFiles(queueFile);
+    }
+
+    /**
+     * Returns the huge page size of the file system of the given queue directory if it is {@code hugetlbfs}.
+     *
+     * @param directory an existing queue directory
+     * @return the huge page size, or 0 if the file system is not {@code hugetlbfs}
+     * @throws UncheckedIOException if the file system of the directory cannot be determined
+     */
+    public static long hugePageSize(final File directory) {
+        try {
+            return FileStores.hugePageSize(directory);
+        } catch (final IOException e) {
+            throw new UncheckedIOException("Determining the file system of queue directory " + directory +
+                    " failed: " + e, e);
+        }
     }
 
     /**
