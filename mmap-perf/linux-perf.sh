@@ -32,7 +32,8 @@ Usage:
       an archive of both to the output directory (default mmap-perf/results/linux-perf/<timestamp>); given an
       earlier output directory, it skips what is done there
   $0 summary <dir>
-      writes summary.md of an earlier run anew and prints it
+      writes summary.md of an earlier run anew, also of an interrupted one, prints it, and packs the directory
+      into <dir>.tar.gz
   $0 -h | --help
       prints this help
 
@@ -429,6 +430,12 @@ run() {
     done
     echo "$(date +%T) done"
     summary "$out" "$items"
+    archive "$out"
+}
+
+# packs the output directory into one file to send, next to it
+archive() {
+    local out=$1
     tar -czf "$out.tar.gz" -C "$(dirname "$out")" "$(basename "$out")"
     echo
     echo "Summary: $out/summary.md"
@@ -514,6 +521,7 @@ case "${1:-}" in
         QUICK=""
         summary "$(cd "$2" && pwd)"
         cat "$2/summary.md"
+        archive "$(cd "$2" && pwd)"
         ;;
     -h | --help) usage ;;
     *) usage >&2; exit 1 ;;
