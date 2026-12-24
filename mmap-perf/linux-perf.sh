@@ -63,7 +63,8 @@ Environment (defaults in brackets):
   THP_ADVISE_DIR  tmpfs effectively mounted huge=advise, 5 GB free [/mnt/mmap-thp-advise]
   THP_ALWAYS_DIR  tmpfs effectively mounted huge=always, 5 GB free [/mnt/mmap-thp-always]
   HUGETLBFS_DIR   hugetlbfs with 2 MB pages, 1600 of them free [/mnt/mmap-huge]
-  PIN             CPUs for mmap-perf's --pin, empty for none; needs 6 CPUs [2-]
+  PIN             CPUs for mmap-perf's --pin, empty for none; needs 6 CPUs, whole cores with simultaneous
+                  multithreading off, which linux-perf-setup.sh does [2-]
   RUNS            runs per perf-baseline.sh scenario and of chronicle [5, 2 with --quick]
 
 The /mnt directories are mounted by linux-perf-setup.sh, which needs root; without them, the runs needing them are
@@ -331,6 +332,7 @@ system_info() {
     echo "thp:       enabled $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo n/a)," \
          "shmem_enabled $(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null || echo n/a)"
     echo "java:      $("$(java_cmd)" -version 2>&1 | tail -1)"
+    echo "smt:       $(cat /sys/devices/system/cpu/smt/control 2>/dev/null || echo n/a)"
     echo "runs:      $RUNS per scenario, PIN: ${PIN:-none}"
     local location
     for location in disk shm advise always hugetlbfs; do
@@ -351,6 +353,10 @@ check_prerequisites() {
     command -v "$java" > /dev/null || { echo "No java: set JAVA_HOME" >&2; exit 1; }
     version="$("$java" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.specification.version = //p')"
     [[ "${version%%.*}" -ge 25 ]] || { echo "Java 25 or later needed, $java is $version: set JAVA_HOME" >&2; exit 1; }
+    if [[ "$(cat /sys/devices/system/cpu/smt/active 2>/dev/null || echo 0)" == 1 ]]; then
+        echo "Warning: simultaneous multithreading is on, pinned threads may share a core:" \
+             "$SETUP_HINT, or turn it off yourself"
+    fi
     if [[ -n "$PIN" && "$(nproc)" -lt 6 ]]; then
         echo "Warning: only $(nproc) CPUs, running without pinning"
         PIN=""

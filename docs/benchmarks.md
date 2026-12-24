@@ -135,7 +135,7 @@ advice, pre-touching, prefilling), the cost of syncing and checksums, the latenc
 checksums; the JMH matrix and mmap against Chronicle Queue only when named. It writes the results, a `summary.md`
 comparing the runs, and an archive of both to `mmap-perf/results/linux-perf/<timestamp>`:
 ```
-sudo mmap-perf/linux-perf-setup.sh setup        # huge pages and the tmpfs mounts, needs root
+sudo mmap-perf/linux-perf-setup.sh setup        # huge pages, the tmpfs mounts and SMT off, needs root
 mmap-perf/linux-perf.sh run                     # about 2.5 hours, --quick about half
 mmap-perf/linux-perf.sh run --dry-run           # only prints what would run, and the estimated time
 sudo mmap-perf/linux-perf-setup.sh teardown
