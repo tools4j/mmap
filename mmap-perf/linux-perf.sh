@@ -42,8 +42,9 @@ Topics:
   check          etc/linux-checks/HugePageCheck.java: the kernel's behaviour on this machine (3 min)
   hugepages      perf-baseline.sh runs on disk (pre-touch through madvise and by touching), /dev/shm, tmpfs with
                  huge=advise (huge page advice AUTO and OFF, with and without prefill), huge=always and hugetlbfs
-                 (9 runs of 8 min), with the CPU per thread from pidstat if installed (package sysstat) and the
-                 huge page, page fault and compaction counters of /proc/vmstat per run
+                 (9 runs of 8 min), with the CPU per thread from pidstat if installed (package sysstat), the
+                 huge page, page fault and compaction counters of /proc/vmstat and the shmem folios per size
+                 per run, and the page faults per thread of the perf JVMs
   sync-cost      perf-baseline.sh runs on disk syncing at 1 and 10 ms intervals, and with checksums on and off,
                  compared with the run on disk of hugepages, which runs too if not done (4 runs of 8 min)
   sync-latency   bin/mmap-perf-sync, the latency of durable messages (15 min), SyncLatencyPerf (3 min), and
@@ -274,12 +275,17 @@ run_item() {
             pidstat -t -u -C java 10 > "$dir/pidstat.txt" 2>&1 &
             pidstat=$!
         fi
-        local status=0
+        local status=0 sampler
+        fault_sampler "$dir/faults" &
+        sampler=$!
         vmstat_counters > "$dir/vmstat-before.txt"
         RUNS="$RUNS" QUEUE_DIR="$target" JAVA_OPTS="$java_opts" PERF_OPTS="$(pin_opts) $perf_opts" \
             "$PERF/perf-baseline.sh" run "$dir/results" > "$dir/console.log" 2>&1 || status=$?
         vmstat_counters > "$dir/vmstat-after.txt"
         vmstat_delta "$dir/vmstat-before.txt" "$dir/vmstat-after.txt" > "$dir/vmstat.txt"
+        kill "$sampler" 2>/dev/null || true
+        wait "$sampler" 2>/dev/null || true
+        thread_fault_totals "$dir/faults" > "$dir/faults.txt"
         if [[ -n "$pidstat" ]]; then kill "$pidstat" 2>/dev/null || true; fi
         return "$status"
     fi
@@ -318,12 +324,60 @@ vmstat_counters() {
     for counter in $VMSTAT_COUNTERS; do
         awk -v c="$counter" '$1 == c { v = $2 } END { print c, (v == "" ? "-" : v) }' /proc/vmstat
     done
+    shmem_folio_counters
+}
+
+# the shmem folios allocated and fallen back per size, as tmpfs may allocate folios smaller than huge pages
+shmem_folio_counters() {
+    local size_dir
+    for size_dir in $(ls -d /sys/kernel/mm/transparent_hugepage/hugepages-*kB 2>/dev/null | sort -t- -k2 -n); do
+        local size=${size_dir##*hugepages-} counter
+        for counter in shmem_alloc shmem_fallback; do
+            if [[ -r "$size_dir/stats/$counter" ]]; then
+                echo "${counter}_$size $(cat "$size_dir/stats/$counter")"
+            fi
+        done
+    done
 }
 
 # the counters of a run, as the differences between two snapshots, system-wide
 vmstat_delta() {
     awk 'NR == FNR { before[$1] = $2; next }
          { print $1, (before[$1] == "-" || $2 == "-") ? "-" : $2 - before[$1] }' "$1" "$2"
+}
+
+# samples the page faults of each thread of the perf JVMs every second into <dir>/<pid>, keeping the highest
+# counts per thread, as the counts vanish with the thread
+fault_sampler() {
+    local dir=$1 pid
+    mkdir -p "$dir"
+    while true; do
+        for pid in $(pgrep -f mmap-perf.jar || true); do
+            local file="$dir/$pid"
+            { cat "$file" 2>/dev/null || true; thread_faults "$pid"; } |
+                awk '$2 >= minflt[$1] { minflt[$1] = $2; majflt[$1] = $3; name[$1] = $4 }
+                     END { for (tid in minflt) print tid, minflt[tid], majflt[tid], name[tid] }' \
+                > "$file.tmp" && mv "$file.tmp" "$file" || true
+        done
+        sleep 1
+    done
+}
+
+# the threads of a process: tid, minor and major page faults, name (spaces as _)
+thread_faults() {
+    cat /proc/"$1"/task/*/stat 2>/dev/null |
+        awk '{ from = index($0, "("); to = length($0); while (substr($0, to, 1) != ")") to--
+               name = substr($0, from + 1, to - from - 1); gsub(/ /, "_", name)
+               split(substr($0, to + 2), field, " "); print $1, field[8], field[10], name }' || true
+}
+
+# the page faults per thread name over all processes sampled, most minor faults first: minflt majflt name
+thread_fault_totals() {
+    local file
+    for file in "$1"/*; do
+        if [[ -f "$file" && "$file" != *.tmp ]]; then cat "$file"; fi
+    done | awk '{ minflt[$4] += $2; majflt[$4] += $3 }
+        END { for (name in minflt) print minflt[name], majflt[name], name }' | sort -k1,1nr || true
 }
 
 jmh() {
@@ -539,6 +593,33 @@ vmstat_table() {
         done
         echo
     done
+    if [[ "$header" == 1 ]]; then
+        echo '```'
+        printf '\nShmem folios allocated and fallen back per size, nonzero only.\n\n```\n'
+        for item in $items; do
+            [[ -e "$out/$item/vmstat.txt" ]] || continue
+            printf '%-24s %s\n' "$item" "$(awk '/^shmem_/ && $2 != "-" && $2 != 0 {
+                sub(/^shmem_/, "", $1); printf "%s%s=%s", sep, $1, $2; sep = " " }' "$out/$item/vmstat.txt")"
+        done
+        echo '```'
+    fi
+}
+
+# the threads with the most page faults per queue run
+fault_table() {
+    local out=$1 items=$2 item header=0
+    for item in $items; do
+        [[ -s "$out/$item/faults.txt" ]] || continue
+        if [[ "$header" == 0 ]]; then
+            printf '\n## Page faults per thread\n\n'
+            printf 'Minor and major page faults of the perf JVM threads over each run (all scenarios and runs,'
+            printf ' sampled every second), the 8 threads with the most minor faults.\n\n```\n'
+            printf '%-24s %-16s %10s %8s\n' run thread minflt majflt
+            header=1
+        fi
+        head -8 "$out/$item/faults.txt" | awk -v run="$item" \
+            '{ printf "%-24s %-16s %10s %8s\n", (NR == 1 ? run : ""), $3, $1, $2 }'
+    done
     if [[ "$header" == 1 ]]; then echo '```'; fi
 }
 
@@ -598,6 +679,7 @@ summary() {
             esac
         done
         vmstat_table "$out" "$items"
+        fault_table "$out" "$items"
         if [[ -e "$out/disk/pidstat.txt" ]]; then
             printf '\n## CPU per thread\n\nSee <run>/pidstat.txt (pidstat -t, every 10 s).\n'
         fi
