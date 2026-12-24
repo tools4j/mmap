@@ -200,6 +200,8 @@ subprojects {
         enableAssertions = false
         jvmArgs('-Djvm.resource.tracing=false')
         jvmArgs('-Ddisable.thread.safety=true')
+        //options of perf tests, e.g. -Pperf.touchPages=0,1,2
+        project.properties.findAll { it.key.startsWith('perf.') }.each { systemProperty it.key, it.value }
 
         useJUnitPlatform {
             excludeTags = [] as Set // inherited from tasks.withType(Test) above

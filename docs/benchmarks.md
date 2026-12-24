@@ -91,7 +91,11 @@ Pass a `--dir` on a disk, not on tmpfs. Without arguments it prints its usage an
 
 From source, the JUnit performance test `SyncLatencyPerf`
 (`./gradlew :mmap-queue:perfTest --tests "org.tools4j.mmap.queue.perf.SyncLatencyPerf"`) measures the time an appender
-waits until its entries are durable, through `Appender.sync(..)` or by spinning on `isSynced()`.
+waits until its entries are durable, through `Appender.sync(..)` or by spinning on `isSynced()`. `SyncedPageTouchPerf`
+(`./gradlew :mmap-mapping:perfTest --tests "org.tools4j.mmap.mapping.perf.SyncedPageTouchPerf"`, optionally with
+`-Pperf.touchPages=0,1,2,4`) measures writes and reads next to pages just synced, which Linux write-protects when
+writing them back, with the given numbers of pages nearest to the appender touched after each sync, through the
+appender's mapping or the syncer's.
 
 ## Before and after a change
 To compare the mmap queue before and after a change, `mmap-perf/perf-baseline.sh run` (from source) runs a fixed set
