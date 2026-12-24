@@ -45,7 +45,8 @@ Topics:
                  (9 runs of 8 min), with the CPU per thread from pidstat if installed (package sysstat)
   sync-cost      perf-baseline.sh runs on disk syncing at 1 and 10 ms intervals, and with checksums on and off,
                  compared with the run on disk of hugepages, which runs too if not done (4 runs of 8 min)
-  sync-latency   bin/mmap-perf-sync, the latency of durable messages (15 min), and SyncLatencyPerf (3 min)
+  sync-latency   bin/mmap-perf-sync, the latency of durable messages (15 min), SyncLatencyPerf (3 min), and
+                 SyncedPageTouchPerf, writes and reads after syncs with 0 to 8 pages touched (2 min)
   zerofill       FileExtensionBenchmark on disk, and on tmpfs with huge=advise with huge page advice AUTO and OFF
                  (3 x 3 min)
   checksums      LongChecksumBenchmark and RangeChecksumBenchmark (6 min)
@@ -85,7 +86,7 @@ runs_of() {
             hugepages) echo disk disk-touch shm thp-advise thp-advise-off thp-advise-prefill thp-advise-prefill-off \
                     thp-always hugetlbfs ;;
             sync-cost) echo disk sync-1ms sync-10ms checksums-on checksums-off ;;
-            sync-latency) echo sync-matrix sync-latency-perf ;;
+            sync-latency) echo sync-matrix sync-latency-perf synced-page-touch ;;
             zerofill) echo zerofill-disk zerofill-advise zerofill-advise-off ;;
             checksums) echo long-checksum range-checksum ;;
             jmh-matrix) echo jmh-matrix ;;
@@ -122,6 +123,7 @@ other() {
         check) echo "none|HugePageCheck|3" ;;
         sync-matrix) echo "disk|mmap-perf-sync matrix|15" ;;
         sync-latency-perf) echo "repo|SyncLatencyPerf, queue in mmap-queue/build|3" ;;
+        synced-page-touch) echo "repo|SyncedPageTouchPerf, 0 to 8 pages touched after syncs, in mmap-mapping/build|2" ;;
         zerofill-disk) echo "disk|FileExtensionBenchmark on disk|3" ;;
         zerofill-advise) echo "advise|FileExtensionBenchmark on tmpfs huge=advise, advice AUTO|3" ;;
         zerofill-advise-off) echo "advise|FileExtensionBenchmark on tmpfs huge=advise, advice OFF|3" ;;
@@ -287,6 +289,9 @@ run_item() {
         sync-latency-perf)
             ./gradlew :mmap-queue:perfTest --rerun --tests "org.tools4j.mmap.queue.perf.SyncLatencyPerf" \
                 > "$dir/console.log" 2>&1 ;;
+        synced-page-touch)
+            ./gradlew :mmap-mapping:perfTest --rerun --tests "org.tools4j.mmap.mapping.perf.SyncedPageTouchPerf" \
+                -Pperf.touchPages=0,1,2,4,8 > "$dir/console.log" 2>&1 ;;
         zerofill-disk | zerofill-advise)
             jmh "$dir" "FileExtensionBenchmark -jvmArgsPrepend -Djava.io.tmpdir=$target" ;;
         zerofill-advise-off)
@@ -536,6 +541,10 @@ summary() {
                 sync-latency-perf)
                     printf '\n## SyncLatencyPerf\n\n```\n'
                     sed -n '/Sync latency of/,/^ *$/p' "$out/$item/console.log"
+                    echo '```' ;;
+                synced-page-touch)
+                    printf '\n## SyncedPageTouchPerf\n\n```\n'
+                    sed -n '/Synced page touch on/,/^ *$/p' "$out/$item/console.log"
                     echo '```' ;;
                 zerofill-* | long-checksum | range-checksum)
                     printf '\n## %s\n\n```\n' "$(description_of "$item")"
