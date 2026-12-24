@@ -105,36 +105,36 @@ public enum QueueValidations {
         if (hugePageSize == 0) {
             return;
         }
-        final String queue = "queue '" + directory.getAbsolutePath() + "'";
         if (layout.syncMode() == SyncMode.ON) {
-            throw new IllegalArgumentException("Sync mode ON of " + queue + " is not supported on hugetlbfs, a " +
-                    "file system in memory; set " + SYNC_MODE_PROPERTY + " to AUTO or OFF");
+            throw new IllegalArgumentException("Sync mode ON of queue '" + directory.getAbsolutePath() + "' is not " +
+                    "supported on hugetlbfs, a file system in memory; set " + SYNC_MODE_PROPERTY + " to AUTO or OFF");
         }
         validateHugePageMultiple("Header region size", layout.headerRegionSize(), HEADER_REGION_SIZE_PROPERTY,
-                MULTIPLE, queue, hugePageSize);
+                MULTIPLE, directory, hugePageSize);
         validateHugePageMultiple("Payload region size", layout.payloadRegionSize(), PAYLOAD_REGION_SIZE_PROPERTY,
-                MULTIPLE, queue, hugePageSize);
+                MULTIPLE, directory, hugePageSize);
         validateHugePageMultiple("Payload overlap size", layout.payloadOverlapSize(), PAYLOAD_OVERLAP_SIZE_PROPERTY,
-                ZERO_OR_MULTIPLE, queue, hugePageSize);
+                ZERO_OR_MULTIPLE, directory, hugePageSize);
         validateHugePageMultiple("Min header file size", layout.minHeaderFileSize(), MIN_HEADER_FILE_SIZE_PROPERTY,
-                MULTIPLE, queue, hugePageSize);
+                MULTIPLE, directory, hugePageSize);
         validateHugePageMultiple("Max header file size", layout.maxHeaderFileSize(), MAX_HEADER_FILE_SIZE_PROPERTY,
-                MULTIPLE, queue, hugePageSize);
+                MULTIPLE, directory, hugePageSize);
         validateHugePageMultiple("Min payload file size", layout.minPayloadFileSize(),
-                MIN_PAYLOAD_FILE_SIZE_PROPERTY, MULTIPLE, queue, hugePageSize);
+                MIN_PAYLOAD_FILE_SIZE_PROPERTY, MULTIPLE, directory, hugePageSize);
         validateHugePageMultiple("Max payload file size", layout.maxPayloadFileSize(),
-                MAX_PAYLOAD_FILE_SIZE_PROPERTY, MULTIPLE, queue, hugePageSize);
+                MAX_PAYLOAD_FILE_SIZE_PROPERTY, MULTIPLE, directory, hugePageSize);
     }
 
     private static void validateHugePageMultiple(final String name,
                                                  final long size,
                                                  final String property,
                                                  final String allowed,
-                                                 final String queue,
+                                                 final File directory,
                                                  final long hugePageSize) {
         if (size % hugePageSize != 0) {
-            throw new IllegalArgumentException(name + " " + size + " of " + queue + " is not a multiple of the " +
-                    "huge page size " + hugePageSize + " of hugetlbfs; set " + property + " to " + allowed);
+            throw new IllegalArgumentException(name + " " + size + " of queue '" + directory.getAbsolutePath() +
+                    "' is not a multiple of the huge page size " + hugePageSize + " of hugetlbfs; set " + property +
+                    " to " + allowed);
         }
     }
 
