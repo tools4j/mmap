@@ -30,6 +30,7 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
+import org.tools4j.mmap.mapping.config.HugePageAdvice;
 import org.tools4j.mmap.mapping.config.ZeroFillMode;
 
 import java.io.File;
@@ -53,17 +54,22 @@ final class FileHandle implements Closeable {
     private final File lockFile;
     private final AccessMode accessMode;
     private final FileProvisioning provisioning;
+    private final HugePageAdvice hugePageAdvice;
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
     private final AtomicReference<OpenFile> openFile = new AtomicReference<>();
 
-    /** The open file, the lock on its lock file, null if there is no lock file, and the provisioner of its space */
+    /**
+     * The open file, the lock on its lock file, null if there is no lock file, the provisioner of its space and the
+     * huge page advisor of its mappings
+     */
     private record OpenFile(RandomAccessFile randomAccessFile,
                             FileChannel channel,
                             LockFile lock,
-                            FileProvisioner provisioner) {}
+                            FileProvisioner provisioner,
+                            HugePageAdvisor advisor) {}
 
-    private static final OpenFile CLOSED = new OpenFile(null, null, null, null);
+    private static final OpenFile CLOSED = new OpenFile(null, null, null, null, null);
 
     /**
      * Constructor for the handle of the file of a file mapper, opening the file on first use.
@@ -79,9 +85,12 @@ final class FileHandle implements Closeable {
      * @param minFileSize       the min size to set for a writable file and to expect for a read-only file, or zero
      *                          for none
      * @param zeroFillMode      how new space is filled if the initialiser is {@link FileInitialiser#ZERO}
+     * @param hugePageAdvice    whether the mappings of the file are advised to be backed by huge pages, resolved
+     *                          when the file is opened
      * @param lifecycleListener the listener notified when the file is created and when it is opened and closed
      * @param errorListener     the listener notified about errors when closing the file, and warned when new space
-     *                          is filled with zeros, not allocated natively as the zero fill mode asks for
+     *                          is filled with zeros, not allocated natively as the zero fill mode asks for, or when
+     *                          huge page advice is not possible
      */
     FileHandle(final Describable owner,
                final AccessMode accessMode,
@@ -90,6 +99,7 @@ final class FileHandle implements Closeable {
                final FileInitialiser fileInitialiser,
                final long minFileSize,
                final ZeroFillMode zeroFillMode,
+               final HugePageAdvice hugePageAdvice,
                final LifecycleListener lifecycleListener,
                final ErrorListener errorListener) {
         this.owner = requireNonNull(owner);
@@ -97,6 +107,7 @@ final class FileHandle implements Closeable {
         this.accessMode = requireNonNull(accessMode);
         this.lockFile = accessMode == AccessMode.READ_ONLY ? null : lockFile;
         this.provisioning = new FileProvisioning(owner, fileInitialiser, minFileSize, zeroFillMode, errorListener);
+        this.hugePageAdvice = requireNonNull(hugePageAdvice);
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.errorListener = requireNonNull(errorListener);
     }
@@ -220,6 +231,20 @@ final class FileHandle implements Closeable {
         }
     }
 
+    /**
+     * Advises a mapping of the opened file to be backed by huge pages or not, as the huge page advice resolved for the
+     * file asks for, see {@link HugePageAdvisor#advise(long, long, int)}.
+     *
+     * @param position the file position of the mapping
+     * @param address  the address of the mapping
+     * @param length   the length of the mapping
+     * @return the length to pre-touch
+     */
+    public int adviseHugePages(final long position, final long address, final int length) {
+        final OpenFile open = openFile.get();
+        return open != null && open != CLOSED ? open.advisor.advise(position, address, length) : length;
+    }
+
     /** Returns the open file, opening it unless open already, a closed handle detected by reading CLOSED only */
     private OpenFile openFile() {
         final OpenFile open = openFile.get();
@@ -240,8 +265,9 @@ final class FileHandle implements Closeable {
         if (accessMode == AccessMode.READ_ONLY && file.length() == 0L) {
             return null;
         }
+        final HugePageAdvisor advisor = HugePageAdvisor.forFile(owner, file, hugePageAdvice, errorListener);
         final FileProvisioner provisioner = provisioning.forFile(file, lockFile == null ? AccessMode.READ_ONLY :
-                accessMode);
+                accessMode, advisor);
         if (accessMode != AccessMode.READ_ONLY && !file.exists()) {
             if (lockFile == null) {
                 throw new IllegalStateException("File does not exist, and cannot be created without a lock file: " +
@@ -253,7 +279,7 @@ final class FileHandle implements Closeable {
         if (raf == null) {
             return null;
         }
-        final OpenFile open = new OpenFile(raf, raf.getChannel(), openLock(raf), provisioner);
+        final OpenFile open = new OpenFile(raf, raf.getChannel(), openLock(raf), provisioner, advisor);
         initialise(open);
         return publish(open);
     }

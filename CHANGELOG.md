@@ -148,6 +148,12 @@ Notable changes per release. Entries are curated from the commits since the prev
   `--enable-native-access=ALL-UNNAMED`. The system property `mmap.mapping.preTouch` selects the mode: `AUTO` (the
   default, through `madvise` if native access is enabled), `MADVISE` (whenever the JVM allows it, warning when
   touching instead) or `TOUCH` (always touching), see [Pre-touching](docs/jvm-options.md#pre-touching).
+- Mappings on `tmpfs` mounted with `huge=advise` are advised to use transparent huge pages through `madvise` on
+  64-bit Linux with Java 22 or later, if they start at a multiple of the huge page size and are at least that long,
+  and the file initialiser `ZERO` allocates their space in huge pages there, through a temporary mapping populated
+  after the advice, as `fallocate` allocates small pages. The system property `mmap.mapping.hugePageAdvice` selects
+  the advice: `AUTO` (the default, as above), `OFF`, `HUGEPAGE` (everywhere, also on disk, where each `msync` then
+  writes back whole huge pages) or `NOHUGEPAGE`, see [Huge page advice](docs/jvm-options.md#huge-page-advice).
 - `ErrorLogThrottle` (`org.tools4j.mmap.core.logging`), which the logging error listener uses to suppress
   repetitions of recent errors, is public, so that own error listeners can throttle alike, with the repeat interval
   and the clock measuring it (`NanoClock` in `org.tools4j.mmap.core.base`) as options.

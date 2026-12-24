@@ -99,7 +99,7 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
         this.preToucher = new PreToucher(this, file, accessMode != AccessMode.READ_ONLY,
                 MappingConfigurations.defaultPreTouchMode(), errorListener);
         this.fileHandle = new FileHandle(this, accessMode, file, lockFile, fileInitialiser, fileSize,
-                MappingConfigurations.defaultZeroFillMode(),
+                MappingConfigurations.defaultZeroFillMode(), MappingConfigurations.defaultHugePageAdvice(),
                 lifecycleListener, errorListener);
         fileHandle.ensureOpen();
     }
@@ -139,8 +139,9 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
             throw new IllegalStateException("Failed to open file channel for file " + file);
         }
         final long address = FileChannels.map(channel, accessMode.mapMode(), position, length);
+        final int touchLength = fileHandle.adviseHugePages(position, address, length);
         if (mode == MappingMode.MAP_AND_TOUCH) {
-            preToucher.preTouch(position, length, address);
+            preToucher.preTouch(position, touchLength, address);
         }
         return address;
     }

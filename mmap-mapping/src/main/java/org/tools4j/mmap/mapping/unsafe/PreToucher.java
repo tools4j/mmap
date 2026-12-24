@@ -25,7 +25,7 @@ package org.tools4j.mmap.mapping.unsafe;
 
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
-import org.tools4j.mmap.core.internal.PagePopulation;
+import org.tools4j.mmap.core.internal.PageAdviceResult;
 import org.tools4j.mmap.core.internal.Pages;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.core.unsafe.UnsafeAccess;
@@ -112,7 +112,7 @@ final class PreToucher {
      * still to be touched
      */
     private boolean populatedOrFailed(final long address, final int length) {
-        final PagePopulation population = Pages.populate(address, length, writable,
+        final PageAdviceResult population = Pages.populate(address, length, writable,
                 preTouchMode == PreTouchMode.MADVISE);
         if (!population.unsupported()) {
             return true;
@@ -133,9 +133,9 @@ final class PreToucher {
      * Returns true if the pre-touch mode warns about the population result: AUTO only about native access not being
      * enabled, MADVISE about any reason for not using madvise
      */
-    static boolean warns(final PreTouchMode preTouchMode, final PagePopulation population) {
+    static boolean warns(final PreTouchMode preTouchMode, final PageAdviceResult population) {
         return switch (population) {
-            case POPULATED, FAILED -> false;
+            case ADVISED, FAILED -> false;
             case NATIVE_ACCESS_DISABLED -> preTouchMode != PreTouchMode.TOUCH;
             case JDK_UNSUPPORTED, PLATFORM_UNSUPPORTED, NATIVE_ACCESS_DENIED, KERNEL_UNSUPPORTED ->
                     preTouchMode == PreTouchMode.MADVISE;
@@ -143,7 +143,7 @@ final class PreToucher {
     }
 
     /** Returns true the first time per JVM for the given population result */
-    private static boolean firstReport(final PagePopulation population) {
+    private static boolean firstReport(final PageAdviceResult population) {
         final int bit = 1 << population.ordinal();
         int reported;
         do {

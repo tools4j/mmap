@@ -47,8 +47,8 @@ class PagesTest {
     private static final int LENGTH = 4 * PAGE_SIZE;
 
     /** The result of populating in this JVM: tests run with native access enabled, CI on Linux 5.14 or later */
-    private static final PagePopulation SUPPORTED = Runtime.version().feature() < 22 ? PagePopulation.JDK_UNSUPPORTED
-            : OS.LINUX ? PagePopulation.POPULATED : PagePopulation.PLATFORM_UNSUPPORTED;
+    private static final PageAdviceResult SUPPORTED = Runtime.version().feature() < 22 ?
+            PageAdviceResult.JDK_UNSUPPORTED : OS.LINUX ? PageAdviceResult.ADVISED : PageAdviceResult.PLATFORM_UNSUPPORTED;
 
     @TempDir
     Path tempDir;
@@ -89,8 +89,8 @@ class PagesTest {
             file.setLength(PAGE_SIZE);
             final long address = FileChannels.map(file.getChannel(), MapMode.READ_ONLY, 0, LENGTH);
             try {
-                final PagePopulation population = Pages.populate(address, LENGTH, false, false);
-                assertEquals(SUPPORTED == PagePopulation.POPULATED ? PagePopulation.FAILED : SUPPORTED, population);
+                final PageAdviceResult population = Pages.populate(address, LENGTH, false, false);
+                assertEquals(SUPPORTED == PageAdviceResult.ADVISED ? PageAdviceResult.FAILED : SUPPORTED, population);
             } finally {
                 FileChannels.unmap(address, LENGTH);
             }
@@ -100,8 +100,8 @@ class PagesTest {
 
     @Test
     void onlyFailureAndSuccessLeaveTouchingAlone() {
-        for (final PagePopulation population : PagePopulation.values()) {
-            assertEquals(population != PagePopulation.POPULATED && population != PagePopulation.FAILED,
+        for (final PageAdviceResult population : PageAdviceResult.values()) {
+            assertEquals(population != PageAdviceResult.ADVISED && population != PageAdviceResult.FAILED,
                     population.unsupported(), population.toString());
             assertFalse(population.description().isEmpty(), population.toString());
         }
