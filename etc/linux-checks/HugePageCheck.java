@@ -69,6 +69,8 @@ public enum HugePageCheck {
     private static final long CHECK_SIZE = 64 * MB;
     private static final long OVERLAP = 64 * KB;
     private static final long ADVICE_SIZE = 32 * MB;
+    private static final int MSYNC_WRITES = 64;
+    private static final int MSYNC_WRITE_LENGTH = 100;
     private static final String SETUP_MOUNTS = "/mnt/mmap-";
     private static final String CHILD = "child";
     private static final String LOCK_FILE = "check.lck";
@@ -185,6 +187,9 @@ public enum HugePageCheck {
         if (!hugetlbfs) {
             report.row("fallocate " + mb(size), Native.fallocateResult(checkDir.resolve("fallocate"), size));
             hugePageAdvice(report, checkDir);
+            if (!mount.type().equals("tmpfs")) {
+                msyncSmallWrites(report, checkDir);
+            }
         }
     }
 
@@ -396,6 +401,79 @@ public enum HugePageCheck {
         final Measurement measurement = Measurement.of(() ->
                 errno[0] = Native.madvise(mapping, mapping.byteSize(), advice));
         return step + " " + Native.result(errno[0]) + (errno[0] == 0 ? ", " + measurement : "");
+    }
+
+    //--- msync of small writes ---
+
+    /** The cost of msync after each small write, as an appender syncing every entry, with 4 KB and huge pages */
+    private static void msyncSmallWrites(final Report report, final Path dir) throws Throwable {
+        final long thp = thpSize();
+        for (final Advice advice : List.of(Advice.NONE, Advice.HUGEPAGE)) {
+            report.row("msync: " + MSYNC_WRITES + " writes of " + MSYNC_WRITE_LENGTH + " bytes in a row, each " +
+                    "synced, " + (advice == Advice.NONE ? "no advice" : advice.label) + " before populating",
+                    msyncWrites(dir.resolve("msync"), thp, advice));
+        }
+    }
+
+    private static String msyncWrites(final Path file, final long thp, final Advice advice) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            final int fd = Native.createFile(file, ADVICE_SIZE, false);
+            final MemorySegment mapping;
+            try {
+                mapping = Native.mapAligned(arena, fd, ADVICE_SIZE, thp, true);
+            } finally {
+                Native.close(fd);
+            }
+            if (advice.before()) {
+                Native.madvise(mapping, ADVICE_SIZE, advice.value);
+            }
+            Native.madvise(mapping, ADVICE_SIZE, Native.MADV_POPULATE_WRITE);
+            final String pages = Smaps.hugeFields(mapping.address());
+            final int cleaned = Native.msync(mapping, 0, ADVICE_SIZE);
+            if (cleaned != 0) {
+                return "msync of the populated file " + Native.result(cleaned);
+            }
+            final long pageSize = Native.pageSize();
+            final long dirtiedBefore = IoStats.writeBytes();
+            long maxNanos = 0;
+            final long start = System.nanoTime();
+            for (int i = 0; i < MSYNC_WRITES; i++) {
+                final long offset = (long) i * MSYNC_WRITE_LENGTH;
+                mapping.asSlice(offset, MSYNC_WRITE_LENGTH).fill((byte) (i + 1));
+                final long syncStart = System.nanoTime();
+                final long from = offset & -pageSize;
+                final int errno = Native.msync(mapping, from, offset + MSYNC_WRITE_LENGTH - from);
+                if (errno != 0) {
+                    return "msync " + Native.result(errno);
+                }
+                maxNanos = Math.max(maxNanos, System.nanoTime() - syncStart);
+            }
+            final long nanos = System.nanoTime() - start;
+            final long dirtied = IoStats.writeBytes() - dirtiedBefore;
+            Native.unmap(mapping, ADVICE_SIZE);
+            return String.format("%.2f ms in all, at most %.2f ms per msync, %s dirtied (write_bytes); %s",
+                    nanos / 1e6, maxNanos / 1e6, dirtiedBefore < 0 ? "n/a" : dirtied / KB + " KB", pages);
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /** The bytes this process caused to be written to storage, counted when pages are dirtied, -1 if unknown */
+    private enum IoStats {
+        ;
+
+        static long writeBytes() {
+            try {
+                for (final String line : Files.readAllLines(Path.of("/proc/self/io"))) {
+                    if (line.startsWith("write_bytes:")) {
+                        return Long.parseLong(line.substring("write_bytes:".length()).strip());
+                    }
+                }
+            } catch (final IOException e) {
+                //unknown
+            }
+            return -1;
+        }
     }
 
     /** A huge page advice given before populating a mapping, or a collapse after */
@@ -718,6 +796,7 @@ public enum HugePageCheck {
         private static final int MAP_FIXED = 0x10;
         private static final int MAP_ANONYMOUS = 0x20;
         private static final int POSIX_FADV_DONTNEED = 4;
+        private static final int MS_SYNC = 4;
         private static final int SC_PAGESIZE = 30;
         private static final long MAP_FAILED = -1;
 
@@ -741,6 +820,8 @@ public enum HugePageCheck {
         private static final MethodHandle MUNMAP = downcall("munmap",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG));
         private static final MethodHandle MADVISE = downcall("madvise",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT));
+        private static final MethodHandle MSYNC = downcall("msync",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT));
         private static final MethodHandle FSYNC = downcall("fsync", FunctionDescriptor.of(JAVA_INT, JAVA_INT));
         private static final MethodHandle POSIX_FADVISE = downcall("posix_fadvise",
@@ -902,6 +983,11 @@ public enum HugePageCheck {
                 unmap(MemorySegment.ofAddress(aligned + length), start + reserved - aligned - length);
             }
             return address.reinterpret(length, arena, null);
+        }
+
+        /** Syncs a page-aligned range of the mapping to disk, returning 0 or the errno */
+        static int msync(final MemorySegment mapping, final long offset, final long length) throws Throwable {
+            return (int) MSYNC.invoke(STATE, mapping.asSlice(offset), length, MS_SYNC) == 0 ? 0 : errno();
         }
 
         /** Writes the file's pages to disk and drops them from the page cache, where the file system can */
