@@ -1,0 +1,520 @@
+#!/usr/bin/env bash
+#
+# Runs the outstanding measurements on Linux in one go: huge pages and pre-touching, the cost and the latency of
+# syncing, zero fill, checksums, and when named the JMH buffer matrix and mmap against Chronicle Queue. Runs needing
+# the file systems of linux-perf-setup.sh are skipped with a warning where they are missing, so that it also runs
+# without root. Results, a summary and an archive of both go to one directory; a run given the same directory again
+# skips what is done.
+#
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PERF="$ROOT/mmap-perf"
+DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" jmh-matrix chronicle)
+GB_KB=$((1024 * 1024))
+
+DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
+SHM_DIR="${SHM_DIR:-/dev/shm}"
+THP_ADVISE_DIR="${THP_ADVISE_DIR:-/mnt/mmap-thp-advise}"
+THP_ALWAYS_DIR="${THP_ALWAYS_DIR:-/mnt/mmap-thp-always}"
+HUGETLBFS_DIR="${HUGETLBFS_DIR:-/mnt/mmap-huge}"
+PIN="${PIN-2-}"
+SETUP_HINT="run sudo mmap-perf/linux-perf-setup.sh setup"
+
+usage() {
+    cat <<EOF
+Usage:
+  $0 run [--quick] [--dry-run] [--out <dir>] [<topic>...]
+      runs the topics, by default:
+        ${DEFAULT_TOPICS[*]}
+      prints first what runs, what is skipped and why, and the estimated time; writes the results, summary.md and
+      an archive of both to the output directory (default mmap-perf/results/linux-perf/<timestamp>); given an
+      earlier output directory, it skips what is done there
+  $0 summary <dir>
+      writes summary.md of an earlier run anew and prints it
+  $0 -h | --help
+      prints this help
+
+Topics:
+  check          etc/linux-checks/HugePageCheck.java: the kernel's behaviour on this machine (3 min)
+  hugepages      perf-baseline.sh runs on disk (pre-touch through madvise and by touching), /dev/shm, tmpfs with
+                 huge=advise (huge page advice AUTO and OFF, with and without prefill), huge=always and hugetlbfs
+                 (9 runs of 8 min), with the CPU per thread from pidstat if installed (package sysstat)
+  sync-cost      perf-baseline.sh runs on disk syncing at 1 and 10 ms intervals, and with checksums on and off,
+                 compared with the run on disk of hugepages, which runs too if not done (4 runs of 8 min)
+  sync-latency   bin/mmap-perf-sync, the latency of durable messages (15 min), and SyncLatencyPerf (3 min)
+  zerofill       FileExtensionBenchmark on disk, and on tmpfs with huge=advise with huge page advice AUTO and OFF
+                 (3 x 3 min)
+  checksums      LongChecksumBenchmark and RangeChecksumBenchmark (6 min)
+  jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
+  chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
+
+Options:
+  --quick        2 runs per perf-baseline.sh scenario instead of 5, one fork per JMH benchmark: about half the time
+  --dry-run      prints what would run, what is skipped and why, and the estimated time, then exits
+  --out <dir>    the output directory
+
+Environment (defaults in brackets):
+  JAVA_HOME       the JDK, Java 25 or later [java on the path]
+  DISK_DIR        a directory on a local disk for the queue files, 5 GB free [build/linux-perf-queues]
+  SHM_DIR         tmpfs as the system mounts it, 5 GB free [/dev/shm]
+  THP_ADVISE_DIR  tmpfs effectively mounted huge=advise, 5 GB free [/mnt/mmap-thp-advise]
+  THP_ALWAYS_DIR  tmpfs effectively mounted huge=always, 5 GB free [/mnt/mmap-thp-always]
+  HUGETLBFS_DIR   hugetlbfs with 2 MB pages, 1600 of them free [/mnt/mmap-huge]
+  PIN             CPUs for mmap-perf's --pin, empty for none; needs 6 CPUs [2-]
+  RUNS            runs per perf-baseline.sh scenario and of chronicle [5, 2 with --quick]
+
+The /mnt directories are mounted by linux-perf-setup.sh, which needs root; without them, the runs needing them are
+skipped, or point the variables to other mounts. Keep the machine otherwise idle while it runs.
+EOF
+}
+
+#--- the runs ---
+
+# all runs of the topics, in order, each once
+runs_of() {
+    local topic
+    for topic in "$@"; do
+        case "$topic" in
+            check) echo check ;;
+            hugepages) echo disk disk-touch shm thp-advise thp-advise-off thp-advise-prefill thp-advise-prefill-off \
+                    thp-always hugetlbfs ;;
+            sync-cost) echo disk sync-1ms sync-10ms checksums-on checksums-off ;;
+            sync-latency) echo sync-matrix sync-latency-perf ;;
+            zerofill) echo zerofill-disk zerofill-advise zerofill-advise-off ;;
+            checksums) echo long-checksum range-checksum ;;
+            jmh-matrix) echo jmh-matrix ;;
+            chronicle) echo chronicle ;;
+            *) echo "Unknown topic: $topic, must be one of: ${ALL_TOPICS[*]}" >&2; return 1 ;;
+        esac
+    done | tr ' ' '\n' | awk '!seen[$0]++'
+}
+
+# the perf-baseline.sh runs: location|JAVA_OPTS|mmap-perf options|description
+baseline() {
+    case "$1" in
+        disk) echo "disk|||local disk" ;;
+        disk-touch) echo "disk|-Dmmap.mapping.preTouch=TOUCH||local disk, pre-touching by touching, not madvise" ;;
+        shm) echo "shm|||/dev/shm as mounted" ;;
+        thp-advise) echo "advise|||tmpfs huge=advise, huge page advice AUTO" ;;
+        thp-advise-off) echo "advise|-Dmmap.mapping.hugePageAdvice=OFF||tmpfs huge=advise, no advice" ;;
+        thp-advise-prefill) echo "advise||--prefill both|tmpfs huge=advise, prefilled in huge pages" ;;
+        thp-advise-prefill-off) echo "advise|-Dmmap.mapping.hugePageAdvice=OFF|--prefill both|tmpfs huge=advise," \
+                "prefilled through fallocate, no advice" ;;
+        thp-always) echo "always|||tmpfs huge=always" ;;
+        hugetlbfs) echo "hugetlbfs|||hugetlbfs" ;;
+        sync-1ms) echo "disk||--sync on --sync-interval 1ms|local disk, syncing every 1 ms" ;;
+        sync-10ms) echo "disk||--sync on --sync-interval 10ms|local disk, syncing every 10 ms" ;;
+        checksums-on) echo "disk||--sync off --checksums on|local disk, no sync, checksums" ;;
+        checksums-off) echo "disk||--sync off --checksums off|local disk, no sync, no checksums" ;;
+        *) return 1 ;;
+    esac
+}
+
+# location|description|minutes of the other runs
+other() {
+    case "$1" in
+        check) echo "none|HugePageCheck|3" ;;
+        sync-matrix) echo "disk|mmap-perf-sync matrix|15" ;;
+        sync-latency-perf) echo "repo|SyncLatencyPerf, queue in mmap-queue/build|3" ;;
+        zerofill-disk) echo "disk|FileExtensionBenchmark on disk|3" ;;
+        zerofill-advise) echo "advise|FileExtensionBenchmark on tmpfs huge=advise, advice AUTO|3" ;;
+        zerofill-advise-off) echo "advise|FileExtensionBenchmark on tmpfs huge=advise, advice OFF|3" ;;
+        long-checksum) echo "none|LongChecksumBenchmark|2" ;;
+        range-checksum) echo "none|RangeChecksumBenchmark|4" ;;
+        jmh-matrix) echo "none|jmh-matrix.sh run --with all|180" ;;
+        chronicle) echo "disk|mmap and Chronicle Queue alternately|5" ;;
+        *) return 1 ;;
+    esac
+}
+
+field() {
+    local spec=$1 index=$2
+    echo "$spec" | cut -d'|' -f"$index"
+}
+
+location_of() {
+    if baseline "$1" > /dev/null; then field "$(baseline "$1")" 1; else field "$(other "$1")" 1; fi
+}
+
+description_of() {
+    if baseline "$1" > /dev/null; then field "$(baseline "$1")" 4; else field "$(other "$1")" 2; fi
+}
+
+minutes_of() {
+    local minutes
+    if baseline "$1" > /dev/null; then minutes=8; else minutes="$(field "$(other "$1")" 3)"; fi
+    if [[ -n "$QUICK" ]]; then minutes=$(((minutes + 1) / 2)); fi
+    echo "$minutes"
+}
+
+#--- the locations ---
+
+dir_of() {
+    case "$1" in
+        disk) echo "$DISK_DIR" ;;
+        shm) echo "$SHM_DIR" ;;
+        advise) echo "$THP_ADVISE_DIR" ;;
+        always) echo "$THP_ALWAYS_DIR" ;;
+        hugetlbfs) echo "$HUGETLBFS_DIR" ;;
+        repo) echo "$ROOT" ;;
+        *) echo "" ;;
+    esac
+}
+
+fs_type() {
+    stat -f -c %T "$1"
+}
+
+free_kb() {
+    df -Pk "$1" | awk 'NR == 2 { print $4 }'
+}
+
+meminfo_kb() {
+    awk -v key="$1:" '$1 == key { print $2 }' /proc/meminfo
+}
+
+# the huge option in effect for a tmpfs: the mount's, unless shmem_enabled denies or forces huge pages
+effective_huge() {
+    local shmem
+    shmem="$(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null || true)"
+    case "$shmem" in
+        deny) echo never; return ;;
+        force) echo always; return ;;
+    esac
+    findmnt -n -o FS-OPTIONS -T "$1" | tr ',' '\n' | sed -n 's/^huge=//p' | grep . || echo never
+}
+
+memory_fs() {
+    [[ "$1" == tmpfs || "$1" == ramfs || "$1" == hugetlbfs ]]
+}
+
+# prints why a location cannot be used, nothing if it can
+unusable() {
+    local location=$1 dir type
+    dir="$(dir_of "$location")"
+    case "$location" in
+        none) return ;;
+        disk | repo)
+            [[ "$location" == repo ]] || mkdir -p "$dir" 2>/dev/null || { echo "cannot create $dir"; return; }
+            type="$(fs_type "$dir")"
+            if memory_fs "$type"; then echo "$dir is on $type, not on a disk: set DISK_DIR"; return; fi
+            if [[ "$location" == disk && "$(free_kb "$dir")" -lt $((5 * GB_KB)) ]]; then
+                echo "less than 5 GB free in $dir"
+            fi
+            return ;;
+        hugetlbfs)
+            [[ -d "$dir" && "$(fs_type "$dir")" == hugetlbfs ]] || {
+                echo "no hugetlbfs at $dir: $SETUP_HINT, or set HUGETLBFS_DIR"; return; }
+            [[ "$(stat -f -c %S "$dir")" == 2097152 ]] || { echo "the huge pages of $dir are not 2 MB"; return; }
+            [[ -w "$dir" ]] || { echo "$dir is not writable"; return; }
+            local free=$(($(meminfo_kb HugePages_Free) * $(meminfo_kb Hugepagesize)))
+            if [[ "$free" -lt $((3200 * 1024)) ]]; then
+                echo "only $((free / 1024)) MB of free huge pages, about 3200 MB needed: $SETUP_HINT"
+            fi
+            return ;;
+    esac
+    local wanted=""
+    case "$location" in
+        advise) wanted=advise ;;
+        always) wanted=always ;;
+    esac
+    local hint="set SHM_DIR"
+    if [[ -n "$wanted" ]]; then hint="$SETUP_HINT, or set THP_${location^^}_DIR"; fi
+    [[ -d "$dir" && "$(fs_type "$dir")" == tmpfs ]] || { echo "no tmpfs at $dir: $hint"; return; }
+    [[ -w "$dir" ]] || { echo "$dir is not writable"; return; }
+    if [[ -n "$wanted" ]]; then
+        [[ -e /sys/kernel/mm/transparent_hugepage ]] || { echo "the kernel has no transparent huge pages"; return; }
+        local huge
+        huge="$(effective_huge "$dir")"
+        [[ "$huge" == "$wanted" ]] || { echo "$dir is effectively huge=$huge, not huge=$wanted: $hint"; return; }
+    fi
+    if [[ "$(free_kb "$dir")" -lt $((5 * GB_KB)) ]]; then
+        echo "less than 5 GB free in $dir: $hint"
+    elif [[ "$(meminfo_kb MemAvailable)" -lt $((5 * GB_KB)) ]]; then
+        echo "less than 5 GB of memory available for a run in $dir"
+    fi
+}
+
+#--- running ---
+
+java_cmd() {
+    echo "${JAVA_HOME:+$JAVA_HOME/bin/}java"
+}
+
+pin_opts() {
+    if [[ -n "$PIN" ]]; then echo "--pin $PIN"; fi
+}
+
+jmh_forks() {
+    if [[ -n "$QUICK" ]]; then echo "-f 1"; fi
+}
+
+# runs one item into its directory, its output into console.log
+run_item() {
+    local item=$1 dir=$2 location
+    location="$(location_of "$item")"
+    local target
+    target="$(dir_of "$location")"
+    if baseline "$item" > /dev/null; then
+        local spec java_opts perf_opts
+        spec="$(baseline "$item")"
+        java_opts="$(field "$spec" 2)"
+        perf_opts="$(field "$spec" 3)"
+        local pidstat=""
+        if command -v pidstat > /dev/null; then
+            pidstat -t -u -C java 10 > "$dir/pidstat.txt" 2>&1 &
+            pidstat=$!
+        fi
+        local status=0
+        RUNS="$RUNS" QUEUE_DIR="$target" JAVA_OPTS="$java_opts" PERF_OPTS="$(pin_opts) $perf_opts" \
+            "$PERF/perf-baseline.sh" run "$dir/results" > "$dir/console.log" 2>&1 || status=$?
+        if [[ -n "$pidstat" ]]; then kill "$pidstat" 2>/dev/null || true; fi
+        return "$status"
+    fi
+    case "$item" in
+        check)
+            "$(java_cmd)" --enable-native-access=ALL-UNNAMED etc/linux-checks/HugePageCheck.java run \
+                > "$dir/report.md" 2> "$dir/console.log" ;;
+        sync-matrix)
+            PERF_OPTS="$(pin_opts)" "$PERF/build/install/mmap-perf/bin/mmap-perf-sync" run --dir "$target" \
+                --out "$dir/logs" > "$dir/table.md" 2> "$dir/console.log" ;;
+        sync-latency-perf)
+            ./gradlew :mmap-queue:perfTest --rerun --tests "org.tools4j.mmap.queue.perf.SyncLatencyPerf" \
+                > "$dir/console.log" 2>&1 ;;
+        zerofill-disk | zerofill-advise)
+            jmh "$dir" "FileExtensionBenchmark -jvmArgsPrepend -Djava.io.tmpdir=$target" ;;
+        zerofill-advise-off)
+            jmh "$dir" "FileExtensionBenchmark -jvmArgsPrepend -Djava.io.tmpdir=$target" \
+                "-jvmArgsPrepend -Dmmap.mapping.hugePageAdvice=OFF" ;;
+        long-checksum) jmh "$dir" LongChecksumBenchmark ;;
+        range-checksum) jmh "$dir" RangeChecksumBenchmark ;;
+        jmh-matrix)
+            FORKS="${QUICK:+1}" "$PERF/jmh-matrix.sh" run --with all -o "$dir/results" > "$dir/console.log" 2>&1 ;;
+        chronicle) chronicle "$dir" "$target" ;;
+    esac
+}
+
+jmh() {
+    local dir=$1
+    shift
+    ./gradlew -q :mmap-perf:jmh -Pjmh="$* $(jmh_forks)" > "$dir/console.log" 2>&1
+}
+
+# mmap and Chronicle alternately, named like perf-baseline.sh's results so that its table summarises them
+chronicle() {
+    local dir=$1 target=$2 run queue position
+    mkdir -p "$dir/results"
+    for ((run = 1; run <= RUNS; run++)); do
+        position=0
+        for queue in mmap chronicle; do
+            position=$((position + 1))
+            if [[ "$run" -gt 1 || "$position" -gt 1 ]]; then sleep 10; fi
+            # shellcheck disable=SC2046 #the options are split into words on purpose
+            "$(java_cmd)" -jar "$PERF/build/install/mmap-perf/lib/mmap-perf.jar" --queue "$queue" --dir "$target" \
+                $(pin_opts) > "$dir/results/$position-$queue-run$run.txt" 2>&1 || return 1
+        done
+    done
+    "$PERF/perf-baseline.sh" table "$dir/results" > "$dir/table.txt"
+}
+
+# prints the facts of the machine the results depend on
+system_info() {
+    echo "date:      $(date '+%Y-%m-%d %H:%M')"
+    echo "commit:    $(git rev-parse --short HEAD) ($(git rev-parse --abbrev-ref HEAD))"
+    echo "kernel:    $(uname -r) $(uname -m)"
+    echo "cpu:       $(lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | head -1), $(nproc) CPUs"
+    echo "memory:    $(($(meminfo_kb MemTotal) / 1024)) MB, $(meminfo_kb HugePages_Total) huge pages of" \
+         "$(meminfo_kb Hugepagesize) kB"
+    echo "thp:       enabled $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo n/a)," \
+         "shmem_enabled $(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null || echo n/a)"
+    echo "java:      $("$(java_cmd)" -version 2>&1 | tail -1)"
+    echo "runs:      $RUNS per scenario, PIN: ${PIN:-none}"
+    local location
+    for location in disk shm advise always hugetlbfs; do
+        local dir
+        dir="$(dir_of "$location")"
+        if [[ -d "$dir" ]]; then
+            printf '%-10s %s: %s, %s\n' "$location:" "$dir" "$(fs_type "$dir")" \
+                "$(findmnt -n -o FS-OPTIONS -T "$dir" 2>/dev/null || true)"
+        fi
+    done
+}
+
+check_prerequisites() {
+    [[ "$(uname -s)" == Linux ]] || { echo "Linux only" >&2; exit 1; }
+    command -v python3 > /dev/null || { echo "python3 is needed for the summaries" >&2; exit 1; }
+    local java version
+    java="$(java_cmd)"
+    command -v "$java" > /dev/null || { echo "No java: set JAVA_HOME" >&2; exit 1; }
+    version="$("$java" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.specification.version = //p')"
+    [[ "${version%%.*}" -ge 25 ]] || { echo "Java 25 or later needed, $java is $version: set JAVA_HOME" >&2; exit 1; }
+    if [[ -n "$PIN" && "$(nproc)" -lt 6 ]]; then
+        echo "Warning: only $(nproc) CPUs, running without pinning"
+        PIN=""
+    fi
+}
+
+# prints the status of an item: done, failed, run, or skip with the reason
+status_of() {
+    local item=$1 dir=$2 reason
+    if [[ -e "$dir/.done" ]]; then echo done; return; fi
+    reason="$(unusable "$(location_of "$item")")"
+    if [[ -n "$reason" ]]; then echo "skip: $reason"; else echo run; fi
+}
+
+run() {
+    local out="" topics=() dry_run=""
+    QUICK=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --quick) QUICK=1; shift ;;
+            --dry-run) dry_run=1; shift ;;
+            --out) out="$2"; shift 2 ;;
+            -*) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+            *) topics+=("$1"); shift ;;
+        esac
+    done
+    [[ ${#topics[@]} -gt 0 ]] || topics=("${DEFAULT_TOPICS[@]}")
+    RUNS=${RUNS:-$([[ -n "$QUICK" ]] && echo 2 || echo 5)}
+    check_prerequisites
+    local items
+    items="$(runs_of "${topics[@]}")"
+    out="${out:-$PERF/results/linux-perf/$(date +%Y%m%d-%H%M%S)}"
+    mkdir -p "$out"
+    out="$(cd "$out" && pwd)"
+    cd "$ROOT"
+    export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.daemon=false" #no daemon left running between the runs
+    trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+
+    local item total=0 status
+    echo "Output: $out"
+    echo
+    for item in $items; do
+        status="$(status_of "$item" "$out/$item")"
+        printf '  %-24s %-4s  %s\n' "$item" "${status%%:*}" "$(description_of "$item")"
+        case "$status" in
+            run) total=$((total + $(minutes_of "$item"))) ;;
+            skip:*) printf '  %-24s        %s\n' "" "${status#skip: }" ;;
+        esac
+    done
+    echo
+    if [[ -n "$dry_run" ]]; then
+        echo "About $((total / 60)) h $((total % 60)) min"
+        rmdir "$out" 2>/dev/null || true
+        return
+    fi
+    echo "About $((total / 60)) h $((total % 60)) min; starting in 10 s, Ctrl-C to stop"
+    sleep 10
+    system_info > "$out/system.txt"
+
+    echo "$(date +%T) building mmap-perf"
+    ./gradlew -q :mmap-perf:installDist > "$out/build.log" 2>&1 ||
+        { echo "Build failed, see $out/build.log" >&2; exit 1; }
+    for item in $items; do
+        [[ "$(status_of "$item" "$out/$item")" == run ]] || continue
+        local minutes
+        minutes="$(minutes_of "$item")"
+        echo "$(date +%T) $item: about $minutes min, then about $((total - minutes)) min left"
+        total=$((total - minutes))
+        rm -rf "${out:?}/$item"
+        mkdir -p "$out/$item"
+        if run_item "$item" "$out/$item"; then
+            touch "$out/$item/.done"
+        else
+            touch "$out/$item/.failed"
+            echo "$(date +%T) $item failed, see $out/$item"
+        fi
+    done
+    echo "$(date +%T) done"
+    summary "$out" "$items"
+    tar -czf "$out.tar.gz" -C "$(dirname "$out")" "$(basename "$out")"
+    echo
+    echo "Summary: $out/summary.md"
+    echo "Archive: $out.tar.gz"
+}
+
+#--- summary ---
+
+# the comparisons of perf-baseline.sh runs: before|after|title
+COMPARISONS=(
+    "thp-advise-off|thp-advise|Huge page advice: tmpfs huge=advise without advice (before) and AUTO (after)"
+    "shm|thp-advise|Small and huge pages: /dev/shm (before) and tmpfs huge=advise with AUTO (after)"
+    "thp-advise-prefill-off|thp-advise-prefill|Prefilled: fallocate without advice (before), HugePageAllocator (after)"
+    "thp-advise|thp-always|tmpfs huge=advise with AUTO (before) and huge=always (after)"
+    "thp-advise|hugetlbfs|tmpfs huge=advise with AUTO (before) and hugetlbfs (after)"
+    "disk|disk-touch|Pre-touch: madvise (before) and touching (after), on disk"
+    "disk|sync-1ms|Sync cost: no sync rounds (before) and every 1 ms (after), on disk"
+    "disk|sync-10ms|Sync cost: no sync rounds (before) and every 10 ms (after), on disk"
+    "checksums-off|checksums-on|Checksums: off (before) and on (after), on disk without sync"
+)
+
+summary() {
+    local out=$1 items=${2:-}
+    if [[ -z "$items" ]]; then
+        items="$(cd "$out" && for dir in */; do echo "${dir%/}"; done)"
+    fi
+    {
+        echo "# Linux perf runs"
+        echo
+        echo '```'
+        cat "$out/system.txt" 2>/dev/null || true
+        echo '```'
+        echo
+        echo "## Runs"
+        echo
+        local item
+        for item in $items; do
+            local state=skipped
+            [[ -e "$out/$item/.done" ]] && state=done
+            [[ -e "$out/$item/.failed" ]] && state="failed, see $item/console.log"
+            echo "- $item ($(description_of "$item" 2>/dev/null || true)): $state"
+        done
+        local comparison
+        for comparison in "${COMPARISONS[@]}"; do
+            local before after
+            before="$(field "$comparison" 1)"
+            after="$(field "$comparison" 2)"
+            [[ -e "$out/$before/.done" && -e "$out/$after/.done" ]] || continue
+            echo
+            echo "## $(field "$comparison" 3)"
+            echo
+            echo '```'
+            "$PERF/perf-baseline.sh" compare "$out/$before/results" "$out/$after/results" || true
+            echo '```'
+        done
+        for item in $items; do
+            [[ -e "$out/$item/.done" ]] || continue
+            case "$item" in
+                check) printf '\n## HugePageCheck\n\nSee check/report.md.\n' ;;
+                sync-matrix) printf '\n## Durable message latency\n\n'; cat "$out/$item/table.md" ;;
+                sync-latency-perf)
+                    printf '\n## SyncLatencyPerf\n\n```\n'
+                    sed -n '/Sync latency of/,/^ *$/p' "$out/$item/console.log"
+                    echo '```' ;;
+                zerofill-* | long-checksum | range-checksum)
+                    printf '\n## %s\n\n```\n' "$(description_of "$item")"
+                    sed -n '/^Benchmark /,$p' "$out/$item/console.log"
+                    echo '```' ;;
+                jmh-matrix) printf '\n## JMH matrix\n\nSee jmh-matrix/console.log and jmh-matrix/results.\n' ;;
+                chronicle) printf '\n## mmap and Chronicle Queue\n\n```\n'; cat "$out/$item/table.txt"; echo '```' ;;
+            esac
+        done
+        if [[ -e "$out/disk/pidstat.txt" ]]; then
+            printf '\n## CPU per thread\n\nSee <run>/pidstat.txt (pidstat -t, every 10 s).\n'
+        fi
+    } > "$out/summary.md"
+}
+
+case "${1:-}" in
+    run) shift; run "$@" ;;
+    summary)
+        [[ -n "${2:-}" && -d "$2" ]] || { usage >&2; exit 1; }
+        QUICK=""
+        summary "$(cd "$2" && pwd)"
+        cat "$2/summary.md"
+        ;;
+    -h | --help) usage ;;
+    *) usage >&2; exit 1 ;;
+esac

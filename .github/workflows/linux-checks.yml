@@ -6,6 +6,7 @@ on:
   push:
     paths:
       - 'etc/linux-checks/**'
+      - 'mmap-perf/linux-perf*.sh'
       - '.github/workflows/linux-checks.yml'
 
 permissions:
@@ -67,3 +68,11 @@ jobs:
       - name: Publish the report as annotations (3)
         if: always()
         run: sed -n 21,30p notices.txt
+      - name: Plan of mmap-perf/linux-perf.sh after its setup
+        # after the checks, as the setup resizes their mounts; the plan as a notice, like the report
+        if: always()
+        run: |
+          sudo mmap-perf/linux-perf-setup.sh setup
+          mmap-perf/linux-perf.sh run --dry-run hugepages sync-cost sync-latency zerofill checksums chronicle \
+            | tee plan.txt
+          echo "::notice title=linux-perf.sh plan::$(sed -e 's/%/%25/g' plan.txt | sed -e ':a;N;$!ba;s/\n/%0A/g')"
