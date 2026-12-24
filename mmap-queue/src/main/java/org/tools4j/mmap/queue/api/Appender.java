@@ -120,10 +120,12 @@ public interface Appender extends DurabilityStatus, Closeable {
 
     /**
      * Provides an appending context for zero-copy encoding of the new entry into the queue
-     * {@link AppendingContext#buffer() buffer}, with a capacity of the
+     * {@link AppendingContext#buffer() buffer}, with the
+     * {@linkplain org.tools4j.mmap.queue.config.AppenderConfig#appendingCapacity() appending capacity} of this
+     * appender, by default the
      * {@linkplain org.tools4j.mmap.queue.config.QueueLayoutConfig#safeEntryLength() safe entry length}, the payload
-     * overlap size, 64 KB by default; see {@link Queue#layout()}. The entry is appended at
-     * the next payload position, where an entry of up to the safe entry length always fits.
+     * overlap size, 64 KB by default; see {@link Queue#layout()}. An entry of up to the safe entry length is appended
+     * at the next payload position, a longer one as with {@link #appending(int)}.
      * <p>
      * Coding of the entry has to be committed when completed (or it can be aborted). This is best performed by using a
      * try-resource block:

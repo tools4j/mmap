@@ -104,7 +104,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
         maxPayloadFileSize = 0;
         headerRegionSize = 0;
         payloadRegionSize = 0;
-        payloadOverlapSize = 0;
+        payloadOverlapSize = -1;
         expandHeaderFile = null;
         expandPayloadFiles = null;
         rollHeaderFile = null;
@@ -254,11 +254,11 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
      */
     @Override
     public int payloadOverlapSize() {
-        if (payloadOverlapSize > 0) {
+        if (payloadOverlapSize >= 0) {
             return payloadOverlapSize;
         }
         int defaultOverlapSize = defaults.payloadOverlapSize();
-        if (defaultOverlapSize <= 0) {
+        if (defaultOverlapSize < 0) {
             defaultOverlapSize = defaultPayloadOverlapSize();
         }
         return Math.min(defaultOverlapSize, payloadRegionSize());

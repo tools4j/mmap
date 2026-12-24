@@ -117,7 +117,7 @@ public interface QueueConfigurator extends QueueConfig {
      *
      * @param payloadOverlapSize the payload overlap size in bytes
      * @return this configurator for method chaining
-     * @throws IllegalArgumentException if the value is not a positive multiple of 4096
+     * @throws IllegalArgumentException if the value is not a non-negative multiple of 4096
      */
     QueueConfigurator payloadOverlapSize(int payloadOverlapSize);
 

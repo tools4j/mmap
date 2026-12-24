@@ -38,6 +38,7 @@ import org.tools4j.mmap.queue.api.AppendingContext;
 import org.tools4j.mmap.queue.api.EntryHeader;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.SyncState;
+import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
@@ -45,6 +46,7 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.TimeUnit;
 
 import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP;
 import static org.tools4j.mmap.queue.impl.Exceptions.headerMoveException;
 import static org.tools4j.mmap.queue.impl.Exceptions.payloadMoveException;
 import static org.tools4j.mmap.queue.impl.Exceptions.payloadPositionExceedsMaxException;
@@ -59,7 +61,7 @@ final class AppenderImpl implements Appender, Describable {
     private final DynamicMutableMapping header;
     private final DynamicMutableMapping payload;
     private final AppendingContextImpl context;
-    private final int safeEntryLength;
+    private final int appendingCapacity;
     private final int maxEntryLength;
     private final boolean checksums;
     private final Runnable onClose;
@@ -76,7 +78,7 @@ final class AppenderImpl implements Appender, Describable {
     private boolean closed;
 
     public AppenderImpl(final String queueName, final AppenderMappings mappings, final QueueLayoutConfig layout,
-                        final Runnable onClose, final DurabilityImpl durability,
+                        final AppenderConfig config, final Runnable onClose, final DurabilityImpl durability,
                         final LifecycleListener lifecycleListener) {
         try {
             this.queueName = requireNonNull(queueName);
@@ -84,7 +86,7 @@ final class AppenderImpl implements Appender, Describable {
             this.appenderId = mappings.appenderId();
             this.header = requireNonNull(mappings.header());
             this.payload = requireNonNull(mappings.payload());
-            this.safeEntryLength = layout.safeEntryLength();
+            this.appendingCapacity = appendingCapacity(queueName, layout, config.appendingCapacity());
             this.maxEntryLength = layout.maxEntryLength();
             this.checksums = layout.checksumMode() == ChecksumMode.ON;
             this.context = new AppendingContextImpl(this);
@@ -101,6 +103,19 @@ final class AppenderImpl implements Appender, Describable {
             throw t;
         }
         lifecycleListener.onOpened(this);
+    }
+
+    private static int appendingCapacity(final String queueName, final QueueLayoutConfig layout,
+                                         final int configured) {
+        if (configured == 0) {
+            return layout.payloadOverlapSize() > 0 ? layout.safeEntryLength()
+                    : APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP;
+        }
+        if (configured > layout.maxEntryLength()) {
+            throw new IllegalArgumentException("Appending capacity " + configured + " exceeds the max entry length " +
+                    layout.maxEntryLength() + " of queue '" + queueName + "'");
+        }
+        return configured;
     }
 
     private void checkIndexNotExceedingMax(final long index) {
@@ -201,7 +216,7 @@ final class AppenderImpl implements Appender, Describable {
 
     @Override
     public AppendingContext appending() {
-        return appending(safeEntryLength);
+        return appending(appendingCapacity);
     }
 
     @Override

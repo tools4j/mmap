@@ -35,6 +35,16 @@ import java.util.function.Consumer;
  */
 public interface AppenderConfigurator extends AppenderConfig {
     /**
+     * Sets the capacity of {@link org.tools4j.mmap.queue.api.Appender#appending()}.
+     *
+     * @param appendingCapacity the capacity in bytes, or zero for the default
+     * @return this configurator for method chaining
+     * @throws IllegalArgumentException if the value is negative
+     * @see AppenderConfig#appendingCapacity()
+     */
+    AppenderConfigurator appendingCapacity(int appendingCapacity);
+
+    /**
      * Sets the mapping strategy for the header and payload files to the given predefined strategy.
      *
      * @param strategy the mapping strategy

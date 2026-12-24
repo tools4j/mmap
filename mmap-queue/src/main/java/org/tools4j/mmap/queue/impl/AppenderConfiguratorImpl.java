@@ -34,6 +34,7 @@ import java.util.function.Consumer;
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFilesToCreateAhead;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxOpenFiles;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderAppendingCapacity;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderHeaderFilesToCreateAhead;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderHeaderMappingStrategy;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderPayloadFilesToCreateAhead;
@@ -41,9 +42,11 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderP
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxOpenAppenderHeaderFiles;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxOpenAppenderPayloadFiles;
 import static org.tools4j.mmap.queue.impl.AppenderConfigDefaults.APPENDER_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.queue.impl.QueueValidations.validateAppendingCapacity;
 
 public class AppenderConfiguratorImpl implements AppenderConfigurator {
     private final AppenderConfig defaults;
+    private int appendingCapacity;
     private MappingStrategyConfig headerMappingStrategy;
     private MappingStrategyConfig payloadMappingStrategy;
     private int maxOpenHeaderFiles;
@@ -64,6 +67,7 @@ public class AppenderConfiguratorImpl implements AppenderConfigurator {
 
     @Override
     public AppenderConfigurator reset() {
+        appendingCapacity = 0;
         headerMappingStrategy = null;
         payloadMappingStrategy = null;
         maxOpenHeaderFiles = 0;
@@ -72,6 +76,24 @@ public class AppenderConfiguratorImpl implements AppenderConfigurator {
         payloadFilesToCreateAhead = -1;
         prefillHeaderFiles = null;
         prefillPayloadFiles = null;
+        return this;
+    }
+
+    @Override
+    public int appendingCapacity() {
+        if (appendingCapacity == 0) {
+            appendingCapacity = defaults.appendingCapacity();
+        }
+        if (appendingCapacity == 0) {
+            appendingCapacity = defaultAppenderAppendingCapacity();
+        }
+        return appendingCapacity;
+    }
+
+    @Override
+    public AppenderConfigurator appendingCapacity(final int appendingCapacity) {
+        validateAppendingCapacity(appendingCapacity);
+        this.appendingCapacity = appendingCapacity;
         return this;
     }
 
@@ -265,7 +287,8 @@ public class AppenderConfiguratorImpl implements AppenderConfigurator {
     @Override
     public String toString() {
         return "AppenderConfiguratorImpl" +
-                ":headerMappingStrategy=" + headerMappingStrategy +
+                ":appendingCapacity=" + appendingCapacity +
+                "|headerMappingStrategy=" + headerMappingStrategy +
                 "|payloadMappingStrategy=" + payloadMappingStrategy +
                 "|maxOpenHeaderFiles=" + maxOpenHeaderFiles +
                 "|maxOpenPayloadFiles=" + maxOpenPayloadFiles +

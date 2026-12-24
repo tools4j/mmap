@@ -50,9 +50,11 @@ import org.tools4j.mmap.queue.api.Move;
 import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.api.ReadingContext;
+import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.MappingStrategy;
 import org.tools4j.mmap.queue.config.QueueConfig;
+import org.tools4j.mmap.queue.config.QueueConfigurations;
 
 import java.io.File;
 import java.io.IOException;
@@ -551,6 +553,65 @@ class AppenderTest {
         }
     }
 
+    @Test
+    void entriesWithoutPayloadOverlapStartAtNextRegionIfNotFitting() {
+        final File dir = tempDir.resolve("queue").toFile();
+        final QueueConfig config = QueueConfig.configure(smallConfig(true))
+                .payloadOverlapSize(0)
+                .toImmutableQueueConfig();
+        final int entryLength = 1000;
+        final int entries = 3 * REGION_SIZE / entryLength;
+        final List<String> expected = new ArrayList<>();
+        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config)) {
+            assertEquals(0, queue.layout().safeEntryLength());
+            assertEquals(REGION_SIZE - EntryHeader.HEADER_LENGTH, queue.layout().maxEntryLength());
+            try (final Appender appender = queue.createAppender()) {
+                for (int i = 0; i < entries; i++) {
+                    try (final AppendingContext context = appender.appending()) {
+                        assertEquals(QueueConfigurations.APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP,
+                                context.buffer().capacity());
+                        final String entry = filler(entryLength, i);
+                        context.buffer().putTextLatin1(0, entry);
+                        context.commit(entry.length());
+                        expected.add(entry);
+                    }
+                }
+                expected.add(append(appender, filler(REGION_SIZE - EntryHeader.HEADER_LENGTH, entries)));
+                assertThrows(IllegalArgumentException.class, () -> appender.append(new byte[REGION_SIZE]));
+            }
+            assertEquals(expected, pollAll(queue.createPoller()));
+        }
+        //every entry lies within one region, the capacity of appending() fitting at its position
+        final List<Long> positions = payloadPositions(dir, config, expected.size());
+        for (int index = 0; index < expected.size(); index++) {
+            final long offset = positions.get(index) % REGION_SIZE;
+            final int length = Math.max(QueueConfigurations.APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP,
+                    expected.get(index).length());
+            assertTrue(offset + EntryHeader.HEADER_LENGTH + length <= REGION_SIZE, "index " + index);
+        }
+    }
+
+    @Test
+    void appendingCapacityIsConfiguredPerAppender() {
+        final File dir = tempDir.resolve("queue").toFile();
+        final QueueConfig config = smallConfig(false);
+        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config)) {
+            try (final Appender appender = queue.createAppender(AppenderConfig.configure().appendingCapacity(
+                    MAX_ENTRY_LENGTH));
+                 final AppendingContext context = appender.appending()) {
+                assertEquals(MAX_ENTRY_LENGTH, context.buffer().capacity());
+            }
+            final IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () ->
+                    queue.createAppender(AppenderConfig.configure().appendingCapacity(MAX_ENTRY_LENGTH + 1)));
+            assertEquals("Appending capacity " + (MAX_ENTRY_LENGTH + 1) + " exceeds the max entry length " +
+                    MAX_ENTRY_LENGTH + " of queue 'queue'", e.getMessage());
+            try (final Appender appender = queue.createAppender();
+                 final AppendingContext context = appender.appending()) {
+                assertEquals(SAFE_ENTRY_LENGTH, context.buffer().capacity());
+            }
+        }
+    }
+
     @ParameterizedTest(name = "prefillFiles={0}")
     @ValueSource(booleans = {true, false})
     void entriesSpanningSeveralFileExtensionsAreReadBack(final boolean prefillFiles) {
@@ -729,7 +790,7 @@ class AppenderTest {
              final QueueMetaFile meta = QueueMetaFileTest.open(files.metaFile());
              final FailingProbeMappings mappings = new FailingProbeMappings(
                      AppenderMappings.create(files, meta, config, config.appenderConfig()));
-             final Appender failing = new AppenderImpl("queue", mappings, config, () -> {},
+             final Appender failing = new AppenderImpl("queue", mappings, config, config.appenderConfig(), () -> {},
                      (DurabilityImpl) queue.durability(), LifecycleListener.NO_OP);//safe: QueueImpl's durability
              final Appender other = queue.createAppender()) {
             assertEquals(0, failing.append(bytes(expected, "failing-0")));

@@ -77,8 +77,13 @@ public interface QueueLayoutConfig {
      * Returns the payload overlap size, the number of bytes mapped beyond the end of every payload region, which
      * defines the {@linkplain #safeEntryLength() safe entry length}. Payload files are physically larger than the max
      * payload file size by the overlap size.
+     * <p>
+     * The overlap size is a multiple of 4096 rather than of the page size, so that a queue moves between systems with
+     * different page sizes; on systems with larger pages, an overlap that is not a page multiple only maps some unused
+     * address space.
      *
-     * @return the payload overlap size in bytes, a positive multiple of 4096 no greater than the payload region size
+     * @return the payload overlap size in bytes, a non-negative multiple of 4096 no greater than the payload region
+     *         size
      */
     int payloadOverlapSize();
 
@@ -87,8 +92,9 @@ public interface QueueLayoutConfig {
      * {@linkplain org.tools4j.mmap.queue.api.EntryHeader entry header} followed by its data, starting at a payload
      * position that is a multiple of 8, where the overlap plus 8 bytes are always accessible in one piece from the
      * region the position lies in, also across a region end or the max payload file size; so an entry of up to the safe
-     * entry length fits at every position. It is the capacity of
-     * {@link org.tools4j.mmap.queue.api.Appender#appending()}.
+     * entry length fits at every position. It is the default capacity of
+     * {@link org.tools4j.mmap.queue.api.Appender#appending()} if positive; with a payload overlap size of zero, any
+     * entry may start at the next payload region.
      * <p>
      * The entry data starts right after the header, so it is 8-byte aligned.
      *
