@@ -14,8 +14,9 @@ XFS_IMAGE=/mnt/mmap-xfs.img
 
 usage() {
     cat <<EOF
-Usage: sudo $0 setup [<huge pages>]
-         reserves huge pages (default 128) and mounts, owned by the user calling sudo:
+Usage: sudo $0 setup [<huge pages> [<tmpfs size>]]
+         reserves huge pages (default 128) and mounts, owned by the user calling sudo, resizing the tmpfs mounts
+         with huge= that exist already (size default 512m):
            $HUGETLBFS        hugetlbfs, default huge page size
            $THP_ALWAYS  tmpfs, huge=always
            $THP_ADVISE  tmpfs, huge=advise
@@ -31,17 +32,27 @@ mounted() {
     mountpoint -q "$1"
 }
 
+# mounts a tmpfs with the given huge option, or resizes it if mounted
+tmpfs() {
+    local dir=$1 ids=$2 size=$3 huge=$4
+    if mounted "$dir"; then
+        mount -o "remount,size=$size" "$dir"
+    else
+        mount -t tmpfs -o "$ids,mode=0755,size=$size,huge=$huge" none "$dir"
+    fi
+}
+
 setup() {
     local pages=${1:-128}
+    local size=${2:-512m}
     local user=${SUDO_USER:-$(id -un)}
     local ids="uid=$(id -u "$user"),gid=$(id -g "$user")"
     sysctl -q -w vm.nr_hugepages="$pages"
     mkdir -p "$HUGETLBFS" "$THP_ALWAYS" "$THP_ADVISE" "$THP_WITHIN_SIZE" "$THP_SMALL"
     mounted "$HUGETLBFS" || mount -t hugetlbfs -o "$ids,mode=0755" none "$HUGETLBFS"
-    mounted "$THP_ALWAYS" || mount -t tmpfs -o "$ids,mode=0755,size=512m,huge=always" none "$THP_ALWAYS"
-    mounted "$THP_ADVISE" || mount -t tmpfs -o "$ids,mode=0755,size=512m,huge=advise" none "$THP_ADVISE"
-    mounted "$THP_WITHIN_SIZE" ||
-        mount -t tmpfs -o "$ids,mode=0755,size=512m,huge=within_size" none "$THP_WITHIN_SIZE"
+    tmpfs "$THP_ALWAYS" "$ids" "$size" always
+    tmpfs "$THP_ADVISE" "$ids" "$size" advise
+    tmpfs "$THP_WITHIN_SIZE" "$ids" "$size" within_size
     mounted "$THP_SMALL" || mount -t tmpfs -o "$ids,mode=0755,size=16m,huge=advise" none "$THP_SMALL"
     grep -E '^(HugePages_|Hugepagesize)' /proc/meminfo
     if command -v mkfs.xfs >/dev/null; then

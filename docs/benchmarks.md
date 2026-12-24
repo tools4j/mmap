@@ -4,6 +4,7 @@ Contents:
 * [Durability](#durability)
 * [Before and after a change](#before-and-after-a-change)
 * [Microbenchmarks](#microbenchmarks)
+* [All Linux measurements in one go](#all-linux-measurements-in-one-go)
 
 
 ## Queue latency
@@ -126,3 +127,19 @@ writes zeros as well:
 ```
 ./gradlew :mmap-perf:jmh -Pjmh='FileExtensionBenchmark'
 ```
+
+## All Linux measurements in one go
+`mmap-perf/linux-perf.sh run` (from source, Linux, Java 25) runs the measurements above that depend on Linux in one
+go: queue latency on disk, `/dev/shm`, `tmpfs` with `huge=advise` and `huge=always`, and `hugetlbfs` (huge page
+advice, pre-touching, prefilling), the cost of syncing and checksums, the latency of durable messages, zero fill and
+checksums; the JMH matrix and mmap against Chronicle Queue only when named. It writes the results, a `summary.md`
+comparing the runs, and an archive of both to `mmap-perf/results/linux-perf/<timestamp>`:
+```
+sudo mmap-perf/linux-perf-setup.sh setup        # huge pages and the tmpfs mounts, needs root
+mmap-perf/linux-perf.sh run                     # about 2.5 hours, --quick about half
+mmap-perf/linux-perf.sh run --dry-run           # only prints what would run, and the estimated time
+sudo mmap-perf/linux-perf-setup.sh teardown
+```
+Without the setup, the runs needing its file systems are skipped with a warning naming the reason, or run on other
+mounts given by environment variables. It first prints what runs and what is skipped; given the output directory of
+an interrupted run with `--out`, it continues where that stopped. Without arguments it prints its usage.

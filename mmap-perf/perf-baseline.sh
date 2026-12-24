@@ -126,6 +126,9 @@ EOF
 check_free_space() {
     local dir="$1"
     local free_kb
+    if [[ "$(uname -s)" == Linux && "$(stat -f -c %T "$dir")" == hugetlbfs ]]; then
+        return #df tells nothing there, the huge page pool is the limit
+    fi
     free_kb="$(df -Pk "$dir" | awk 'NR == 2 { print $4 }')"
     if [[ "$free_kb" -lt $((5 * 1024 * 1024)) ]]; then
         echo "Only $((free_kb / 1024)) MB free in $dir, the queue files of one run need about 4 GB" >&2
