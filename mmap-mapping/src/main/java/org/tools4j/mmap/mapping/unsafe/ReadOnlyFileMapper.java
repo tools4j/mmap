@@ -69,7 +69,7 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
                               final ErrorListener errorListener) {
         this.file = requireNonNull(file);
         this.fileHandle = new FileHandle(this, AccessMode.READ_ONLY, file, null, fileInitialiser, 0,
-                ZeroFillMode.WRITE,
+                ZeroFillMode.WRITE, MappingConfigurations.defaultHugePageAdvice(),
                 lifecycleListener, errorListener);
         this.preToucher = new PreToucher(this, file, false, MappingConfigurations.defaultPreTouchMode(),
                 errorListener);
@@ -99,8 +99,9 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
                 return NULL_ADDRESS;
             }
             final long address = FileChannels.map(channel, AccessMode.READ_ONLY.mapMode(), position, length);
+            final int touchLength = fileHandle.adviseHugePages(position, address, length);
             if (mode == MappingMode.MAP_AND_TOUCH) {
-                preToucher.preTouch(position, length, address);
+                preToucher.preTouch(position, touchLength, address);
             }
             return address;
         } catch (final IOException e) {

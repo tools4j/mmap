@@ -33,7 +33,7 @@ import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.internal.FileChannels;
-import org.tools4j.mmap.core.internal.PagePopulation;
+import org.tools4j.mmap.core.internal.PageAdviceResult;
 import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 import org.tools4j.mmap.mapping.config.PreTouchMode;
 
@@ -137,9 +137,9 @@ class PreToucherTest {
 
     @Test
     void preTouchModesWarnAboutNotUsingMadviseAsDocumented() {
-        for (final PagePopulation population : PagePopulation.values()) {
+        for (final PageAdviceResult population : PageAdviceResult.values()) {
             assertFalse(PreToucher.warns(PreTouchMode.TOUCH, population), "TOUCH, " + population);
-            assertEquals(population == PagePopulation.NATIVE_ACCESS_DISABLED,
+            assertEquals(population == PageAdviceResult.NATIVE_ACCESS_DISABLED,
                     PreToucher.warns(PreTouchMode.AUTO, population), "AUTO, " + population);
             assertEquals(population.unsupported(), PreToucher.warns(PreTouchMode.MADVISE, population),
                     "MADVISE, " + population);

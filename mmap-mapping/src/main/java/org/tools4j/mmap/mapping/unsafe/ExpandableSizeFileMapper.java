@@ -139,7 +139,7 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
         this.overlapSize = overlapSize;
         this.fileHandle = new FileHandle(this, AccessMode.READ_WRITE, file, lockFile, fileInitialiser,
                 minFileSize == 0 ? 0 : minFileSize + overlapSize, MappingConfigurations.defaultZeroFillMode(),
-                lifecycleListener, errorListener);
+                MappingConfigurations.defaultHugePageAdvice(), lifecycleListener, errorListener);
         this.preToucher = new PreToucher(this, file, true, MappingConfigurations.defaultPreTouchMode(),
                 errorListener);
     }
@@ -174,8 +174,9 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
             ensureFileLength(position + length);
         }
         final long address = FileChannels.map(channel, AccessMode.READ_WRITE.mapMode(), position, length);
+        final int touchLength = fileHandle.adviseHugePages(position, address, length);
         if (mode == MappingMode.MAP_AND_TOUCH) {
-            preToucher.preTouch(position, length, address);
+            preToucher.preTouch(position, touchLength, address);
         }
         return address;
     }

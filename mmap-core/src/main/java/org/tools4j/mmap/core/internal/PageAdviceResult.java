@@ -24,33 +24,36 @@
 package org.tools4j.mmap.core.internal;
 
 /**
- * The result of populating mapped pages with {@code madvise}, see {@link Pages#populate(long, long, boolean, boolean)}:
- * {@link #POPULATED}, {@link #FAILED}, or why {@code madvise} could not be used, so that the caller may touch the
- * pages instead.
+ * The result of advice on mapped pages through {@code madvise}, see {@link Pages}: {@link #ADVISED}, {@link #FAILED},
+ * or why {@code madvise} could not be used, so that the caller may for instance touch the pages instead.
  */
-public enum PagePopulation {
-    /** The pages were populated: faulted in, writable if requested. */
-    POPULATED("populated", false),
-    /** Populating needs Java 22 or later, and mmap-core built with it. */
+public enum PageAdviceResult {
+    /** The advice was given: for populating, the pages were faulted in, writable if requested. */
+    ADVISED("advised", false),
+    /** Advice needs Java 22 or later, and mmap-core built with it. */
     JDK_UNSUPPORTED("madvise needs Java 22 or later, and mmap-core built with it", true),
-    /** Populating needs 64-bit Linux. */
+    /** Advice needs 64-bit Linux. */
     PLATFORM_UNSUPPORTED("madvise needs 64-bit Linux", true),
-    /** Native access is not enabled with {@code --enable-native-access}, and populating without it was not allowed. */
+    /** Native access is not enabled with {@code --enable-native-access}, and advice without it was not allowed. */
     NATIVE_ACCESS_DISABLED("madvise needs native access, enable it with --enable-native-access=ALL-UNNAMED", true),
     /** Native access is denied by the JVM. */
     NATIVE_ACCESS_DENIED("madvise needs native access, which the JVM denies", true),
-    /** The kernel does not support the advice, Linux 5.14 or later does; remembered for the JVM. */
-    KERNEL_UNSUPPORTED("MADV_POPULATE_READ and MADV_POPULATE_WRITE need Linux 5.14 or later", true),
     /**
-     * Populating failed, for instance for a range beyond the end of the file, which touching would not survive
+     * The kernel does not support the advice: populating needs Linux 5.14 or later, huge page advice a kernel with
+     * transparent huge pages; remembered for the JVM.
+     */
+    KERNEL_UNSUPPORTED("the kernel does not support the advice: MADV_POPULATE_READ and MADV_POPULATE_WRITE need " +
+            "Linux 5.14 or later, MADV_HUGEPAGE and MADV_NOHUGEPAGE transparent huge pages", true),
+    /**
+     * The advice failed, for instance populating a range beyond the end of the file, which touching would not survive
      * either: the caller must not touch the pages, a real access gets the error.
      */
-    FAILED("populating failed", false);
+    FAILED("madvise failed", false);
 
     private final String description;
     private final boolean unsupported;
 
-    PagePopulation(final String description, final boolean unsupported) {
+    PageAdviceResult(final String description, final boolean unsupported) {
         this.description = description;
         this.unsupported = unsupported;
     }
@@ -67,7 +70,7 @@ public enum PagePopulation {
     /**
      * Returns whether {@code madvise} could not be used, so that the caller may touch the pages instead.
      *
-     * @return true if unsupported, false if populated or failed
+     * @return true if unsupported, false if advised or failed
      */
     public boolean unsupported() {
         return unsupported;

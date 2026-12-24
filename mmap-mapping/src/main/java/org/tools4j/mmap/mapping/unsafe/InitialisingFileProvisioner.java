@@ -34,28 +34,32 @@ import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.unsafe.FileProvisioner.ensureSize;
 
 /**
- * Provisioner of a writable file on a standard file system: new space is allocated natively by the zero fill
- * allocator where possible, else initialised by the hook, and added without writing where the hook left it out.
+ * Provisioner of a writable file on a standard file system: new space is allocated in huge pages by the huge page
+ * allocator or natively by the zero fill allocator where possible, else initialised by the hook, and added without
+ * writing where the hook left it out.
  */
 final class InitialisingFileProvisioner implements FileProvisioner {
     private final File file;
     private final long minFileSize;
     private final PreAccessHook hook;
+    private final HugePageAllocator hugePageAllocator;
     private final ZeroFillAllocator zeroFillAllocator;
 
     InitialisingFileProvisioner(final File file,
                                 final long minFileSize,
                                 final PreAccessHook hook,
+                                final HugePageAllocator hugePageAllocator,
                                 final ZeroFillAllocator zeroFillAllocator) {
         this.file = requireNonNull(file);
         this.minFileSize = minFileSize;
         this.hook = requireNonNull(hook);
+        this.hugePageAllocator = requireNonNull(hugePageAllocator);
         this.zeroFillAllocator = requireNonNull(zeroFillAllocator);
     }
 
     @Override
     public void open(final LockFile lock, final RandomAccessFile raf) throws IOException {
-        if (!zeroFillAllocator.allocate(lock, raf.getChannel(), raf.length(), minFileSize)) {
+        if (!allocate(lock, raf, raf.length(), minFileSize)) {
             hook.onOpen(file, raf.getChannel(), minFileSize);
         }
         ensureSize(raf, minFileSize);
@@ -64,10 +68,16 @@ final class InitialisingFileProvisioner implements FileProvisioner {
     @Override
     public void extend(final LockFile lock, final RandomAccessFile raf, final long currentSize, final long size)
             throws IOException {
-        if (!zeroFillAllocator.allocate(lock, raf.getChannel(), currentSize, size)) {
+        if (!allocate(lock, raf, currentSize, size)) {
             hook.onExtend(file, raf.getChannel(), size);
         }
         ensureSize(raf, size);
+    }
+
+    private boolean allocate(final LockFile lock, final RandomAccessFile raf, final long currentSize, final long size)
+            throws IOException {
+        return hugePageAllocator.allocate(raf, currentSize, size) ||
+                zeroFillAllocator.allocate(lock, raf.getChannel(), currentSize, size);
     }
 
     @Override
