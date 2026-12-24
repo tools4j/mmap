@@ -8,6 +8,7 @@ on:
       - 'etc/linux-checks/**'
       - 'mmap-perf/linux-perf*.sh'
       - '.github/workflows/linux-checks.yml'
+      - '.github/scripts/notices.py'
 
 permissions:
   contents: read
@@ -36,30 +37,12 @@ jobs:
       - name: Run checks
         run: java --enable-native-access=ALL-UNNAMED etc/linux-checks/HugePageCheck.java run > huge-page-check.md
       - name: Publish the report as annotations
-        # notices per section, readable through the API without a login, unlike the log and the job summary;
-        # split at rows, as GitHub cuts a notice after 4096 characters, and printed by up to three steps, as GitHub
-        # keeps 10 notices per step
+        # notices per section, readable through the API without a login, see .github/scripts/notices.py; printed by
+        # up to three steps, as GitHub keeps 10 notices per step
         if: always()
         run: |
           cat huge-page-check.md
-          python3 - > notices.txt <<'EOF'
-          import re
-          text = open('huge-page-check.md').read()
-          for section in re.split(r'\n(?=## )', text)[1:]:
-              title, _, body = section.partition('\n')
-              title = title[3:].replace(",", ";").replace(":", "")
-              parts, part = [], ''
-              for row in body.strip().split('\n'):
-                  if part and len(part) + len(row) + 1 > 4000:
-                      parts.append(part)
-                      part = ''
-                  part += ('\n' if part else '') + row
-              parts.append(part)
-              for i, part in enumerate(parts):
-                  suffix = f' ({i + 1}/{len(parts)})' if len(parts) > 1 else ''
-                  part = part.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
-                  print(f'::notice title={title}{suffix}::{part}')
-          EOF
+          python3 .github/scripts/notices.py huge-page-check.md > notices.txt
           echo "$(wc -l < notices.txt) notices"
           sed -n 1,10p notices.txt
       - name: Publish the report as annotations (2)
