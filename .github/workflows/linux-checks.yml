@@ -27,8 +27,9 @@ jobs:
         with:
           distribution: 'zulu'
           java-version: '25'
-      - name: Mount hugetlbfs and tmpfs with transparent huge pages
+      - name: Mount hugetlbfs, tmpfs with transparent huge pages and xfs
         run: |
+          command -v mkfs.xfs >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q xfsprogs; }
           chmod +x etc/linux-checks/huge-pages.sh
           sudo etc/linux-checks/huge-pages.sh setup 128
       - name: Run checks

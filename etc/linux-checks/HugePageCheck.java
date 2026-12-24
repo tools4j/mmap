@@ -55,11 +55,11 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * <pre>
  * java --enable-native-access=ALL-UNNAMED etc/linux-checks/HugePageCheck.java run [&lt;dir&gt;...]
  * </pre>
- * Without directories it checks a disk directory ({@code build/linux-checks}), {@code /dev/shm}, and every
- * {@code hugetlbfs} mount and {@code tmpfs} mount with a {@code huge=} option it finds, such as those that
- * {@code huge-pages.sh setup} mounts. Checks that may crash the JVM with {@code SIGBUS} run in a child JVM. The
- * report is Markdown, also appended to {@code $GITHUB_STEP_SUMMARY} if set. The exit code is 0 unless the program
- * itself fails: the checks report facts, they don't pass or fail.
+ * Without directories it checks a disk directory ({@code build/linux-checks}), {@code /dev/shm}, every
+ * {@code hugetlbfs} mount and {@code tmpfs} mount with a {@code huge=} option it finds, and the mounts under
+ * {@code /mnt/mmap-*} that {@code huge-pages.sh setup} creates. Checks that may crash the JVM with {@code SIGBUS} run
+ * in a child JVM. The report is Markdown, also appended to {@code $GITHUB_STEP_SUMMARY} if set. The exit code is 0
+ * unless the program itself fails: the checks report facts, they don't pass or fail.
  */
 public enum HugePageCheck {
     ;
@@ -68,6 +68,8 @@ public enum HugePageCheck {
     private static final long MB = 1024 * KB;
     private static final long CHECK_SIZE = 64 * MB;
     private static final long OVERLAP = 64 * KB;
+    private static final long ADVICE_SIZE = 32 * MB;
+    private static final String SETUP_MOUNTS = "/mnt/mmap-";
     private static final String CHILD = "child";
     private static final String LOCK_FILE = "check.lck";
 
@@ -94,9 +96,10 @@ public enum HugePageCheck {
                 Usage: java --enable-native-access=ALL-UNNAMED etc/linux-checks/HugePageCheck.java run [<dir>...]
 
                   <dir>  directories to check, each on its own file system; by default build/linux-checks (disk),
-                         /dev/shm, and every hugetlbfs mount and tmpfs mount with a huge= option found
+                         /dev/shm, every hugetlbfs mount and tmpfs mount with a huge= option found, and the
+                         mounts under /mnt/mmap-*
 
-                Mount hugetlbfs and tmpfs with transparent huge pages first with
+                Mount hugetlbfs, tmpfs with transparent huge pages and xfs first with
                   sudo etc/linux-checks/huge-pages.sh setup [<huge pages>]
                 Linux and Java 22 or later only. Checks that may crash the JVM run in a child JVM.""");
     }
@@ -113,7 +116,8 @@ public enum HugePageCheck {
             dirs.add(Path.of("/dev/shm"));
             for (final Mount mount : Mount.all()) {
                 final boolean huge = mount.type().equals("hugetlbfs") ||
-                        mount.type().equals("tmpfs") && mount.hasHugeOption();
+                        mount.type().equals("tmpfs") && mount.hasHugeOption() ||
+                        mount.point().startsWith(SETUP_MOUNTS);
                 if (huge && Files.isWritable(Path.of(mount.point()))) {//not e.g. /dev/hugepages, owned by root
                     dirs.add(Path.of(mount.point()));
                 }
@@ -155,6 +159,7 @@ public enum HugePageCheck {
         report.row("THP enabled", readOrNa("/sys/kernel/mm/transparent_hugepage/enabled"));
         report.row("THP shmem_enabled", readOrNa("/sys/kernel/mm/transparent_hugepage/shmem_enabled"));
         report.row("THP defrag", readOrNa("/sys/kernel/mm/transparent_hugepage/defrag"));
+        report.row("THP size (hpage_pmd_size)", thpSize() + " bytes");
     }
 
     private static void directory(final Report report, final Path dir, final Path checkDir) throws Throwable {
@@ -177,11 +182,9 @@ public enum HugePageCheck {
             return;
         }
         populate(report, checkDir, size, pageSize, hugetlbfs);
-        if (mount.type().equals("tmpfs")) {
-            transparentHugePages(report, checkDir);
-        }
         if (!hugetlbfs) {
             report.row("fallocate " + mb(size), Native.fallocateResult(checkDir.resolve("fallocate"), size));
+            hugePageAdvice(report, checkDir);
         }
     }
 
@@ -303,22 +306,123 @@ public enum HugePageCheck {
         }
     }
 
-    //--- transparent huge pages on tmpfs ---
+    //--- huge page advice ---
 
-    private static void transparentHugePages(final Report report, final Path dir) throws Throwable {
-        final long size = 16 * MB;
+    /**
+     * Which pages the huge page advices give a mapping at an address aligned to the THP size: of a new file, created
+     * through ftruncate or fallocate, and of a written file evicted from the page cache, mapped read-only
+     */
+    private static void hugePageAdvice(final Report report, final Path dir) throws Throwable {
+        final long thp = thpSize();
+        final Path file = dir.resolve("advice");
         try (Arena arena = Arena.ofConfined()) {
-            for (final boolean advise : new boolean[] {false, true}) {
-                final Path file = dir.resolve("thp-" + advise);
-                final MemorySegment mapping = Native.createAndMap(arena, file, size, false);
-                final String advice = advise ? Native.result(Native.madvise(mapping, size, Native.MADV_HUGEPAGE)) :
-                        "not advised";
-                touchPages(mapping, size, Native.pageSize());
-                report.row("THP: " + mb(size) + " touched, madvise(MADV_HUGEPAGE) " + advice,
-                        "address 2 MB aligned: " + (mapping.address() % (2 * MB) == 0) + ", " +
-                        Smaps.hugeFields(mapping.address()));
-                Native.unmap(mapping, size);
+            final MemorySegment mapping = Native.createAndMap(arena, file, ADVICE_SIZE, false);
+            report.row("advice: address of a " + mb(ADVICE_SIZE) + " mapping chosen by the kernel",
+                    (mapping.address() % thp == 0 ? "" : "not ") + "aligned to the THP size");
+            Native.unmap(mapping, ADVICE_SIZE);
+        } finally {
+            Files.deleteIfExists(file);
+        }
+        for (final boolean allocate : new boolean[] {false, true}) {
+            for (final Advice advice : Advice.values()) {
+                report.row("advice: " + (allocate ? "fallocate" : "ftruncate") + ", " +
+                        advice.steps("MADV_POPULATE_WRITE"), adviseWritable(file, thp, allocate, advice));
             }
+        }
+        for (final Advice advice : List.of(Advice.NONE, Advice.HUGEPAGE, Advice.COLLAPSE)) {
+            report.row("advice: written, fsynced, evicted, read-only, " + advice.steps("MADV_POPULATE_READ"),
+                    adviseReadOnly(file, thp, advice));
+        }
+    }
+
+    private static String adviseWritable(final Path file, final long thp, final boolean allocate,
+                                         final Advice advice) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            final int fd = Native.createFile(file, ADVICE_SIZE, allocate);
+            final MemorySegment mapping;
+            try {
+                mapping = Native.mapAligned(arena, fd, ADVICE_SIZE, thp, true);
+            } finally {
+                Native.close(fd);
+            }
+            final String result = advise(mapping, advice, Native.MADV_POPULATE_WRITE);
+            Native.unmap(mapping, ADVICE_SIZE);
+            return result;
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    private static String adviseReadOnly(final Path file, final long thp, final Advice advice) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            final int fd = Native.createFile(file, ADVICE_SIZE, false);
+            final String evicted;
+            final MemorySegment mapping;
+            try {
+                final MemorySegment written = Native.map(arena, fd, 0, ADVICE_SIZE, true);
+                touchPages(written, ADVICE_SIZE, Native.pageSize());
+                Native.unmap(written, ADVICE_SIZE);
+                evicted = Native.evict(fd, ADVICE_SIZE);
+                mapping = Native.mapAligned(arena, fd, ADVICE_SIZE, thp, false);
+            } finally {
+                Native.close(fd);
+            }
+            final String result = evicted + "; " + advise(mapping, advice, Native.MADV_POPULATE_READ);
+            Native.unmap(mapping, ADVICE_SIZE);
+            return result;
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /** Gives the advice, populates the mapping, and returns each step's result and the huge pages mapped */
+    private static String advise(final MemorySegment mapping, final Advice advice, final int populate)
+            throws Throwable {
+        final List<String> steps = new ArrayList<>();
+        if (advice.before()) {
+            steps.add(timedAdvice(advice.label, mapping, advice.value));
+        }
+        steps.add(timedAdvice("populate", mapping, populate));
+        if (advice == Advice.COLLAPSE) {
+            steps.add(timedAdvice(advice.label, mapping, advice.value));
+        }
+        steps.add(Smaps.hugeFields(mapping.address()));
+        return String.join("; ", steps);
+    }
+
+    private static String timedAdvice(final String step, final MemorySegment mapping, final int advice)
+            throws Throwable {
+        final int[] errno = new int[1];
+        final Measurement measurement = Measurement.of(() ->
+                errno[0] = Native.madvise(mapping, mapping.byteSize(), advice));
+        return step + " " + Native.result(errno[0]) + (errno[0] == 0 ? ", " + measurement : "");
+    }
+
+    /** A huge page advice given before populating a mapping, or a collapse after */
+    private enum Advice {
+        NONE("", 0),
+        HUGEPAGE("MADV_HUGEPAGE", Native.MADV_HUGEPAGE),
+        NOHUGEPAGE("MADV_NOHUGEPAGE", Native.MADV_NOHUGEPAGE),
+        COLLAPSE("MADV_COLLAPSE", Native.MADV_COLLAPSE);
+
+        final String label;
+        final int value;
+
+        Advice(final String label, final int value) {
+            this.label = label;
+            this.value = value;
+        }
+
+        boolean before() {
+            return this == HUGEPAGE || this == NOHUGEPAGE;
+        }
+
+        String steps(final String populate) {
+            return switch (this) {
+                case NONE -> populate + " only";
+                case COLLAPSE -> populate + ", then " + label;
+                default -> label + ", then " + populate;
+            };
         }
     }
 
@@ -425,6 +529,12 @@ public enum HugePageCheck {
 
     //--- helpers ---
 
+    /** The transparent huge page size, 2 MB if unknown */
+    private static long thpSize() {
+        final String size = readOrNa("/sys/kernel/mm/transparent_hugepage/hpage_pmd_size");
+        return size.equals("n/a") ? 2 * MB : Long.parseLong(size);
+    }
+
     private static long freeHugePages() throws IOException {
         final Map<String, String> meminfo = meminfo();
         return Long.parseLong(meminfo.get("HugePages_Free")) - Long.parseLong(meminfo.get("HugePages_Rsvd"));
@@ -481,25 +591,28 @@ public enum HugePageCheck {
         void run() throws Throwable;
     }
 
-    /** Elapsed time and minor page faults of the process while an action runs */
-    private record Measurement(long nanos, long minorFaults) {
+    /** Elapsed time and page faults of the process while an action runs */
+    private record Measurement(long nanos, long minorFaults, long majorFaults) {
         static Measurement of(final Action action) throws Throwable {
-            final long faults = processMinorFaults();
+            final long[] faults = processFaults();
             final long start = System.nanoTime();
             action.run();
             final long nanos = System.nanoTime() - start;
-            return new Measurement(nanos, processMinorFaults() - faults);
+            final long[] after = processFaults();
+            return new Measurement(nanos, after[0] - faults[0], after[1] - faults[1]);
         }
 
-        /** Field 10 of /proc/self/stat, counting the fields after the command name in parentheses from 3 */
-        private static long processMinorFaults() throws IOException {
+        /** Fields 10 and 12 of /proc/self/stat, counting the fields after the command name in parentheses from 3 */
+        private static long[] processFaults() throws IOException {
             final String stat = Files.readString(Path.of("/proc/self/stat"));
-            return Long.parseLong(stat.substring(stat.lastIndexOf(')') + 2).split(" ")[7]);
+            final String[] fields = stat.substring(stat.lastIndexOf(')') + 2).split(" ");
+            return new long[] {Long.parseLong(fields[7]), Long.parseLong(fields[9])};
         }
 
         @Override
         public String toString() {
-            return String.format("%.2f ms, %d minor faults", nanos / 1e6, minorFaults);
+            return String.format("%.2f ms, %d minor faults", nanos / 1e6, minorFaults) +
+                    (majorFaults == 0 ? "" : ", " + majorFaults + " major faults");
         }
     }
 
@@ -590,14 +703,21 @@ public enum HugePageCheck {
         ;
 
         static final int MADV_HUGEPAGE = 14;
+        static final int MADV_NOHUGEPAGE = 15;
         static final int MADV_POPULATE_READ = 22;
         static final int MADV_POPULATE_WRITE = 23;
+        static final int MADV_COLLAPSE = 25;
         private static final int O_RDONLY = 0;
         private static final int O_RDWR = 2;
         private static final int O_CREAT = 0100;
+        private static final int PROT_NONE = 0;
         private static final int PROT_READ = 1;
         private static final int PROT_WRITE = 2;
         private static final int MAP_SHARED = 1;
+        private static final int MAP_PRIVATE = 2;
+        private static final int MAP_FIXED = 0x10;
+        private static final int MAP_ANONYMOUS = 0x20;
+        private static final int POSIX_FADV_DONTNEED = 4;
         private static final int SC_PAGESIZE = 30;
         private static final long MAP_FAILED = -1;
 
@@ -622,6 +742,9 @@ public enum HugePageCheck {
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG));
         private static final MethodHandle MADVISE = downcall("madvise",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT));
+        private static final MethodHandle FSYNC = downcall("fsync", FunctionDescriptor.of(JAVA_INT, JAVA_INT));
+        private static final MethodHandle POSIX_FADVISE = downcall("posix_fadvise",
+                FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_INT));
         private static final MethodHandle SYSCONF = downcall("sysconf", FunctionDescriptor.of(JAVA_LONG, JAVA_INT));
         private static final MethodHandle STRERROR = LINKER.downcallHandle(LIBC.find("strerror").orElseThrow(),
                 FunctionDescriptor.of(ADDRESS, JAVA_INT));
@@ -645,9 +768,11 @@ public enum HugePageCheck {
             }
             final String name = switch (errno) {
                 case 1 -> "EPERM";
+                case 11 -> "EAGAIN";
                 case 12 -> "ENOMEM";
                 case 13 -> "EACCES";
                 case 14 -> "EFAULT";
+                case 16 -> "EBUSY";
                 case 19 -> "ENODEV";
                 case 22 -> "EINVAL";
                 case 28 -> "ENOSPC";
@@ -749,6 +874,43 @@ public enum HugePageCheck {
                 throw new IOException("mmap of " + length + " bytes at " + offset + ": " + result(errno()));
             }
             return address.reinterpret(length, arena, null);
+        }
+
+        /** Maps the file at an address aligned as given, reserving the range first and mapping into it */
+        static MemorySegment mapAligned(final Arena arena, final int fd, final long length, final long alignment,
+                                        final boolean writable) throws Throwable {
+            final long reserved = length + alignment;
+            final MemorySegment reservation = (MemorySegment) MMAP.invoke(STATE, MemorySegment.NULL, reserved,
+                    PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0L);
+            if (reservation.address() == MAP_FAILED) {
+                throw new IOException("mmap reserving " + reserved + " bytes: " + result(errno()));
+            }
+            final long start = reservation.address();
+            final long aligned = (start + alignment - 1) & -alignment;
+            final int protection = writable ? PROT_READ | PROT_WRITE : PROT_READ;
+            final MemorySegment address = (MemorySegment) MMAP.invoke(STATE, MemorySegment.ofAddress(aligned),
+                    length, protection, MAP_SHARED | MAP_FIXED, fd, 0L);
+            if (address.address() == MAP_FAILED) {
+                final String error = result(errno());
+                unmap(reservation, reserved);
+                throw new IOException("mmap of " + length + " bytes at an aligned address: " + error);
+            }
+            if (aligned > start) {
+                unmap(MemorySegment.ofAddress(start), aligned - start);
+            }
+            if (start + reserved > aligned + length) {
+                unmap(MemorySegment.ofAddress(aligned + length), start + reserved - aligned - length);
+            }
+            return address.reinterpret(length, arena, null);
+        }
+
+        /** Writes the file's pages to disk and drops them from the page cache, where the file system can */
+        static String evict(final int fd, final long length) throws Throwable {
+            if ((int) FSYNC.invoke(STATE, fd) != 0) {
+                return "fsync " + result(errno());
+            }
+            final int error = (int) POSIX_FADVISE.invoke(STATE, fd, 0L, length, POSIX_FADV_DONTNEED);
+            return error == 0 ? "evicted" : "posix_fadvise " + result(error);
         }
 
         static String mapResult(final int fd, final long offset, final long length) throws Throwable {

@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Prepares the file systems for HugePageCheck.java on Linux: reserves huge pages, mounts hugetlbfs and two tmpfs with
-# transparent huge pages, owned by the user calling sudo; teardown undoes it. Needs root.
+# Prepares the file systems for HugePageCheck.java on Linux: reserves huge pages, mounts hugetlbfs, two tmpfs with
+# transparent huge pages and, if mkfs.xfs is installed, xfs on a loop device, owned by the user calling sudo;
+# teardown undoes it. Needs root.
 set -euo pipefail
 
 HUGETLBFS=/mnt/mmap-huge
 THP_ALWAYS=/mnt/mmap-thp-always
 THP_ADVISE=/mnt/mmap-thp-advise
+XFS=/mnt/mmap-xfs
+XFS_IMAGE=/mnt/mmap-xfs.img
 
 usage() {
     cat <<EOF
@@ -14,6 +17,7 @@ Usage: sudo $0 setup [<huge pages>]
            $HUGETLBFS        hugetlbfs, default huge page size
            $THP_ALWAYS  tmpfs, huge=always
            $THP_ADVISE  tmpfs, huge=advise
+           $XFS         xfs on a 1 GB loop device, if mkfs.xfs is installed (package xfsprogs)
        sudo $0 teardown
          unmounts them and releases the reserved huge pages
 EOF
@@ -33,14 +37,26 @@ setup() {
     mounted "$THP_ALWAYS" || mount -t tmpfs -o "$ids,mode=0755,size=512m,huge=always" none "$THP_ALWAYS"
     mounted "$THP_ADVISE" || mount -t tmpfs -o "$ids,mode=0755,size=512m,huge=advise" none "$THP_ADVISE"
     grep -E '^(HugePages_|Hugepagesize)' /proc/meminfo
-    findmnt -n -o TARGET,FSTYPE,OPTIONS "$HUGETLBFS" "$THP_ALWAYS" "$THP_ADVISE" || true
+    if command -v mkfs.xfs >/dev/null; then
+        mkdir -p "$XFS"
+        if ! mounted "$XFS"; then
+            truncate -s 1G "$XFS_IMAGE"
+            mkfs.xfs -q -f "$XFS_IMAGE"
+            mount -o loop "$XFS_IMAGE" "$XFS"
+            chown "$(id -u "$user"):$(id -g "$user")" "$XFS"
+        fi
+    else
+        echo "mkfs.xfs not found, $XFS not mounted (install xfsprogs)"
+    fi
+    findmnt -n -o TARGET,FSTYPE,OPTIONS "$HUGETLBFS" "$THP_ALWAYS" "$THP_ADVISE" "$XFS" || true
 }
 
 teardown() {
-    for dir in "$HUGETLBFS" "$THP_ALWAYS" "$THP_ADVISE"; do
+    for dir in "$HUGETLBFS" "$THP_ALWAYS" "$THP_ADVISE" "$XFS"; do
         if mounted "$dir"; then umount "$dir"; fi
         rmdir "$dir" 2>/dev/null || true
     done
+    rm -f "$XFS_IMAGE"
     sysctl -q -w vm.nr_hugepages=0
 }
 
