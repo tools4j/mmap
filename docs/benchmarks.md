@@ -100,7 +100,9 @@ appender's mapping or the syncer's.
 
 ## Before and after a change
 To compare the mmap queue before and after a change, `mmap-perf/perf-baseline.sh run` (from source) runs a fixed set
-of scenarios several times and summarises them; `mmap-perf/perf-baseline.sh compare <before> <after>` prints two runs
+of scenarios several times and summarises them (one receiver each, so that the busy-spinning threads leave CPUs to
+the mapping runtime, JIT and GC; two senders and two receivers only with 6 CPUs or more);
+`mmap-perf/perf-baseline.sh compare <before> <after>` prints two runs
 side by side, and `compare <before>... -- <after>...` pools several runs per side, so that the spread between runs
 shows how large a change must be to be real. Without arguments it prints its usage.
 

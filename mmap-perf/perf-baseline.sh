@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 #
-# Runs a fixed set of mmap-perf queue scenarios several times -- latency at the default rate, throughput, two senders
-# and larger messages -- so that the same set can be repeated after a change and compared with an earlier run.
+# Runs a fixed set of mmap-perf queue scenarios several times -- latency at the default rate, throughput, larger
+# messages, and with 6 CPUs or more two senders and two receivers -- so that the same set can be repeated after a
+# change and compared with an earlier run.
 # Rounds run the scenarios in turn, so that drift of the machine affects all scenarios alike.
 #
 set -euo pipefail
 
+# name|minimum CPUs|options: one receiver, so that busy-spinning threads leave CPUs to the mapping runtime, JIT and GC
 SCENARIOS=(
-    "latency|"
-    "throughput|--rate 0"
-    "senders-2|--senders 2"
-    "length-1000|--length 1000 --messages 3m"
+    "latency|1|--receivers 1"
+    "throughput|1|--rate 0 --receivers 1"
+    "senders-2|6|--senders 2 --receivers 2"
+    "length-1000|1|--length 1000 --messages 3m --receivers 1"
 )
+
+name_of() { echo "${1%%|*}"; }
+min_cpus_of() { local rest="${1#*|}"; echo "${rest%%|*}"; }
+options_of() { local rest="${1#*|}"; echo "${rest#*|}"; }
+cpus() { nproc 2> /dev/null || sysctl -n hw.ncpu; }
 
 usage() {
     cat <<EOF
@@ -28,9 +35,11 @@ Usage:
   $0 -h | --help
       prints this help
 
-Scenarios (mmap queue, otherwise mmap-perf's defaults: 1 sender, 2 receivers, 100 bytes, 1M msg/s, 11M messages
-of which 1M warmup):
-$(for scenario in "${SCENARIOS[@]}"; do printf '  %-12s %s\n' "${scenario%%|*}" "${scenario#*|}"; done)
+Scenarios (mmap queue, otherwise mmap-perf's defaults: 1 sender, 100 bytes, 1M msg/s, 11M messages of which 1M
+warmup), skipped with fewer available CPUs than given:
+$(for scenario in "${SCENARIOS[@]}"; do
+    printf '  %-12s %s CPUs  %s\n' "$(name_of "$scenario")" "$(min_cpus_of "$scenario")" "$(options_of "$scenario")"
+done)
 
 Environment (defaults in brackets):
   RUNS [5]                      runs per scenario
@@ -150,6 +159,7 @@ run_scenarios() {
         echo "date:   $(date '+%Y-%m-%d %H:%M')"
         echo "java:   $("$java" -version 2>&1 | tail -1)"
         echo "os:     $(uname -sm)"
+        echo "cpus:   $(cpus)"
         echo "runs:   ${RUNS:-5}, pause: ${PAUSE:-10} s, PERF_OPTS: ${PERF_OPTS:-none}, JAVA_OPTS: ${JAVA_OPTS:-none}"
     } > "$out/info.txt"
 
@@ -157,15 +167,21 @@ run_scenarios() {
     for ((run = 1; run <= ${RUNS:-5}; run++)); do
         for position in "${!SCENARIOS[@]}"; do
             local scenario="${SCENARIOS[$position]}"
-            local name="${scenario%%|*}"
+            local name
+            name="$(name_of "$scenario")"
+            if [[ "$(cpus)" -lt "$(min_cpus_of "$scenario")" ]]; then
+                [[ "$run" -gt 1 ]] || echo "Skipping $name: $(cpus) CPUs, $(min_cpus_of "$scenario") needed"
+                continue
+            fi
             local file="$out/$((position + 1))-$name-run$run.txt"
-            if [[ "$run" -gt 1 || "$position" -gt 0 ]]; then
+            if [[ -n "${started:-}" ]]; then
                 sleep "${PAUSE:-10}"
             fi
+            local started=1
             echo "$(date +%T) run $run: $name"
             # shellcheck disable=SC2086 #the options are split into words on purpose
-            "$java" ${JAVA_OPTS:-} -jar "$jar" --queue mmap --dir "$queue_dir" ${scenario#*|} ${PERF_OPTS:-} \
-                    > "$file" 2>&1 || { echo "Failed, see $file" >&2; exit 1; }
+            "$java" ${JAVA_OPTS:-} -jar "$jar" --queue mmap --dir "$queue_dir" $(options_of "$scenario") \
+                    ${PERF_OPTS:-} > "$file" 2>&1 || { echo "Failed, see $file" >&2; exit 1; }
         done
     done
     echo "$(date +%T) done"
