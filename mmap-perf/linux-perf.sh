@@ -19,6 +19,7 @@ SHM_DIR="${SHM_DIR:-/dev/shm}"
 THP_ADVISE_DIR="${THP_ADVISE_DIR:-/mnt/mmap-thp-advise}"
 THP_ALWAYS_DIR="${THP_ALWAYS_DIR:-/mnt/mmap-thp-always}"
 HUGETLBFS_DIR="${HUGETLBFS_DIR:-/mnt/mmap-huge}"
+PIN_SET="${PIN+set}"
 PIN="${PIN-2-}"
 SETUP_HINT="run sudo mmap-perf/linux-perf-setup.sh setup"
 
@@ -64,7 +65,8 @@ Environment (defaults in brackets):
   THP_ALWAYS_DIR  tmpfs effectively mounted huge=always, 5 GB free [/mnt/mmap-thp-always]
   HUGETLBFS_DIR   hugetlbfs with 2 MB pages, 1600 of them free [/mnt/mmap-huge]
   PIN             CPUs for mmap-perf's --pin, empty for none; needs 6 CPUs, whole cores with simultaneous
-                  multithreading off, which linux-perf-setup.sh does [2-]
+                  multithreading off, which linux-perf-setup.sh does [2-, on hybrid CPUs the performance cores
+                  but the first two]
   RUNS            runs per perf-baseline.sh scenario and of chronicle [5, 2 with --quick]
 
 The /mnt directories are mounted by linux-perf-setup.sh, which needs root; without them, the runs needing them are
@@ -357,10 +359,39 @@ check_prerequisites() {
         echo "Warning: simultaneous multithreading is on, pinned threads may share a core:" \
              "$SETUP_HINT, or turn it off yourself"
     fi
-    if [[ -n "$PIN" && "$(nproc)" -lt 6 ]]; then
+    if [[ -z "$PIN_SET" && -s /sys/devices/cpu_atom/cpus ]]; then
+        pin_performance_cores
+    elif [[ -n "$PIN" && "$(nproc)" -lt 6 ]]; then
         echo "Warning: only $(nproc) CPUs, running without pinning"
         PIN=""
     fi
+}
+
+# the CPUs of the cpulists, comma separated: those in all of them
+PYTHON_CPUS='
+import sys
+def cpus(path):
+    result = set()
+    for part in open(path).read().strip().split(","):
+        first, _, last = part.partition("-")
+        result.update(range(int(first), int(last or first) + 1))
+    return result
+print(",".join(map(str, sorted(set.intersection(*map(cpus, sys.argv[1:]))))))
+'
+
+# on a hybrid CPU, pins to the online performance cores but the first two, as efficiency cores are slower
+pin_performance_cores() {
+    local cores count
+    cores="$(python3 -c "$PYTHON_CPUS" /sys/devices/cpu_core/cpus /sys/devices/system/cpu/online)"
+    count="$(echo "$cores" | tr ',' '\n' | grep -c .)"
+    if [[ "$count" -lt 6 ]]; then
+        echo "Warning: hybrid CPU with only $count performance cores online, running without pinning"
+        PIN=""
+        return
+    fi
+    PIN="${cores#*,}"
+    PIN="${PIN#*,}"
+    echo "Hybrid CPU: pinning to performance cores only, PIN=$PIN (the first two left to the OS)"
 }
 
 # prints the status of an item: done, failed, run, or skip with the reason
