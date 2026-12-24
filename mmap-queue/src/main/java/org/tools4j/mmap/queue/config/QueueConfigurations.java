@@ -398,6 +398,23 @@ public enum QueueConfigurations {
 
     /**
      * Name of the system property to override the default
+     * {@linkplain AppenderConfig#appendingCapacity() appending capacity} of appenders.
+     */
+    public static final String APPENDER_APPENDING_CAPACITY_PROPERTY = "mmap.queue.appenderAppendingCapacity";
+    /**
+     * The default {@linkplain AppenderConfig#appendingCapacity() appending capacity} of appenders, used if system
+     * property {@value #APPENDER_APPENDING_CAPACITY_PROPERTY} is not set: zero, the safe entry length of the queue if
+     * its payload overlap size is positive, and otherwise {@value #APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP}
+     * bytes.
+     */
+    public static final int APPENDER_APPENDING_CAPACITY_DEFAULT = 0;
+    /**
+     * The {@linkplain AppenderConfig#appendingCapacity() appending capacity} of appenders configured with zero, the
+     * default, for a queue without payload overlap.
+     */
+    public static final int APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP = 1024;
+    /**
+     * Name of the system property to override the default
      * {@linkplain AppenderConfig#maxOpenHeaderFiles() maximum number of open header files} of appenders.
      */
     public static final String MAX_OPEN_APPENDER_HEADER_FILES_PROPERTY =  "mmap.queue.maxOpenAppenderHeaderFiles";
@@ -1040,6 +1057,18 @@ public enum QueueConfigurations {
     }
 
     // APPENDER
+    /**
+     * Returns the default {@linkplain AppenderConfig#appendingCapacity() appending capacity} of appenders.
+     *
+     * @return the value of system property {@value #APPENDER_APPENDING_CAPACITY_PROPERTY} if set, and
+     *         {@link #APPENDER_APPENDING_CAPACITY_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is invalid
+     */
+    public static int defaultAppenderAppendingCapacity() {
+        return intProperty(APPENDER_APPENDING_CAPACITY_PROPERTY, QueueValidations::validateAppendingCapacity,
+                APPENDER_APPENDING_CAPACITY_DEFAULT);
+    }
+
     /**
      * Returns the default {@linkplain AppenderConfig#maxOpenHeaderFiles() maximum number of open header files} of
      * appenders.

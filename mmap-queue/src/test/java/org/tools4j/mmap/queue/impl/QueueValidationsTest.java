@@ -67,7 +67,7 @@ class QueueValidationsTest {
                 QueueValidations.validateHugePageLayout(hugePageLayout().payloadOverlapSize(64 * 1024), DIRECTORY,
                         HUGE_PAGE_SIZE));
         assertEquals("Payload overlap size 65536 of queue '" + DIRECTORY.getAbsolutePath() + "' is not a multiple " +
-                "of the huge page size 2097152 of hugetlbfs; set mmap.queue.payloadOverlapSize to a multiple",
+                "of the huge page size 2097152 of hugetlbfs; set mmap.queue.payloadOverlapSize to 0 or a multiple",
                 e.getMessage());
     }
 
@@ -86,9 +86,10 @@ class QueueValidationsTest {
     }
 
     @Test
-    void hugePagesLargerThanSupportedForPayloadsAreRejected() {
-        final long gigabytePages = 1024 * 1024 * 1024;
-        assertThrows(IllegalArgumentException.class, () -> QueueValidations.validateHugePageLayout(
-                hugePageLayout(), DIRECTORY, gigabytePages));
+    void gigabytePagesWithoutPayloadOverlapAreValid() {
+        final int gigabyte = 1024 * 1024 * 1024;
+        assertDoesNotThrow(() -> QueueValidations.validateHugePageLayout(hugePageLayout().headerRegionSize(gigabyte)
+                .payloadRegionSize(gigabyte).payloadOverlapSize(0).minHeaderFileSize(gigabyte)
+                .minPayloadFileSize(gigabyte), DIRECTORY, gigabyte));
     }
 }

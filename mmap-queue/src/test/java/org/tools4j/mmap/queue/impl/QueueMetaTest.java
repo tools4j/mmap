@@ -387,7 +387,8 @@ class QueueMetaTest {
     @Test
     void invalidPayloadOverlapSizeIsRejected() throws IOException {
         Queue.open(queueDir(), OpenMode.CREATE).close();
-        writeMetaBytes(56, new byte[Integer.BYTES]);
+        writeMetaBytes(56, ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 4096 + 8)
+                .array());
         writeMetaChecksum();
         assertThrows(IllegalArgumentException.class, () -> QueueMetaFile.readLayout(new QueueFiles(queueDir())));
     }

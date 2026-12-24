@@ -134,7 +134,7 @@ Payload regions are mapped with an overlap beyond their end (see
 in, also across a region end or the end of a payload file. Two entry lengths follow from the queue layout, available
 through `Queue.layout()`:
 * the **safe entry length**, equal to the payload overlap size, `QueueLayoutConfig.safeEntryLength()`: an entry up
-  to this length fits at every position, and it is the capacity of `Appender.appending()`
+  to this length fits at every position, and it is the capacity of `Appender.appending()` by default
 * the **max entry length**, the payload region size plus the payload overlap size minus 8 bytes,
   `QueueLayoutConfig.maxEntryLength()`, for `Appender.appending(capacity)` and the `append(..)` methods: a longer entry
   that does not fit at the next position starts at the next payload region instead, leaving the rest of the current
@@ -142,8 +142,16 @@ through `Queue.layout()`:
 
 The payload overlap size is part of the queue layout, stored when the queue is created: 64 KB by default (system
 property `mmap.queue.payloadOverlapSize`, or `QueueConfigurator.payloadOverlapSize(..)`), limited to the payload region
-size unless set explicitly, and a positive multiple of 4096 up to the payload region size. Payload files are
-physically larger than the max payload file size by the overlap size.
+size unless set explicitly, and a non-negative multiple of 4096 up to the payload region size: of 4096 rather than
+of the page size, so that a queue moves between systems with different page sizes, for instance from x86 to a Mac
+with 16 KB pages, where an overlap that is not a page multiple only maps a few unused KB of address space. Payload
+files are physically larger than the max payload file size by the overlap size.
+
+The capacity of `Appender.appending()` is set per appender through `AppenderConfig.appendingCapacity()` (system
+property `mmap.queue.appenderAppendingCapacity`), by default the safe entry length, or 1 KB for a queue without
+payload overlap, where any entry may start at the next payload region. A capacity above the safe entry length starts
+an entry at the next payload region if the capacity does not fit at the next position, leaving up to the capacity
+unused per region.
 
 ## Durability
 Entries are durable once they are synced to disk: they then survive a crash of the machine or a power loss, not only

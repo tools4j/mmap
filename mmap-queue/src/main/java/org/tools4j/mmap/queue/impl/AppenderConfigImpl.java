@@ -29,7 +29,8 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.queue.impl.AppenderConfigDefaults.APPENDER_CONFIG_DEFAULTS;
 
-public record AppenderConfigImpl(MappingStrategyConfig headerMappingStrategy,
+public record AppenderConfigImpl(int appendingCapacity,
+                                 MappingStrategyConfig headerMappingStrategy,
                                  MappingStrategyConfig payloadMappingStrategy,
                                  int maxOpenHeaderFiles,
                                  int maxOpenPayloadFiles,
@@ -42,12 +43,13 @@ public record AppenderConfigImpl(MappingStrategyConfig headerMappingStrategy,
     }
 
     public AppenderConfigImpl(final AppenderConfig config) {
-        this(config.headerMappingStrategy(), config.payloadMappingStrategy(), config.maxOpenHeaderFiles(),
-                config.maxOpenPayloadFiles(), config.headerFilesToCreateAhead(), config.payloadFilesToCreateAhead(),
-                config.prefillHeaderFiles(), config.prefillPayloadFiles());
+        this(config.appendingCapacity(), config.headerMappingStrategy(), config.payloadMappingStrategy(),
+                config.maxOpenHeaderFiles(), config.maxOpenPayloadFiles(), config.headerFilesToCreateAhead(),
+                config.payloadFilesToCreateAhead(), config.prefillHeaderFiles(), config.prefillPayloadFiles());
     }
 
-    public AppenderConfigImpl(final MappingStrategyConfig headerMappingStrategy,
+    public AppenderConfigImpl(final int appendingCapacity,
+                              final MappingStrategyConfig headerMappingStrategy,
                               final MappingStrategyConfig payloadMappingStrategy,
                               final int maxOpenHeaderFiles,
                               final int maxOpenPayloadFiles,
@@ -55,6 +57,7 @@ public record AppenderConfigImpl(MappingStrategyConfig headerMappingStrategy,
                               final int payloadFilesToCreateAhead,
                               final boolean prefillHeaderFiles,
                               final boolean prefillPayloadFiles) {
+        this.appendingCapacity = appendingCapacity;
         this.headerMappingStrategy = requireNonNull(headerMappingStrategy);
         this.payloadMappingStrategy = requireNonNull(payloadMappingStrategy);
         this.maxOpenHeaderFiles = maxOpenHeaderFiles;
@@ -73,7 +76,8 @@ public record AppenderConfigImpl(MappingStrategyConfig headerMappingStrategy,
     @Override
     public String toString() {
         return "AppenderConfigImpl" +
-                ":headerMappingStrategy=" + headerMappingStrategy +
+                ":appendingCapacity=" + appendingCapacity +
+                "|headerMappingStrategy=" + headerMappingStrategy +
                 "|payloadMappingStrategy=" + payloadMappingStrategy +
                 "|maxOpenHeaderFiles=" + maxOpenHeaderFiles +
                 "|maxOpenPayloadFiles=" + maxOpenPayloadFiles +

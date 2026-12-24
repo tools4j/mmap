@@ -164,7 +164,8 @@ public final class QueueImpl implements Queue, Describable {
                 final String queueName = queueNameIfNotClosed();
                 final AppenderMappings mappings = AppenderMappings.create(files, metaFile, writerConfig,
                         appenderConfig);
-                return new AppenderImpl(queueName, mappings, writerConfig, onClose, durability, lifecycleListener);
+                return new AppenderImpl(queueName, mappings, writerConfig, appenderConfig, onClose, durability,
+                        lifecycleListener);
             });
         }
         lifecycleListener.onOpened(this);
