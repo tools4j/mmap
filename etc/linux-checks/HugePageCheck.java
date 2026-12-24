@@ -173,6 +173,15 @@ public enum HugePageCheck {
         report.row("FileStore.getBlockSize()", blockSize + " bytes");
         final long hugePageSize = hugetlbfs ? hugetlbPageSize(mount, blockSize) : 0;
         lockFiles(report, checkDir);
+        final boolean tmpfs = mount.type().equals("tmpfs");
+        if (tmpfs && Files.getFileStore(dir).getUsableSpace() < 2 * CHECK_SIZE) {
+            report.row("usable space", mb(Files.getFileStore(dir).getUsableSpace()) + ", only the full tmpfs checks");
+            report.row("populate " + mb(ADVICE_SIZE) + " beyond the size limit, 4 KB pages",
+                    childCheck("populateFull", checkDir, 0));
+            report.row("populate " + mb(ADVICE_SIZE) + " beyond the size limit, MADV_HUGEPAGE",
+                    childCheck("populateFullAdvised", checkDir, 0));
+            return;
+        }
         if (hugetlbfs) {
             report.row("huge page size (mount option or meminfo)", hugePageSize + " bytes");
             hugetlbfs(report, checkDir, hugePageSize);
@@ -187,7 +196,9 @@ public enum HugePageCheck {
         if (!hugetlbfs) {
             report.row("fallocate " + mb(size), Native.fallocateResult(checkDir.resolve("fallocate"), size));
             hugePageAdvice(report, checkDir);
-            if (!mount.type().equals("tmpfs")) {
+            if (tmpfs) {
+                provisionByPopulate(report, checkDir);
+            } else {
                 msyncSmallWrites(report, checkDir);
             }
         }
@@ -403,6 +414,63 @@ public enum HugePageCheck {
         return step + " " + Native.result(errno[0]) + (errno[0] == 0 ? ", " + measurement : "");
     }
 
+    //--- provisioning by populate on tmpfs ---
+
+    /**
+     * Whether a file's pages allocated through a temporary mapping, advised and populated, stay huge pages for later
+     * mappings, also after fallocate over them, as fallocate allocates 4 KB pages on {@code huge=advise}
+     */
+    private static void provisionByPopulate(final Report report, final Path dir) throws Throwable {
+        final long thp = thpSize();
+        final String provision = "provision: ftruncate, temporary mapping populated after MADV_HUGEPAGE and unmapped, ";
+        report.row(provision + "new mapping, " + Advice.NONE.steps("MADV_POPULATE_WRITE"),
+                provisioned(dir.resolve("provision"), thp, false, Advice.NONE));
+        report.row(provision + "new mapping, " + Advice.HUGEPAGE.steps("MADV_POPULATE_WRITE"),
+                provisioned(dir.resolve("provision"), thp, false, Advice.HUGEPAGE));
+        report.row(provision + "fallocate, new mapping, " + Advice.NONE.steps("MADV_POPULATE_WRITE"),
+                provisioned(dir.resolve("provision"), thp, true, Advice.NONE));
+    }
+
+    private static String provisioned(final Path file, final long thp, final boolean allocate,
+                                      final Advice advice) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            final int fd = Native.createFile(file, ADVICE_SIZE, false);
+            try {
+                final List<String> steps = new ArrayList<>();
+                final long hugeBefore = shmemHugePages();
+                final MemorySegment temporary = Native.mapAligned(arena, fd, ADVICE_SIZE, thp, true);
+                steps.add("temporary: " + advise(temporary, Advice.HUGEPAGE, Native.MADV_POPULATE_WRITE));
+                Native.unmap(temporary, ADVICE_SIZE);
+                steps.add("unmapped: ShmemHugePages +" + (shmemHugePages() - hugeBefore) / KB + " KB");
+                if (allocate) {
+                    final String result = Native.result(Native.fallocate(fd, ADVICE_SIZE));
+                    steps.add("fallocate " + result + ": ShmemHugePages +" + (shmemHugePages() - hugeBefore) / KB +
+                            " KB");
+                }
+                final MemorySegment mapping = Native.mapAligned(arena, fd, ADVICE_SIZE, thp, true);
+                steps.add("new mapping: " + advise(mapping, advice, Native.MADV_POPULATE_WRITE));
+                Native.unmap(mapping, ADVICE_SIZE);
+                return String.join("; ", steps);
+            } finally {
+                Native.close(fd);
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /** Populates a mapping of a file larger than the space left on a tmpfs, with or without advice */
+    private static String populateFull(final Arena arena, final Path file, final Advice advice) throws Throwable {
+        final int fd = Native.createFile(file, ADVICE_SIZE, false);
+        try {
+            final MemorySegment mapping = Native.mapAligned(arena, fd, ADVICE_SIZE, thpSize(), true);
+            System.out.println("mapped");
+            return advise(mapping, advice, Native.MADV_POPULATE_WRITE) + ", file " + mb(Files.size(file));
+        } finally {
+            Native.close(fd);
+        }
+    }
+
     //--- msync of small writes ---
 
     /** The cost of msync after each small write, as an appender syncing every entry, with 4 KB and huge pages */
@@ -597,6 +665,8 @@ public enum HugePageCheck {
                 }
                 case "tryLockExclusive" -> tryLock(dir.resolve(LOCK_FILE), false);
                 case "tryLockShared" -> tryLock(dir.resolve(LOCK_FILE), true);
+                case "populateFull" -> populateFull(arena, dir.resolve(check), Advice.NONE);
+                case "populateFullAdvised" -> populateFull(arena, dir.resolve(check), Advice.HUGEPAGE);
                 default -> throw new IllegalArgumentException("Unknown check: " + check);
             };
         } catch (final Throwable t) {
@@ -611,6 +681,10 @@ public enum HugePageCheck {
     private static long thpSize() {
         final String size = readOrNa("/sys/kernel/mm/transparent_hugepage/hpage_pmd_size");
         return size.equals("n/a") ? 2 * MB : Long.parseLong(size);
+    }
+
+    private static long shmemHugePages() throws IOException {
+        return parseSize(meminfo().get("ShmemHugePages").replace(" kB", "K"));
     }
 
     private static long freeHugePages() throws IOException {
@@ -937,6 +1011,10 @@ public enum HugePageCheck {
         }
 
         /** Allocates the file's space, keeping the file, so that its huge pages can be counted */
+        static int fallocate(final int fd, final long length) throws Throwable {
+            return (int) FALLOCATE.invoke(STATE, fd, 0, 0L, length) == 0 ? 0 : errno();
+        }
+
         static String fallocateKeeping(final Path file, final long length) throws Throwable {
             final int fd = open(file, O_RDWR | O_CREAT);
             try {
