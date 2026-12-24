@@ -429,6 +429,78 @@ public enum HugePageCheck {
                 provisioned(dir.resolve("provision"), thp, false, Advice.HUGEPAGE));
         report.row(provision + "fallocate, new mapping, " + Advice.NONE.steps("MADV_POPULATE_WRITE"),
                 provisioned(dir.resolve("provision"), thp, true, Advice.NONE));
+        report.row("provision as the library: file of 2 huge pages + 64 KB, then extended to 4 + 64 KB, each time " +
+                "a temporary mapping at a kernel-chosen address from the last huge page boundary, rounded up to huge " +
+                "pages beyond the file end, MADV_HUGEPAGE, populated to the file end", provisionedUnaligned(
+                dir.resolve("provision"), thp));
+        report.row("provision through fallocate for comparison: the same file sizes", fallocatedGrowth(
+                dir.resolve("provision"), thp));
+    }
+
+    /** Provisions as HugePageAllocator: the huge page at the file end allocated whole, for the file to grow into */
+    private static String provisionedUnaligned(final Path file, final long thp) throws Throwable {
+        try (Arena arena = Arena.ofConfined()) {
+            final int fd = Native.open(file, Native.O_RDWR | Native.O_CREAT);
+            try {
+                final List<String> steps = new ArrayList<>();
+                final long hugeBefore = shmemHugePages();
+                long size = 0;
+                for (final long newSize : new long[] {2 * thp + 64 * KB, 4 * thp + 64 * KB}) {
+                    final long start = size - size % thp;
+                    final long length = (newSize - start + thp - 1) / thp * thp;
+                    final long t0 = System.nanoTime();
+                    final MemorySegment temporary = Native.map(arena, fd, start, length, true);
+                    final long t1 = System.nanoTime();
+                    final String hugepage = Native.result(Native.madvise(temporary, length, Native.MADV_HUGEPAGE));
+                    final long t2 = System.nanoTime();
+                    Native.truncate(fd, newSize);
+                    final long t3 = System.nanoTime();
+                    final String populate = Native.result(Native.madvise(temporary, newSize - start,
+                            Native.MADV_POPULATE_WRITE));
+                    final long t4 = System.nanoTime();
+                    Native.unmap(temporary, length);
+                    final long t5 = System.nanoTime();
+                    steps.add("to " + newSize / KB + " KB: address " + (temporary.address() % thp == 0 ? "" : "not ") +
+                            "aligned, MADV_HUGEPAGE " + hugepage + ", populate " + populate + ", ShmemHugePages +" +
+                            (shmemHugePages() - hugeBefore) / KB + " KB, " + micros(t5 - t0) + " (mmap " +
+                            micros(t1 - t0) + ", madvise " + micros(t2 - t1) + ", ftruncate " + micros(t3 - t2) +
+                            ", populate " + micros(t4 - t3) + ", munmap " + micros(t5 - t4) + ")");
+                    size = newSize;
+                }
+                final MemorySegment mapping = Native.mapAligned(arena, fd, 4 * thp, thp, true);
+                steps.add("new mapping of 4 huge pages: " + advise(mapping, Advice.NONE, Native.MADV_POPULATE_WRITE));
+                Native.unmap(mapping, 4 * thp);
+                return String.join("; ", steps);
+            } finally {
+                Native.close(fd);
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /** The same growth as {@link #provisionedUnaligned} through fallocate, for the time it takes */
+    private static String fallocatedGrowth(final Path file, final long thp) throws Throwable {
+        final int fd = Native.open(file, Native.O_RDWR | Native.O_CREAT);
+        try {
+            final List<String> steps = new ArrayList<>();
+            final long hugeBefore = shmemHugePages();
+            for (final long newSize : new long[] {2 * thp + 64 * KB, 4 * thp + 64 * KB}) {
+                final long start = System.nanoTime();
+                final String result = Native.result(Native.fallocate(fd, newSize));
+                final long nanos = System.nanoTime() - start;
+                steps.add("to " + newSize / KB + " KB: fallocate " + result + ", ShmemHugePages +" +
+                        (shmemHugePages() - hugeBefore) / KB + " KB, " + micros(nanos));
+            }
+            return String.join("; ", steps);
+        } finally {
+            Native.close(fd);
+            Files.deleteIfExists(file);
+        }
+    }
+
+    private static String micros(final long nanos) {
+        return String.format("%.0f µs", nanos / 1e3);
     }
 
     private static String provisioned(final Path file, final long thp, final boolean allocate,
