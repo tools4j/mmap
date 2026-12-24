@@ -42,7 +42,8 @@ Topics:
   check          etc/linux-checks/HugePageCheck.java: the kernel's behaviour on this machine (3 min)
   hugepages      perf-baseline.sh runs on disk (pre-touch through madvise and by touching), /dev/shm, tmpfs with
                  huge=advise (huge page advice AUTO and OFF, with and without prefill), huge=always and hugetlbfs
-                 (9 runs of 8 min), with the CPU per thread from pidstat if installed (package sysstat)
+                 (9 runs of 8 min), with the CPU per thread from pidstat if installed (package sysstat) and the
+                 huge page, page fault and compaction counters of /proc/vmstat per run
   sync-cost      perf-baseline.sh runs on disk syncing at 1 and 10 ms intervals, and with checksums on and off,
                  compared with the run on disk of hugepages, which runs too if not done (4 runs of 8 min)
   sync-latency   bin/mmap-perf-sync, the latency of durable messages (15 min), SyncLatencyPerf (3 min), and
@@ -274,8 +275,11 @@ run_item() {
             pidstat=$!
         fi
         local status=0
+        vmstat_counters > "$dir/vmstat-before.txt"
         RUNS="$RUNS" QUEUE_DIR="$target" JAVA_OPTS="$java_opts" PERF_OPTS="$(pin_opts) $perf_opts" \
             "$PERF/perf-baseline.sh" run "$dir/results" > "$dir/console.log" 2>&1 || status=$?
+        vmstat_counters > "$dir/vmstat-after.txt"
+        vmstat_delta "$dir/vmstat-before.txt" "$dir/vmstat-after.txt" > "$dir/vmstat.txt"
         if [[ -n "$pidstat" ]]; then kill "$pidstat" 2>/dev/null || true; fi
         return "$status"
     fi
@@ -303,6 +307,23 @@ run_item() {
             FORKS="${QUICK:+1}" "$PERF/jmh-matrix.sh" run --with all -o "$dir/results" > "$dir/console.log" 2>&1 ;;
         chronicle) chronicle "$dir" "$target" ;;
     esac
+}
+
+# the /proc/vmstat counters telling whether huge pages were faulted in, fell back to small pages or stalled
+VMSTAT_COUNTERS="thp_fault_alloc thp_fault_fallback thp_file_alloc thp_file_fallback thp_file_mapped \
+thp_split_page compact_stall pgfault pgmajfault"
+
+vmstat_counters() {
+    local counter
+    for counter in $VMSTAT_COUNTERS; do
+        awk -v c="$counter" '$1 == c { v = $2 } END { print c, (v == "" ? "-" : v) }' /proc/vmstat
+    done
+}
+
+# the counters of a run, as the differences between two snapshots, system-wide
+vmstat_delta() {
+    awk 'NR == FNR { before[$1] = $2; next }
+         { print $1, (before[$1] == "-" || $2 == "-") ? "-" : $2 - before[$1] }' "$1" "$2"
 }
 
 jmh() {
@@ -499,6 +520,28 @@ COMPARISONS=(
     "checksums-off|checksums-on|Checksums: off (before) and on (after), on disk without sync"
 )
 
+# one row per queue run with counters, one column per counter
+vmstat_table() {
+    local out=$1 items=$2 item counter header=0
+    for item in $items; do
+        [[ -e "$out/$item/vmstat.txt" ]] || continue
+        if [[ "$header" == 0 ]]; then
+            printf '\n## Huge pages and page faults\n\n'
+            printf 'Differences of /proc/vmstat over each run (all scenarios and runs, system-wide).\n\n```\n'
+            printf '%-24s' run
+            for counter in $VMSTAT_COUNTERS; do printf ' %14s' "${counter#thp_}"; done
+            echo
+            header=1
+        fi
+        printf '%-24s' "$item"
+        for counter in $VMSTAT_COUNTERS; do
+            printf ' %14s' "$(awk -v c="$counter" '$1 == c { print $2 }' "$out/$item/vmstat.txt")"
+        done
+        echo
+    done
+    if [[ "$header" == 1 ]]; then echo '```'; fi
+}
+
 summary() {
     local out=$1 items=${2:-}
     if [[ -z "$items" ]]; then
@@ -554,6 +597,7 @@ summary() {
                 chronicle) printf '\n## mmap and Chronicle Queue\n\n```\n'; cat "$out/$item/table.txt"; echo '```' ;;
             esac
         done
+        vmstat_table "$out" "$items"
         if [[ -e "$out/disk/pidstat.txt" ]]; then
             printf '\n## CPU per thread\n\nSee <run>/pidstat.txt (pidstat -t, every 10 s).\n'
         fi
