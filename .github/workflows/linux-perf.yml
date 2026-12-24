@@ -1,0 +1,65 @@
+name: linux-perf
+# Runs mmap-perf/linux-perf.sh on GitHub's virtual runners, by hand only: good for comparing page sizes and file
+# systems against each other in one job, not for absolute or tail latencies, nor for disks. The summary is published
+# as notice annotations, the results as an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      topics:
+        description: 'Topics or runs of linux-perf.sh'
+        default: 'hugepages zerofill checksums'
+      quick:
+        description: 'Fewer runs per scenario (--quick)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux-perf:
+    name: Linux perf (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['ubuntu-latest', 'ubuntu-24.04-arm']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Setup java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: '25'
+      - name: Mount hugetlbfs and tmpfs with transparent huge pages
+        # SMT kept, as turning it off leaves 2 of the 4 vCPUs on x86
+        run: sudo SMT=keep mmap-perf/linux-perf-setup.sh setup
+      - name: Run linux-perf.sh
+        env:
+          TOPICS: ${{ inputs.topics }}
+          QUICK: ${{ inputs.quick && '--quick' || '' }}
+        # topics split into words on purpose
+        run: mmap-perf/linux-perf.sh run $QUICK --out "$RUNNER_TEMP/linux-perf" $TOPICS
+      - name: Publish the summary as annotations
+        # notices per section, readable through the API without a login, see .github/scripts/notices.py; printed by
+        # up to three steps, as GitHub keeps 10 notices per step
+        if: always()
+        run: |
+          python3 .github/scripts/notices.py "$RUNNER_TEMP/linux-perf/summary.md" > "$RUNNER_TEMP/notices.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/notices.txt") notices"
+          sed -n 1,10p "$RUNNER_TEMP/notices.txt"
+      - name: Publish the summary as annotations (2)
+        if: always()
+        run: sed -n 11,20p "$RUNNER_TEMP/notices.txt"
+      - name: Publish the summary as annotations (3)
+        if: always()
+        run: sed -n 21,30p "$RUNNER_TEMP/notices.txt"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-perf-${{ runner.arch }}
+          path: ${{ runner.temp }}/linux-perf.tar.gz
+          if-no-files-found: warn
