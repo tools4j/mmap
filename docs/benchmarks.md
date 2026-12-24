@@ -142,4 +142,5 @@ sudo mmap-perf/linux-perf-setup.sh teardown
 ```
 Without the setup, the runs needing its file systems are skipped with a warning naming the reason, or run on other
 mounts given by environment variables. It first prints what runs and what is skipped; given the output directory of
-an interrupted run with `--out`, it continues where that stopped. Without arguments it prints its usage.
+an interrupted run with `--out`, it continues where that stopped, and `summary <dir>` writes the summary and the
+archive of what an interrupted run has done so far. Without arguments it prints its usage.
