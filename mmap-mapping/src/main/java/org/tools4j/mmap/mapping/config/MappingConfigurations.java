@@ -298,8 +298,12 @@ public enum MappingConfigurations {
     public static final String TOUCH_AHEAD_WHOLE = "WHOLE";
     /** Value of the touch-ahead property touching nothing */
     public static final String TOUCH_AHEAD_NONE = "NONE";
-    /** Value of the touch-ahead property touching ahead at an adaptive distance */
+    /** Value of the touch-ahead property touching ahead at a distance adapting to the progress per round */
     public static final String TOUCH_AHEAD_AUTO = "AUTO";
+    /** Value of the touch-ahead property touching ahead the peak rate, decaying, times the lead time */
+    public static final String TOUCH_AHEAD_RATE_PEAK = "RATE_PEAK";
+    /** Value of the touch-ahead property touching ahead the average rate plus 4 deviations times the lead time */
+    public static final String TOUCH_AHEAD_RATE_EMA = "RATE_EMA";
     /** The default of the touch-ahead property. */
     public static final String TOUCH_AHEAD_DEFAULT = TOUCH_AHEAD_WHOLE;
     /** Name of the system property with the min distance in bytes of adaptive touch-ahead, prototype. */
@@ -322,6 +326,17 @@ public enum MappingConfigurations {
     public static final String TOUCH_AHEAD_CHUNK_PROPERTY = "mmap.mapping.touchAheadChunk";
     /** The default most bytes touched ahead per round, no limit. */
     public static final int TOUCH_AHEAD_CHUNK_DEFAULT = 0;
+    /** Name of the system property with the lead time in microseconds of rate-based touch-ahead; prototype. */
+    public static final String TOUCH_AHEAD_LEAD_MICROS_PROPERTY = "mmap.mapping.touchAheadLeadMicros";
+    /** The default lead time of rate-based touch-ahead. */
+    public static final int TOUCH_AHEAD_LEAD_MICROS_DEFAULT = 250;
+    /**
+     * Name of the system property with the half-life in microseconds of the peak rate, and of the average rate, its
+     * deviation's being half of it; prototype.
+     */
+    public static final String TOUCH_AHEAD_HALF_LIFE_MICROS_PROPERTY = "mmap.mapping.touchAheadHalfLifeMicros";
+    /** The default half-life of the peak and average rate. */
+    public static final int TOUCH_AHEAD_HALF_LIFE_MICROS_DEFAULT = 1000;
 
     private static final AtomicReference<PropertyInstance> LIFECYCLE_LISTENER_INSTANCE = new AtomicReference<>();
     private static final LifecycleListener LOG_INFO = LifecycleListener.conditional(MappingResources.INTERNAL,
@@ -448,7 +463,8 @@ public enum MappingConfigurations {
     /**
      * Returns how mapping ahead touches pages, read when a run-ahead region mapper is created; prototype.
      *
-     * @return {@value #TOUCH_AHEAD_WHOLE}, {@value #TOUCH_AHEAD_NONE}, {@value #TOUCH_AHEAD_AUTO} or a positive
+     * @return {@value #TOUCH_AHEAD_WHOLE}, {@value #TOUCH_AHEAD_NONE}, {@value #TOUCH_AHEAD_AUTO},
+     *         {@value #TOUCH_AHEAD_RATE_PEAK}, {@value #TOUCH_AHEAD_RATE_EMA} or a positive
      *         number of bytes, from system property {@value #TOUCH_AHEAD_PROPERTY} if set, upper case, and
      *         {@link #TOUCH_AHEAD_DEFAULT} otherwise; 0 bytes is {@value #TOUCH_AHEAD_WHOLE}
      * @throws IllegalArgumentException if the system property value is none of them
@@ -456,7 +472,8 @@ public enum MappingConfigurations {
     public static String defaultTouchAhead() {
         final String value = System.getProperty(TOUCH_AHEAD_PROPERTY, TOUCH_AHEAD_DEFAULT).trim()
                 .toUpperCase(Locale.ROOT);
-        if (TOUCH_AHEAD_WHOLE.equals(value) || TOUCH_AHEAD_NONE.equals(value) || TOUCH_AHEAD_AUTO.equals(value)) {
+        if (TOUCH_AHEAD_WHOLE.equals(value) || TOUCH_AHEAD_NONE.equals(value) || TOUCH_AHEAD_AUTO.equals(value) ||
+                TOUCH_AHEAD_RATE_PEAK.equals(value) || TOUCH_AHEAD_RATE_EMA.equals(value)) {
             return value;
         }
         try {
@@ -521,6 +538,28 @@ public enum MappingConfigurations {
     public static int defaultTouchAheadChunk() {
         return intProperty(TOUCH_AHEAD_CHUNK_PROPERTY, MappingValidations::validateTouchAhead,
                 TOUCH_AHEAD_CHUNK_DEFAULT);
+    }
+
+    /**
+     * Returns the lead time in microseconds of rate-based touch-ahead; prototype.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_LEAD_MICROS_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_LEAD_MICROS_DEFAULT}
+     */
+    public static int defaultTouchAheadLeadMicros() {
+        return intProperty(TOUCH_AHEAD_LEAD_MICROS_PROPERTY, MappingValidations::validateTouchAhead,
+                TOUCH_AHEAD_LEAD_MICROS_DEFAULT);
+    }
+
+    /**
+     * Returns the half-life in microseconds of the peak and average rate of rate-based touch-ahead; prototype.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_HALF_LIFE_MICROS_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_HALF_LIFE_MICROS_DEFAULT}
+     */
+    public static int defaultTouchAheadHalfLifeMicros() {
+        return intProperty(TOUCH_AHEAD_HALF_LIFE_MICROS_PROPERTY, MappingValidations::validateTouchAhead,
+                TOUCH_AHEAD_HALF_LIFE_MICROS_DEFAULT);
     }
 
     /**
