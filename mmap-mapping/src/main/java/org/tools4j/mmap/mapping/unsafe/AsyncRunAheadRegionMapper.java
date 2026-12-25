@@ -394,21 +394,33 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
      * requester's own mapping of its current region, not beyond the mapping; from the page after the position's
      * again after a new region or a move back, and from the position's page after a sync, which write-protects pages.
      * The distance adapts to the requester's progress between two rounds: the factor times its recent peak, decaying
-     * by a fraction with every round the requester advanced, between the min and max distance; at most a chunk per
-     * round if limited, so that no single call keeps the requester's pages busy for long.
+     * by a fraction with every round the requester advanced, between the min and max distance; or to its rate in
+     * bytes per nanosecond times a lead time, the rate being a peak decaying with a half-life, or an average plus four
+     * times its mean deviation (Jacobson's estimator of TCP's retransmission timeout), moving with the half-life and
+     * half of it, so that both adapt in time rather than per sample; at most a chunk per round if
+     * limited, so that no single call keeps the requester's pages busy for long.
      * <p>
      * Prototype: the region is not held while touched, as {@code madvise} on an address no longer mapped fails
      * rather than crashes; an address mapped again meanwhile is populated in vain. State and statistics are plain,
      * runtime thread only, read for describing after the runner stopped.
      */
     private static final class AheadToucher {
+        private enum Adaptation {
+            FIXED, ROUNDS, RATE_PEAK, RATE_EMA
+        }
         private static final int PAGE_SIZE = UnsafeAccess.pageSize();
         private static final AtomicBoolean REPORTED = new AtomicBoolean();
+        /** A requester not advancing for longer is pausing, its next progress is no rate sample */
+        private static final long IDLE_NANOS = 10_000_000;
+        private static final double LN_2 = Math.log(2);
         final TouchAheadCursor cursor = new TouchAheadCursor();
+        private final Adaptation adaptation;
         private final int minDistance;
         private final int maxDistance;
         private final int factor;
         private final int decayShift;
+        private final long leadNanos;
+        private final long halfLifeNanos;
         /** The most bytes populated per round, 0 for no limit */
         private final int chunk;
         private final int regionMask;
@@ -420,6 +432,9 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         private int distance;
         private long peak;
         private long previousPosition = NULL_POSITION;
+        private long previousNanos;
+        private double rate;
+        private double rateDeviation;
         private long touchedAddress = NULL_ADDRESS;
         private long touchedFrom;
         private long touchedEnd;
@@ -428,17 +443,21 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         private long distanceSum;
         private long adaptations;
 
-        private AheadToucher(final int minDistance, final int maxDistance, final int factor, final int decayShift,
+        private AheadToucher(final Adaptation adaptation, final int minDistance, final int maxDistance,
+                             final int factor, final int decayShift, final long leadNanos, final long halfLifeNanos,
                              final int chunk, final RegionMetrics regionMetrics, final boolean writable,
                              final Describable owner, final ErrorListener errorListener) {
             if (minDistance > maxDistance) {
                 throw new IllegalArgumentException("Touch-ahead min distance " + minDistance +
                         " exceeds max distance " + maxDistance);
             }
+            this.adaptation = requireNonNull(adaptation);
             this.minDistance = minDistance;
             this.maxDistance = maxDistance;
             this.factor = factor;
             this.decayShift = decayShift;
+            this.leadNanos = leadNanos;
+            this.halfLifeNanos = Math.max(1, halfLifeNanos);
             this.chunk = chunk;
             this.regionMask = regionMetrics.regionSize() - 1;
             this.mappingSize = regionMetrics.mappingSize();
@@ -451,7 +470,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
 
         /**
          * Returns the toucher for the touch-ahead property value, null for {@code WHOLE} and {@code NONE}: adaptive
-         * for {@code AUTO}, fixed at a distance in bytes otherwise
+         * per round for {@code AUTO}, to the rate for {@code RATE_PEAK} and {@code RATE_EMA}, fixed at a distance in
+         * bytes otherwise
          */
         static AheadToucher create(final String touchAhead, final RegionMetrics regionMetrics, final boolean writable,
                                    final Describable owner, final ErrorListener errorListener) {
@@ -462,16 +482,22 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             final int mappingSize = regionMetrics.mappingSize();
             final int chunk = MappingConfigurations.defaultTouchAheadChunk();
             final int chunkPages = chunk == 0 ? 0 : pages(chunk, mappingSize);
-            if (MappingConfigurations.TOUCH_AHEAD_AUTO.equals(touchAhead)) {
-                final int max = MappingConfigurations.defaultTouchAheadMax();
-                return new AheadToucher(pages(MappingConfigurations.defaultTouchAheadMin(), mappingSize),
-                        pages(max == 0 ? mappingSize : max, mappingSize),
-                        MappingConfigurations.defaultTouchAheadFactor(),
-                        MappingConfigurations.defaultTouchAheadDecayShift(), chunkPages, regionMetrics, writable,
+            final Adaptation adaptation = MappingConfigurations.TOUCH_AHEAD_AUTO.equals(touchAhead) ? Adaptation.ROUNDS
+                    : MappingConfigurations.TOUCH_AHEAD_RATE_PEAK.equals(touchAhead) ? Adaptation.RATE_PEAK
+                    : MappingConfigurations.TOUCH_AHEAD_RATE_EMA.equals(touchAhead) ? Adaptation.RATE_EMA
+                    : Adaptation.FIXED;
+            if (adaptation == Adaptation.FIXED) {
+                final int fixed = pages(Integer.parseInt(touchAhead), mappingSize);
+                return new AheadToucher(adaptation, fixed, fixed, 1, 0, 0, 0, chunkPages, regionMetrics, writable,
                         owner, errorListener);
             }
-            final int fixed = pages(Integer.parseInt(touchAhead), mappingSize);
-            return new AheadToucher(fixed, fixed, 1, 0, chunkPages, regionMetrics, writable, owner, errorListener);
+            final int max = MappingConfigurations.defaultTouchAheadMax();
+            return new AheadToucher(adaptation, pages(MappingConfigurations.defaultTouchAheadMin(), mappingSize),
+                    pages(max == 0 ? mappingSize : max, mappingSize), MappingConfigurations.defaultTouchAheadFactor(),
+                    MappingConfigurations.defaultTouchAheadDecayShift(),
+                    MappingConfigurations.defaultTouchAheadLeadMicros() * 1000L,
+                    MappingConfigurations.defaultTouchAheadHalfLifeMicros() * 1000L, chunkPages, regionMetrics,
+                    writable, owner, errorListener);
         }
 
         /** The distance in whole pages, at least one page, at most the mapping size */
@@ -528,26 +554,67 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             return 1;
         }
 
-        /** Adapts the distance to the requester's progress since the last round, if it advanced */
+        /** Adapts the distance to the requester's progress since the last round or its rate, if it advanced */
         private void adapt(final long position) {
+            if (adaptation == Adaptation.FIXED || position == previousPosition) {
+                return;
+            }
+            if (adaptation == Adaptation.ROUNDS) {
+                adaptToRounds(position);
+            } else {
+                adaptToRate(position);
+            }
+        }
+
+        private void adaptToRounds(final long position) {
             final long previous = previousPosition;
             previousPosition = position;
-            if (previous < 0 || position <= previous || minDistance == maxDistance) {
+            if (previous < 0 || position < previous) {
                 return;
             }
             peak = Math.max(position - previous, peak - (peak >>> decayShift));
-            distance = pages(Math.min((long) factor * peak, maxDistance), mappingSize);
-            distance = Math.max(minDistance, Math.min(distance, maxDistance));
+            useDistance((long) factor * peak);
+        }
+
+        private void adaptToRate(final long position) {
+            final long now = System.nanoTime();
+            final long previous = previousPosition;
+            final long elapsed = now - previousNanos;
+            previousPosition = position;
+            previousNanos = now;
+            if (previous < 0 || position < previous || elapsed <= 0 || elapsed > IDLE_NANOS) {
+                return;
+            }
+            final double sample = (double) (position - previous) / elapsed;
+            final double estimate;
+            if (adaptation == Adaptation.RATE_PEAK) {
+                rate = Math.max(sample, rate * Math.exp(-LN_2 * elapsed / halfLifeNanos));
+                estimate = rate;
+            } else {
+                final double error = sample - rate;
+                rate += error * (1 - Math.exp(-LN_2 * elapsed / halfLifeNanos));
+                rateDeviation += (Math.abs(error) - rateDeviation)
+                        * (1 - Math.exp(-2 * LN_2 * elapsed / halfLifeNanos));
+                estimate = rate + 4 * rateDeviation;
+            }
+            useDistance((long) Math.min(estimate * leadNanos, maxDistance));
+        }
+
+        private void useDistance(final long bytes) {
+            distance = Math.max(minDistance, pages(Math.min(bytes, maxDistance), mappingSize));
             maxDistanceUsed = Math.max(maxDistanceUsed, distance);
             distanceSum += distance;
             adaptations++;
         }
 
         StringBuilder describeTo(final StringBuilder sb) {
-            return sb.append("(min=").append(minDistance)
+            return sb.append("(adaptation=").append(adaptation)
+                    .append("|min=").append(minDistance)
                     .append("|max=").append(maxDistance)
                     .append("|factor=").append(factor)
                     .append("|decayShift=").append(decayShift)
+                    .append("|leadNanos=").append(leadNanos)
+                    .append("|halfLifeNanos=").append(halfLifeNanos)
                     .append("|chunk=").append(chunk)
                     .append("|maxUsed=").append(maxDistanceUsed)
                     .append("|avgUsed=").append(adaptations == 0 ? distance : distanceSum / adaptations)
