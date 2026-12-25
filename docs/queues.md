@@ -5,6 +5,7 @@ Contents:
 * [Concurrent Access](#concurrent-access)
 * [Locks](#locks)
 * [Entry length](#entry-length)
+* [Huge pages](#huge-pages)
 * [Durability](#durability)
   * [Sync mode](#sync-mode)
   * [Syncing](#syncing)
@@ -142,21 +143,31 @@ through `Queue.layout()`:
   region unused
 
 The payload overlap size is part of the queue layout, stored when the queue is created. Unless set through
-`QueueConfigurator.payloadOverlapSize(..)`, it is chosen when the queue is created: 0 on `hugetlbfs`, elsewhere 64 KB
-or the value of system property `mmap.queue.payloadOverlapSize`, if not set of `mmap.mapping.overlapSize`. It is a non-negative multiple of 4096 up to the
-payload region size, of 4096 rather than of the page size, so that a queue moves between systems with different page
-sizes, for instance from x86 to a Mac with 16 KB pages, where an overlap that is not a page multiple only maps a few
-unused KB of address space; on `hugetlbfs` it must be 0 or a multiple of the huge page size. Opening a queue fails with
-a configuration that does not meet this, also the unset 64 KB with a payload region smaller than that, and also if the
-queue exists already and its stored layout is used. An existing queue on `hugetlbfs` whose stored layout does not fit
-there, as of a queue copied there, fails to open too. Payload files are physically larger than the max payload file
-size by the overlap size.
+`QueueConfigurator.payloadOverlapSize(..)`, it is chosen when the queue is created: 0 on `hugetlbfs`, elsewhere 64 KB or
+the value of system property `mmap.queue.payloadOverlapSize`, if not set of `mmap.mapping.overlapSize`. It is a
+non-negative multiple of 4096 up to the payload region size, of 4096 rather than of the page size, so that a queue moves
+between systems with different page sizes, for instance from x86 to a Mac with 16 KB pages, where an overlap that is not
+a page multiple only maps a few unused KB of address space; on `hugetlbfs` it must be 0 or a multiple of the huge page
+size. Opening a queue fails with a configuration that does not meet this, also the unset 64 KB with a payload region
+smaller than that, and also if the queue exists already and its stored layout is used. An existing queue on `hugetlbfs`
+whose stored layout does not fit there, as of a queue copied there, fails to open too. Payload files are physically
+larger than the max payload file size by the overlap size.
 
 The capacity of `Appender.appending()` is set per appender through `AppenderConfig.appendingCapacity()` (system
 property `mmap.queue.appenderAppendingCapacity`), by default the safe entry length, or 1 KB for a queue without
 payload overlap, where any entry may start at the next payload region. A capacity above the safe entry length starts
 an entry at the next payload region if the capacity does not fit at the next position, leaving up to the capacity
 unused per region.
+
+## Huge pages
+A queue in a directory on `hugetlbfs` maps all its files with huge pages (see [Huge pages](mappings.md#huge-pages)). Its
+layout must fit the huge page size: the header and payload region sizes and the min and max header and payload file
+sizes must be multiples of it, the payload overlap size 0 or a multiple. The defaults fit 2 MB huge pages, with the
+payload overlap 0 unless set, so that the appending capacity is 1 KB by default; 1 GB huge pages need larger region and
+min file sizes. The queue does not sync (sync mode `ON` is rejected), and its meta file is one huge page long. Creating
+a queue with a layout that does not fit fails naming the property to set, and an existing queue whose stored layout does
+not fit, as of a queue copied there, fails to open: copy it with a layout for `hugetlbfs` through
+`QueueAdmin.copyTo(..)` instead.
 
 ## Durability
 Entries are durable once they are synced to disk: they then survive a crash of the machine or a power loss, not only
@@ -198,13 +209,12 @@ on request only). Requests are served right away also with an interval. Syncing 
 when the queue is opened if it syncs at an interval; `Durability.startSyncing()` starts it up front, as starting
 allocates once.
 
-An appender requests or waits for the entries appended through it: `Appender.requestSync()` and
-`sync(maxWait, unit)` sync up to `Appender.lastAppendedIndex()`, the last entry appended through this appender, and
-`isSynced()` tells whether it is durable, for instance to spin on after `requestSync()`. Closing an appender requests
-its entries to be synced, without waiting, and closing the queue syncs the requested entries before it returns,
-waiting up to the close timeout (`DurabilityConfigurator.closeTimeout(..)`, or `mmap.queue.syncCloseTimeout`; default
-10 s). The final sync runs during the first four fifths of the timeout; a timeout is reported to the error listener,
-as entries may not be durable then.
+An appender requests or waits for the entries appended through it: `Appender.requestSync()` and `sync(maxWait, unit)`
+sync up to `Appender.lastAppendedIndex()`, the last entry appended through this appender, and `isSynced()` tells whether
+it is durable, for instance to spin on after `requestSync()`. Closing an appender requests its entries to be synced,
+without waiting, and closing the queue syncs the requested entries before it returns, waiting up to the close timeout
+(`DurabilityConfigurator.closeTimeout(..)`, or `mmap.queue.syncCloseTimeout`; default 10 s). The final sync runs during
+the first four fifths of the timeout; a timeout is reported to the error listener, as entries may not be durable then.
 
 ### Reading durable entries only
 Appenders and readers report the durability of the queue themselves, as they implement `DurabilityStatus`:
@@ -229,10 +239,9 @@ Rounds run on a syncer runtime, a background thread shared by the queues of the 
 (`mmap.queue.syncerRuntimeSharingPolicy`: `SHARED`, `PER_THREAD` or `INDIVIDUAL`, or
 `DurabilityConfigurator.syncerRuntime(..)`). It idles with back-off by default, parking up to a millisecond
 (`mmap.queue.syncerRuntimeIdler`, an `IdleMode` such as `BUSY_SPIN`, or
-`DurabilityConfigurator.syncerRuntimeUsing(..)`).
-**For syncing on the hot path, let the syncer busy spin**: the park adds up to a millisecond to every sync, which
-dominates the sync itself on a fast disk. On a MacBook (apfs), the time from claiming a 100-byte entry until a reader
-of durable entries only reads it was:
+`DurabilityConfigurator.syncerRuntimeUsing(..)`). **For syncing on the hot path, let the syncer busy spin**: the park
+adds up to a millisecond to every sync, which dominates the sync itself on a fast disk. On a MacBook (apfs), the time
+from claiming a 100-byte entry until a reader of durable entries only reads it was:
 
 | Syncer idler | Sync requested | p50 | p99 |
 |---|---|---|---|

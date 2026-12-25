@@ -10,8 +10,8 @@ Contents:
 ## Queue latency
 The `mmap-perf` module is a command line benchmark measuring the latency from appending an entry to polling it, with
 concurrent senders and receivers. It runs the mmap queue or
-[Chronicle Queue](https://github.com/OpenHFT/Chronicle-Queue) through the same harness, so you can compare them on
-your own machine.
+[Chronicle Queue](https://github.com/OpenHFT/Chronicle-Queue) through the same harness, so you can compare them on your
+own machine.
 
 Download the distribution `mmap-perf-<version>.zip` from Maven Central (next to the jar of `org.tools4j:mmap-perf`,
 e.g. `mvn dependency:copy -Dartifact=org.tools4j:mmap-perf:<version>:zip -DoutputDirectory=.`) and unzip it, or build
@@ -69,11 +69,10 @@ Notes:
   meaningless on a memory file system such as tmpfs, where `--sync auto` turns it off: use a `--dir` on disk.
 * `--pin` assigns one CPU per thread from the given CPU list (e.g. `2-7` or `2,4,6,8`; without a list from CPU 2 up to
   the highest online CPU, leaving CPUs 0 and 1 to the OS and other processes), first to the senders, then to the
-  receivers, and the remaining CPUs to the mmap mapping runtime threads. Pinning is supported on Linux only, through FFM on
-  Java 22 or later, otherwise Agrona if on the class path, otherwise the `taskset` command (choose one with
-  `-Dmmap.core.threadAffinity=FFM|AGRONA|TASKSET`, and see [JVM options](jvm-options.md)); elsewhere a warning is
-  logged and threads run unpinned. Pin to isolated cores for the most stable
-  latencies.
+  receivers, and the remaining CPUs to the mmap mapping runtime threads. Pinning is supported on Linux only, through FFM
+  on Java 22 or later, otherwise Agrona if on the class path, otherwise the `taskset` command (choose one with
+  `-Dmmap.core.threadAffinity=FFM|AGRONA|TASKSET`, and see [JVM options](jvm-options.md)); elsewhere a warning is logged
+  and threads run unpinned. Pin to isolated cores for the most stable latencies.
 
 ## Durability
 `bin/mmap-perf-sync` in the distribution (or in `mmap-perf/build/install/mmap-perf/bin` after
@@ -99,12 +98,12 @@ writing them back, with the given numbers of pages nearest to the appender touch
 appender's mapping or the syncer's.
 
 ## Before and after a change
-To compare the mmap queue before and after a change, `mmap-perf/perf-baseline.sh run` (from source) runs a fixed set
-of scenarios several times and summarises them (one receiver each, so that the busy-spinning threads leave CPUs to
-the mapping runtime, JIT and GC; two senders and two receivers only with 6 CPUs or more);
-`mmap-perf/perf-baseline.sh compare <before> <after>` prints two runs
-side by side, and `compare <before>... -- <after>...` pools several runs per side, so that the spread between runs
-shows how large a change must be to be real. Without arguments it prints its usage.
+To compare the mmap queue before and after a change, `mmap-perf/perf-baseline.sh run` (from source) runs a fixed set of
+scenarios several times and summarises them (one receiver each, so that the busy-spinning threads leave CPUs to the
+mapping runtime, JIT and GC; two senders and two receivers only with 6 CPUs or more);
+`mmap-perf/perf-baseline.sh compare <before> <after>` prints two runs side by side, and
+`compare <before>... -- <after>...` pools several runs per side, so that the spread between runs shows how large a
+change must be to be real. Without arguments it prints its usage.
 
 ## Microbenchmarks
 `mmap-perf` also contains [JMH](https://github.com/openjdk/jmh) microbenchmarks of the library's internals, e.g. the
