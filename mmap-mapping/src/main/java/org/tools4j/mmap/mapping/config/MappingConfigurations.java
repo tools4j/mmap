@@ -207,7 +207,7 @@ public enum MappingConfigurations {
      */
     public static final String MAPPING_RUNTIME_IDLER_PROPERTY = "mmap.mapping.async.mappingRuntimeIdler";
     /** The default idle mode of mapping runtimes, used if the idler property is not set. */
-    public static final IdleMode MAPPING_RUNTIME_IDLER_DEFAULT = IdleMode.BUSY_SPIN;
+    public static final IdleMode MAPPING_RUNTIME_IDLER_DEFAULT = IdleMode.BACKOFF;
     /**
      * Name of the system property to pin the threads of mapping runtimes created by default to CPUs, with a CPU list
      * in Linux cpulist format such as {@code 4-7}, {@code 0,2,4,6}, {@code 4-} for CPU 4 up to the highest online

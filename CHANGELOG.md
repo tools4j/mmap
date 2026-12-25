@@ -249,8 +249,6 @@ Notable changes per release. Entries are curated from the commits since the prev
   still be committed with a valid length or aborted; it used to abort the entry.
 - An appender that fell behind other appenders catches up with a galloping search for the end of the queue, reading
   about 2·log2(n) headers for n entries appended meanwhile instead of all n.
-- The mapping runtime thread busy spins again when idle, as it did before 2.1, so that mapping ahead reacts at once;
-  set `mmap.mapping.async.mappingRuntimeIdler` to `BACKOFF` to free its CPU.
 
 ### Fixed
 - Creating an appender no longer creates or extends header files: its search for the end of the queue probed up to

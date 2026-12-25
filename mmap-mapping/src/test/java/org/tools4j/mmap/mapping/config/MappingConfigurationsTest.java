@@ -219,10 +219,9 @@ class MappingConfigurationsTest {
     }
 
     @Test
-    void idlerPropertiesDefaultToBusySpinForMappingAndBackoffForUnmapping() {
-        assertSame(IdleMode.BUSY_SPIN, MappingConfigurations.MAPPING_RUNTIME_IDLER_DEFAULT);
-        assertSame(Idler.busySpin(), MappingConfigurations.defaultMappingRuntimeIdler());
-        assertSame(IdleMode.BACKOFF, MappingConfigurations.UNMAPPING_RUNTIME_IDLER_DEFAULT);
+    void idlerPropertyDefaultsToBackoff() {
+        assertSame(IdleMode.BACKOFF, MappingConfigurations.MAPPING_RUNTIME_IDLER_DEFAULT);
+        assertSame(Idler.backoff(), MappingConfigurations.defaultMappingRuntimeIdler());
         assertSame(Idler.backoff(), MappingConfigurations.defaultUnmappingRuntimeIdler());
     }
 
