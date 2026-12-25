@@ -397,7 +397,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
      * by a fraction with every round the requester advanced, between the min and max distance; or to its rate in
      * bytes per nanosecond times a lead time, the rate being a peak decaying with a half-life, or an average plus four
      * times its mean deviation (Jacobson's estimator of TCP's retransmission timeout), moving with the half-life and
-     * half of it, so that both adapt in time rather than per sample; at most a chunk per round if
+     * half of it, so that both adapt in time rather than per sample, each sample spanning at least 8 pages; at most a
+     * chunk per round if
      * limited, so that no single call keeps the requester's pages busy for long.
      * <p>
      * Prototype: the region is not held while touched, as {@code madvise} on an address no longer mapped fails
@@ -413,6 +414,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         /** A requester not advancing for longer is pausing, its next progress is no rate sample */
         private static final long IDLE_NANOS = 10_000_000;
         private static final double LN_2 = Math.log(2);
+        /** The least progress of a rate sample, as the position is published once per page */
+        private static final long SAMPLE_BYTES = 8L * PAGE_SIZE;
         final TouchAheadCursor cursor = new TouchAheadCursor();
         private final Adaptation adaptation;
         private final int minDistance;
@@ -433,6 +436,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         private long peak;
         private long previousPosition = NULL_POSITION;
         private long previousNanos;
+        private long windowPosition;
+        private long windowNanos;
         private double rate;
         private double rateDeviation;
         private long touchedAddress = NULL_ADDRESS;
@@ -576,16 +581,26 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             useDistance((long) factor * peak);
         }
 
+        /** Samples the rate over a window of at least {@link #SAMPLE_BYTES}, restarted after a pause or move back */
         private void adaptToRate(final long position) {
             final long now = System.nanoTime();
             final long previous = previousPosition;
-            final long elapsed = now - previousNanos;
+            final long sinceMove = now - previousNanos;
             previousPosition = position;
             previousNanos = now;
-            if (previous < 0 || position < previous || elapsed <= 0 || elapsed > IDLE_NANOS) {
+            if (previous < 0 || position < previous || sinceMove > IDLE_NANOS) {
+                windowPosition = position;
+                windowNanos = now;
                 return;
             }
-            final double sample = (double) (position - previous) / elapsed;
+            final long advance = position - windowPosition;
+            final long elapsed = now - windowNanos;
+            if (advance < SAMPLE_BYTES || elapsed <= 0) {
+                return;
+            }
+            windowPosition = position;
+            windowNanos = now;
+            final double sample = (double) advance / elapsed;
             final double estimate;
             if (adaptation == Adaptation.RATE_PEAK) {
                 rate = Math.max(sample, rate * Math.exp(-LN_2 * elapsed / halfLifeNanos));
