@@ -51,7 +51,7 @@ Topics:
   checksums      LongChecksumBenchmark and RangeChecksumBenchmark (6 min)
   touch-ahead    prototype: perf-baseline.sh runs touching 64 KB, 256 KB and 1 MB ahead of the position through
                  madvise, against pre-touching whole regions through madvise and by touching, on disk, /dev/shm and
-                 on disk syncing every 1 ms (11 runs of 8 min)
+                 on disk syncing every 1 ms, and once with the mapping runtime backing off (12 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -89,7 +89,7 @@ runs_of() {
             sync-latency) echo sync-matrix sync-latency-perf synced-page-touch ;;
             zerofill) echo zerofill-disk zerofill-shm ;;
             checksums) echo long-checksum range-checksum ;;
-            touch-ahead) echo disk disk-touch disk-ahead-64k disk-ahead-256k disk-ahead-1m \
+            touch-ahead) echo disk disk-touch disk-ahead-64k disk-ahead-256k disk-ahead-256k-backoff disk-ahead-1m \
                 shm shm-touch shm-ahead-256k sync-1ms sync-1ms-touch sync-1ms-ahead-256k ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
@@ -105,6 +105,8 @@ baseline() {
         disk-touch) echo "disk|-Dmmap.mapping.preTouch=TOUCH||local disk, pre-touching by touching, not madvise" ;;
         disk-ahead-64k) echo "disk|-Dmmap.mapping.touchAhead=65536||local disk, touching 64 KB ahead" ;;
         disk-ahead-256k) echo "disk|-Dmmap.mapping.touchAhead=262144||local disk, touching 256 KB ahead" ;;
+        disk-ahead-256k-backoff) echo "disk|-Dmmap.mapping.touchAhead=262144 $(
+            )-Dmmap.mapping.async.mappingRuntimeIdler=BACKOFF||local disk, touching 256 KB ahead, mapper backing off" ;;
         disk-ahead-1m) echo "disk|-Dmmap.mapping.touchAhead=1048576||local disk, touching 1 MB ahead" ;;
         shm) echo "shm|||/dev/shm as mounted" ;;
         shm-touch) echo "shm|-Dmmap.mapping.preTouch=TOUCH||/dev/shm, pre-touching by touching, not madvise" ;;
@@ -412,7 +414,8 @@ system_info() {
     echo "thp:       enabled $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo n/a)," \
          "shmem_enabled $(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null || echo n/a)"
     echo "java:      $("$(java_cmd)" -version 2>&1 | tail -1)"
-    echo "smt:       $(cat /sys/devices/system/cpu/smt/control 2>/dev/null || echo n/a)"
+    echo "smt:       $(cat /sys/devices/system/cpu/smt/control 2>/dev/null || echo n/a), cpu0 siblings" \
+         "$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list 2>/dev/null || echo n/a)"
     echo "runs:      $RUNS per scenario, PIN: ${PIN:-none}"
     local location
     for location in disk shm always hugetlbfs; do
@@ -566,6 +569,7 @@ COMPARISONS=(
     "disk|disk-touch|Pre-touch: madvise (before) and touching (after), on disk"
     "disk|disk-ahead-64k|Touch-ahead: whole regions (before) and 64 KB ahead (after), on disk"
     "disk|disk-ahead-256k|Touch-ahead: whole regions (before) and 256 KB ahead (after), on disk"
+    "disk-ahead-256k-backoff|disk-ahead-256k|Touch-ahead 256 KB: mapper backing off (before) and busy spinning (after)"
     "disk|disk-ahead-1m|Touch-ahead: whole regions (before) and 1 MB ahead (after), on disk"
     "disk-touch|disk-ahead-256k|Touch-ahead: whole regions by touching (before) and 256 KB ahead (after), on disk"
     "shm|shm-touch|Pre-touch: madvise (before) and touching (after), on /dev/shm"
