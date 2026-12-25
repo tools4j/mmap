@@ -318,6 +318,10 @@ public enum MappingConfigurations {
     public static final String TOUCH_AHEAD_DECAY_SHIFT_PROPERTY = "mmap.mapping.touchAheadDecayShift";
     /** The default decay shift of adaptive touch-ahead. */
     public static final int TOUCH_AHEAD_DECAY_SHIFT_DEFAULT = 6;
+    /** Name of the system property with the most bytes touched ahead per round, 0 for no limit; prototype. */
+    public static final String TOUCH_AHEAD_CHUNK_PROPERTY = "mmap.mapping.touchAheadChunk";
+    /** The default most bytes touched ahead per round, no limit. */
+    public static final int TOUCH_AHEAD_CHUNK_DEFAULT = 0;
 
     private static final AtomicReference<PropertyInstance> LIFECYCLE_LISTENER_INSTANCE = new AtomicReference<>();
     private static final LifecycleListener LOG_INFO = LifecycleListener.conditional(MappingResources.INTERNAL,
@@ -506,6 +510,17 @@ public enum MappingConfigurations {
     public static int defaultTouchAheadDecayShift() {
         return intProperty(TOUCH_AHEAD_DECAY_SHIFT_PROPERTY, MappingValidations::validateTouchAhead,
                 TOUCH_AHEAD_DECAY_SHIFT_DEFAULT);
+    }
+
+    /**
+     * Returns the most bytes touched ahead per round, 0 for no limit; prototype.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_CHUNK_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_CHUNK_DEFAULT}
+     */
+    public static int defaultTouchAheadChunk() {
+        return intProperty(TOUCH_AHEAD_CHUNK_PROPERTY, MappingValidations::validateTouchAhead,
+                TOUCH_AHEAD_CHUNK_DEFAULT);
     }
 
     /**

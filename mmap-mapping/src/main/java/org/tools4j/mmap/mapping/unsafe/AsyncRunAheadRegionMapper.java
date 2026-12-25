@@ -394,7 +394,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
      * requester's own mapping of its current region, not beyond the mapping; from the page after the position's
      * again after a new region or a move back, and from the position's page after a sync, which write-protects pages.
      * The distance adapts to the requester's progress between two rounds: the factor times its recent peak, decaying
-     * by a fraction with every round the requester advanced, between the min and max distance.
+     * by a fraction with every round the requester advanced, between the min and max distance; at most a chunk per
+     * round if limited, so that no single call keeps the requester's pages busy for long.
      * <p>
      * Prototype: the region is not held while touched, as {@code madvise} on an address no longer mapped fails
      * rather than crashes; an address mapped again meanwhile is populated in vain. State and statistics are plain,
@@ -408,6 +409,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         private final int maxDistance;
         private final int factor;
         private final int decayShift;
+        /** The most bytes populated per round, 0 for no limit */
+        private final int chunk;
         private final int regionMask;
         private final int mappingSize;
         private final boolean writable;
@@ -426,8 +429,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         private long adaptations;
 
         private AheadToucher(final int minDistance, final int maxDistance, final int factor, final int decayShift,
-                             final RegionMetrics regionMetrics, final boolean writable, final Describable owner,
-                             final ErrorListener errorListener) {
+                             final int chunk, final RegionMetrics regionMetrics, final boolean writable,
+                             final Describable owner, final ErrorListener errorListener) {
             if (minDistance > maxDistance) {
                 throw new IllegalArgumentException("Touch-ahead min distance " + minDistance +
                         " exceeds max distance " + maxDistance);
@@ -436,6 +439,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             this.maxDistance = maxDistance;
             this.factor = factor;
             this.decayShift = decayShift;
+            this.chunk = chunk;
             this.regionMask = regionMetrics.regionSize() - 1;
             this.mappingSize = regionMetrics.mappingSize();
             this.writable = writable;
@@ -456,15 +460,18 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                 return null;
             }
             final int mappingSize = regionMetrics.mappingSize();
+            final int chunk = MappingConfigurations.defaultTouchAheadChunk();
+            final int chunkPages = chunk == 0 ? 0 : pages(chunk, mappingSize);
             if (MappingConfigurations.TOUCH_AHEAD_AUTO.equals(touchAhead)) {
                 final int max = MappingConfigurations.defaultTouchAheadMax();
                 return new AheadToucher(pages(MappingConfigurations.defaultTouchAheadMin(), mappingSize),
-                        pages(max == 0 ? mappingSize : max, mappingSize), MappingConfigurations.defaultTouchAheadFactor(),
-                        MappingConfigurations.defaultTouchAheadDecayShift(), regionMetrics, writable, owner,
-                        errorListener);
+                        pages(max == 0 ? mappingSize : max, mappingSize),
+                        MappingConfigurations.defaultTouchAheadFactor(),
+                        MappingConfigurations.defaultTouchAheadDecayShift(), chunkPages, regionMetrics, writable,
+                        owner, errorListener);
             }
             final int fixed = pages(Integer.parseInt(touchAhead), mappingSize);
-            return new AheadToucher(fixed, fixed, 1, 0, regionMetrics, writable, owner, errorListener);
+            return new AheadToucher(fixed, fixed, 1, 0, chunkPages, regionMetrics, writable, owner, errorListener);
         }
 
         /** The distance in whole pages, at least one page, at most the mapping size */
@@ -508,7 +515,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             if (start >= to) {
                 return 0;
             }
-            final PageAdviceResult result = Pages.populate(start, to - start, writable, false);
+            final long end = chunk == 0 ? to : Math.min(to, start + chunk);
+            final PageAdviceResult result = Pages.populate(start, end - start, writable, false);
             if (result.unsupported()) {
                 unsupported = true;
                 if (REPORTED.compareAndSet(false, true)) {
@@ -516,7 +524,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                 }
                 return 0;
             }
-            touchedEnd = to;
+            touchedEnd = end;
             return 1;
         }
 
@@ -540,6 +548,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                     .append("|max=").append(maxDistance)
                     .append("|factor=").append(factor)
                     .append("|decayShift=").append(decayShift)
+                    .append("|chunk=").append(chunk)
                     .append("|maxUsed=").append(maxDistanceUsed)
                     .append("|avgUsed=").append(adaptations == 0 ? distance : distanceSum / adaptations)
                     .append(')');
