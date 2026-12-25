@@ -3,6 +3,7 @@ Contents:
 * [Introduction](#introduction)
 * [Quick example](#quick-example)
 * [Region overlap](#region-overlap)
+* [Huge pages](#huge-pages)
 * [Syncing to disk](#syncing-to-disk)
 * [Monitoring](#monitoring)
 * [Concurrent Access](#concurrent-access)
@@ -10,8 +11,8 @@ Contents:
 
 ## Introduction
 Package `org.tools4j.mmap.mapping.api` contains the mapping types and the `Mappings` factory, the main entry point.
-Configuration is in `org.tools4j.mmap.mapping.config`. The low-level mapping engine in
-`org.tools4j.mmap.mapping.unsafe` is not intended for use by application code.
+Configuration is in `org.tools4j.mmap.mapping.config`. The low-level mapping engine in `org.tools4j.mmap.mapping.unsafe`
+is not intended for use by application code.
 
 `Mappings` has the factory methods for all mapping types and mapping pools. A `Mapping` is a block of a file mapped
 into memory for reading, accessed via its `buffer()`, a `MemoryBuffer` of mmap-core; a `MutableMapping` is one also
@@ -27,8 +28,8 @@ Moves of a dynamic mapping map the length last requested: by default `DynamicMap
 end of the overlap, and an explicit length exactly, throwing if it does not fit at the new position.
 
 An `OpenMode` defines how a file is opened: a `ReadOnlyOpenMode` (`READ_ONLY`, or `READ_ONLY_LAZY` before the file
-exists, in an existing directory) for mappings for reading, or a `ReadWriteOpenMode` (`READ_WRITE`, `CREATE`, `OPEN_OR_CREATE`, `RECREATE`) for
-mutable ones, e.g. `Mappings.dynamicMapping(file, OpenMode.READ_ONLY)` and
+exists, in an existing directory) for mappings for reading, or a `ReadWriteOpenMode` (`READ_WRITE`, `CREATE`,
+`OPEN_OR_CREATE`, `RECREATE`) for mutable ones, e.g. `Mappings.dynamicMapping(file, OpenMode.READ_ONLY)` and
 `Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE)`; the other kind of open mode does not compile.
 
 `MappingConfig` and `MappingStrategyConfig` configure the file size, rolling files, region size, overlap size, region
@@ -116,10 +117,6 @@ Mapping ahead also pre-touches the pages of the regions it maps, so that the thr
 faults: through `madvise` on Linux 5.14 or later with Java 22 or later, also for mappings read only, otherwise by
 touching the pages of writable mappings, see [Pre-touching](jvm-options.md#pre-touching).
 
-Mappings use huge pages where the file system provides them: on `hugetlbfs`, and on `tmpfs` mounted with
-`huge=always`, where files growing by their min file size plus the overlap currently get mostly pages smaller than
-2 MB. Mappings are not advised through `madvise`, so `tmpfs` mounted with `huge=advise` uses small pages.
-
 ## Region overlap
 Dynamic mappings map the file in regions of the region size, and every region with an overlap beyond its end: the
 region at position `k * regionSize` is mapped with `regionSize + overlapSize` bytes, the overlap being the first bytes
@@ -144,6 +141,19 @@ for reading once the file covers the region plus the reader's overlap, so with a
 file never becomes available: the writer does not grow the file beyond its own overlap. A smaller overlap is fine, but
 limits the contiguous bytes accessible to the reader's overlap. A writable mapping with a larger overlap than a file was
 created with grows the file by the difference.
+
+## Huge pages
+Mappings use huge pages where the file system provides them, on Linux:
+* on `hugetlbfs`, every page is a huge page, typically 2 MB or 1 GB. The region size, the overlap size and the min and
+  max file sizes of a writable file must be multiples of the huge page size, which creating the file mapper checks; the
+  overlap size is 0 unless set. As `hugetlbfs` cannot write to files, new file space is never written: the file
+  initialiser `ZERO` allocates it through `fallocate` (zero fill mode `AUTO` or `FALLOCATE`), or extends the file, whose
+  new pages the kernel zeroes itself, while `MINUS_ONE` and zero fill mode `WRITE` are rejected.
+* on `tmpfs` mounted with `huge=always`, the kernel allocates transparent huge pages where it can. Files growing by
+  their min file size plus the overlap currently get mostly pages smaller than 2 MB.
+
+Mappings are not advised to use transparent huge pages through `madvise`, so `tmpfs` mounted with `huge=advise`, like
+`/dev/shm`, uses small pages.
 
 ## Syncing to disk
 Data written to a mapping is in the operating system's page cache: it survives a crash of the JVM, as the operating

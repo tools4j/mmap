@@ -90,8 +90,8 @@ or written, and released when the process holding them ends, also by a crash:
 The open, writer and reader lock files are created with the queue. The open lock also guards creating the queue.
 `QueueAdmin` holds the open lock and the writer lock exclusively while it changes the queue, and fails if a writer is
 alive; readers may stay open. Appender IDs held without a writer alive are those of crashed writers, which the first
-writer releases.
-Recreating the queue (`OpenMode.RECREATE`) also takes the writer lock exclusively, and fails if a writer is alive.
+writer releases. Recreating the queue (`OpenMode.RECREATE`) also takes the writer lock exclusively, and fails if a
+writer is alive.
 
 Data files are never locked: on Linux and macOS, closing any descriptor of a file releases all locks of the process on
 it, so a lock on a data file would be lost whenever the process closed the file, also through code reading it. Each
@@ -180,17 +180,17 @@ A failed sync is not recovered automatically: the queue cannot be opened for wri
 by a writer joining others still open. Readers read it as before, with sync state `FAILED`.
 
 ## Copies
-A copy of a queue gets new files, so its file identity differs from the one stored, and the copy is not clean. Its durable
-index is not trusted either: a copy is not known to be on disk, as copying does not sync the files, and copied file
-by file while writers were appending, the sync file may have been copied after the header and payload files, with a
-durable index beyond the entries they contained, or before, looking clean while later entries were copied. So the
-first writer of a copy recovers it as a queue without durable entries: it scans all entries, from the first one, and
-recovers as above, then resets the durable index and syncs the entries kept, in the background, like any entries
-appended; durable-only readers of the copy read them as they are synced. So `AUTO_TRUNCATE_TO_DURABLE` removes all
-entries of a copy, and `MANUAL` fails for a copy without checksums that has entries, as none can be checked; open it
-once with `AUTO_TRUNCATE_AT_FIRST_INVALID` instead, which keeps the entries up to the first gap or missing payload,
-or copy it with `QueueAdmin.copyTo(..)`, which creates a new queue, synced. Then the first writer writes the file
-identity of the copy.
+A copy of a queue gets new files, so its file identity differs from the one stored, and the copy is not clean. Its
+durable index is not trusted either: a copy is not known to be on disk, as copying does not sync the files, and copied
+file by file while writers were appending, the sync file may have been copied after the header and payload files, with a
+durable index beyond the entries they contained, or before, looking clean while later entries were copied. So the first
+writer of a copy recovers it as a queue without durable entries: it scans all entries, from the first one, and recovers
+as above, then resets the durable index and syncs the entries kept, in the background, like any entries appended;
+durable-only readers of the copy read them as they are synced. So `AUTO_TRUNCATE_TO_DURABLE` removes all entries of a
+copy, and `MANUAL` fails for a copy without checksums that has entries, as none can be checked; open it once with
+`AUTO_TRUNCATE_AT_FIRST_INVALID` instead, which keeps the entries up to the first gap or missing payload, or copy it
+with `QueueAdmin.copyTo(..)`, which creates a new queue, synced. Then the first writer writes the file identity of the
+copy.
 
 A copy of a queue closed cleanly, for instance one restored from a backup, is scanned and synced once as well, which
 reads all its entries. Readers of a copy wait until a writer has opened it. A copy taken as an atomic snapshot of the
