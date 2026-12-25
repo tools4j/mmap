@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -49,6 +49,9 @@ Topics:
                  SyncedPageTouchPerf, writes and reads after syncs with 0 to 8 pages touched (2 min)
   zerofill       FileExtensionBenchmark on disk and on /dev/shm (2 x 3 min)
   checksums      LongChecksumBenchmark and RangeChecksumBenchmark (6 min)
+  touch-ahead    prototype: perf-baseline.sh runs touching 64 KB, 256 KB and 1 MB ahead of the position through
+                 madvise, against pre-touching whole regions through madvise and by touching, on disk, /dev/shm and
+                 on disk syncing every 1 ms (11 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -86,6 +89,8 @@ runs_of() {
             sync-latency) echo sync-matrix sync-latency-perf synced-page-touch ;;
             zerofill) echo zerofill-disk zerofill-shm ;;
             checksums) echo long-checksum range-checksum ;;
+            touch-ahead) echo disk disk-touch disk-ahead-64k disk-ahead-256k disk-ahead-1m \
+                shm shm-touch shm-ahead-256k sync-1ms sync-1ms-touch sync-1ms-ahead-256k ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) echo "Unknown topic: $topic, must be one of: ${ALL_TOPICS[*]}" >&2; return 1 ;;
@@ -98,11 +103,20 @@ baseline() {
     case "$1" in
         disk) echo "disk|||local disk" ;;
         disk-touch) echo "disk|-Dmmap.mapping.preTouch=TOUCH||local disk, pre-touching by touching, not madvise" ;;
+        disk-ahead-64k) echo "disk|-Dmmap.mapping.touchAhead=65536||local disk, touching 64 KB ahead" ;;
+        disk-ahead-256k) echo "disk|-Dmmap.mapping.touchAhead=262144||local disk, touching 256 KB ahead" ;;
+        disk-ahead-1m) echo "disk|-Dmmap.mapping.touchAhead=1048576||local disk, touching 1 MB ahead" ;;
         shm) echo "shm|||/dev/shm as mounted" ;;
+        shm-touch) echo "shm|-Dmmap.mapping.preTouch=TOUCH||/dev/shm, pre-touching by touching, not madvise" ;;
+        shm-ahead-256k) echo "shm|-Dmmap.mapping.touchAhead=262144||/dev/shm, touching 256 KB ahead" ;;
         thp-always) echo "always|||tmpfs huge=always" ;;
         hugetlbfs) echo "hugetlbfs|||hugetlbfs" ;;
         sync-1ms) echo "disk||--sync on --sync-interval 1ms|local disk, syncing every 1 ms" ;;
         sync-10ms) echo "disk||--sync on --sync-interval 10ms|local disk, syncing every 10 ms" ;;
+        sync-1ms-touch) echo "disk|-Dmmap.mapping.preTouch=TOUCH|--sync on --sync-interval 1ms|$(
+            )local disk, syncing every 1 ms, pre-touching by touching" ;;
+        sync-1ms-ahead-256k) echo "disk|-Dmmap.mapping.touchAhead=262144|--sync on --sync-interval 1ms|$(
+            )local disk, syncing every 1 ms, touching 256 KB ahead" ;;
         checksums-on) echo "disk||--sync off --checksums on|local disk, no sync, checksums" ;;
         checksums-off) echo "disk||--sync off --checksums off|local disk, no sync, no checksums" ;;
         *) return 1 ;;
@@ -550,6 +564,14 @@ COMPARISONS=(
     "shm|thp-always|Small and huge pages: /dev/shm (before) and tmpfs huge=always (after)"
     "shm|hugetlbfs|Small and huge pages: /dev/shm (before) and hugetlbfs (after)"
     "disk|disk-touch|Pre-touch: madvise (before) and touching (after), on disk"
+    "disk|disk-ahead-64k|Touch-ahead: whole regions (before) and 64 KB ahead (after), on disk"
+    "disk|disk-ahead-256k|Touch-ahead: whole regions (before) and 256 KB ahead (after), on disk"
+    "disk|disk-ahead-1m|Touch-ahead: whole regions (before) and 1 MB ahead (after), on disk"
+    "disk-touch|disk-ahead-256k|Touch-ahead: whole regions by touching (before) and 256 KB ahead (after), on disk"
+    "shm|shm-touch|Pre-touch: madvise (before) and touching (after), on /dev/shm"
+    "shm|shm-ahead-256k|Touch-ahead: whole regions (before) and 256 KB ahead (after), on /dev/shm"
+    "sync-1ms|sync-1ms-touch|Pre-touch syncing every 1 ms: madvise (before) and touching (after), on disk"
+    "sync-1ms|sync-1ms-ahead-256k|Touch-ahead syncing every 1 ms: whole regions (before) and 256 KB ahead (after)"
     "disk|sync-1ms|Sync cost: no sync rounds (before) and every 1 ms (after), on disk"
     "disk|sync-10ms|Sync cost: no sync rounds (before) and every 10 ms (after), on disk"
     "checksums-off|checksums-on|Checksums: off (before) and on (after), on disk without sync"

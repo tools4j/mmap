@@ -156,6 +156,11 @@ final class LruCacheRegionMapper implements RegionMapper {
     }
 
     @Override
+    public TouchAheadCursor touchAheadCursor() {
+        return RegionMapper.super.touchAheadCursor();
+    }
+
+    @Override
     public boolean isMappedInCache(final long position) {
         return isInLocalCache(position) || baseMapper.isMappedInCache(position);
     }

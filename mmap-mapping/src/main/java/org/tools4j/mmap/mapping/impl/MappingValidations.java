@@ -260,4 +260,8 @@ public enum MappingValidations {
         validateNonNegative("Files to create ahead", filesToCreateAhead);
     }
 
+    public static void validateTouchAhead(final int touchAhead) {
+        validateNonNegative("Touch-ahead distance", touchAhead);
+    }
+
 }
