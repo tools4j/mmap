@@ -11,7 +11,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-adaptive touch-capped touch-rate touch-window jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-adaptive touch-capped touch-rate touch-window \
+    touch-max jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -67,6 +68,9 @@ Topics:
   touch-window   prototype: like touch-rate, the average rate sampled over at least 8 pages, 500 us, 1 ms and 2 ms
                  ahead up to the mapping size, against whole regions and the lower adaptive setting at 32 KB per
                  round, on disk, and 1 ms ahead against both on /dev/shm (8 runs of 8 min)
+  touch-max      prototype: like touch-window, the average rate 1 ms ahead up to 256 KB or 512 KB, against whole
+                 regions and the lower adaptive setting at 32 KB per round, on disk, and 1 ms ahead up to the
+                 mapping size against whole regions on /dev/shm (6 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -113,6 +117,7 @@ runs_of() {
                 rt-whole-shm rt-peak-1000-shm rt-ema-1000-shm ;;
             touch-window) echo wn-whole wn-low-32k wn-ema-500 wn-ema-1000 wn-ema-2000 \
                 wn-whole-shm wn-low-32k-shm wn-ema-1000-shm ;;
+            touch-max) echo mx-whole mx-low-32k mx-ema-256k mx-ema-512k mx-whole-shm mx-ema-1000-shm ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) echo "Unknown topic: $topic, must be one of: ${ALL_TOPICS[*]}" >&2; return 1 ;;
@@ -132,7 +137,14 @@ baseline() {
     local ratetext="16 KB to 1 MB, 32 KB per round"
     local wema="$TOUCH_LOG $chunk=32768 -Dmmap.mapping.touchAhead=RATE_EMA $lead"
     local wtext="average + 4 deviations, half-life 1 ms, 16 KB to the mapping size, 32 KB per round"
+    local max="-Dmmap.mapping.touchAheadMax" mtext="average + 4 deviations, half-life 1 ms, 1 ms ahead, 16 KB"
     case "$1" in
+        mx-whole) echo "disk|$TOUCH_LOG||local disk, whole regions|$cap" ;;
+        mx-low-32k) echo "disk|$low $chunk=32768||local disk, $lowtext, 32 KB per round|$cap" ;;
+        mx-ema-256k) echo "disk|$wema=1000 $max=262144||local disk, $mtext to 256 KB, 32 KB per round|$cap" ;;
+        mx-ema-512k) echo "disk|$wema=1000 $max=524288||local disk, $mtext to 512 KB, 32 KB per round|$cap" ;;
+        mx-whole-shm) echo "shm|$TOUCH_LOG||/dev/shm, whole regions|$ad" ;;
+        mx-ema-1000-shm) echo "shm|$wema=1000||/dev/shm, 1 ms ahead, $wtext|$ad" ;;
         wn-whole) echo "disk|$TOUCH_LOG||local disk, whole regions|$cap" ;;
         wn-low-32k) echo "disk|$low $chunk=32768||local disk, $lowtext, 32 KB per round|$cap" ;;
         wn-ema-500) echo "disk|$wema=500||local disk, 500 us ahead, $wtext|$cap" ;;
@@ -640,6 +652,16 @@ archive() {
 
 # the comparisons of perf-baseline.sh runs: before|after|title
 COMPARISONS=(
+    "mx-whole|mx-low-32k|Touch-ahead: whole regions (before) and adaptive lower, 32 KB per round (after), on disk"
+    "mx-whole|mx-ema-256k|Touch-ahead: whole regions (before) and average rate, 1 ms ahead up to 256 KB (after), $(
+        )on disk"
+    "mx-whole|mx-ema-512k|Touch-ahead: whole regions (before) and average rate, 1 ms ahead up to 512 KB (after), $(
+        )on disk"
+    "mx-low-32k|mx-ema-256k|Touch-ahead: adaptive lower (before) and average rate, 1 ms ahead up to 256 KB $(
+        )(after), on disk"
+    "mx-ema-512k|mx-ema-256k|Touch-ahead, average rate 1 ms ahead: up to 512 KB (before) and 256 KB (after), on disk"
+    "mx-whole-shm|mx-ema-1000-shm|Touch-ahead: whole regions (before) and average rate, 1 ms ahead (after), $(
+        )on /dev/shm"
     "shm|thp-always|Small and huge pages: /dev/shm (before) and tmpfs huge=always (after)"
     "shm|hugetlbfs|Small and huge pages: /dev/shm (before) and hugetlbfs (after)"
     "disk|disk-touch|Pre-touch: madvise (before) and touching (after), on disk"
