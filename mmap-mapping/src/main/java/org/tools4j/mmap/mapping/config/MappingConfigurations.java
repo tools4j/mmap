@@ -39,6 +39,7 @@ import org.tools4j.mmap.mapping.impl.MappingResources;
 import org.tools4j.mmap.mapping.impl.MappingValidations;
 import org.tools4j.mmap.mapping.impl.StandardFileInitialiser;
 
+import java.util.Locale;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -287,13 +288,36 @@ public enum MappingConfigurations {
     /** The default pre-touch mode, used if the pre-touch property is not set. */
     public static final PreTouchMode PRE_TOUCH_DEFAULT = PreTouchMode.AUTO;
     /**
-     * Name of the system property with the distance in bytes to touch ahead of a mapping's position, through
-     * {@code madvise} on the mapping-ahead thread, instead of pre-touching whole regions mapped ahead; 0 for off.
-     * Prototype.
+     * Name of the system property choosing how mapping ahead touches pages, prototype: {@value #TOUCH_AHEAD_WHOLE}
+     * pre-touches whole regions mapped ahead, {@value #TOUCH_AHEAD_NONE} touches nothing, {@value #TOUCH_AHEAD_AUTO}
+     * touches ahead of a mapping's position through {@code madvise} at a distance adapting to its progress, and a
+     * number touches that many bytes ahead.
      */
     public static final String TOUCH_AHEAD_PROPERTY = "mmap.mapping.touchAhead";
-    /** The default touch-ahead distance, 0 for off, used if the touch-ahead property is not set. */
-    public static final int TOUCH_AHEAD_DEFAULT = 0;
+    /** Value of the touch-ahead property pre-touching whole regions mapped ahead */
+    public static final String TOUCH_AHEAD_WHOLE = "WHOLE";
+    /** Value of the touch-ahead property touching nothing */
+    public static final String TOUCH_AHEAD_NONE = "NONE";
+    /** Value of the touch-ahead property touching ahead at an adaptive distance */
+    public static final String TOUCH_AHEAD_AUTO = "AUTO";
+    /** The default of the touch-ahead property. */
+    public static final String TOUCH_AHEAD_DEFAULT = TOUCH_AHEAD_WHOLE;
+    /** Name of the system property with the min distance in bytes of adaptive touch-ahead, prototype. */
+    public static final String TOUCH_AHEAD_MIN_PROPERTY = "mmap.mapping.touchAheadMin";
+    /** The default min distance of adaptive touch-ahead. */
+    public static final int TOUCH_AHEAD_MIN_DEFAULT = 16 * 1024;
+    /** Name of the system property with the max distance in bytes of adaptive touch-ahead, 0 for the mapping size. */
+    public static final String TOUCH_AHEAD_MAX_PROPERTY = "mmap.mapping.touchAheadMax";
+    /** The default max distance of adaptive touch-ahead, the mapping size. */
+    public static final int TOUCH_AHEAD_MAX_DEFAULT = 0;
+    /** Name of the system property with the factor of adaptive touch-ahead applied to the peak progress. */
+    public static final String TOUCH_AHEAD_FACTOR_PROPERTY = "mmap.mapping.touchAheadFactor";
+    /** The default factor of adaptive touch-ahead. */
+    public static final int TOUCH_AHEAD_FACTOR_DEFAULT = 4;
+    /** Name of the system property with the decay of the peak progress per round, as a shift: 6 for 1/64. */
+    public static final String TOUCH_AHEAD_DECAY_SHIFT_PROPERTY = "mmap.mapping.touchAheadDecayShift";
+    /** The default decay shift of adaptive touch-ahead. */
+    public static final int TOUCH_AHEAD_DECAY_SHIFT_DEFAULT = 6;
 
     private static final AtomicReference<PropertyInstance> LIFECYCLE_LISTENER_INSTANCE = new AtomicReference<>();
     private static final LifecycleListener LOG_INFO = LifecycleListener.conditional(MappingResources.INTERNAL,
@@ -418,15 +442,70 @@ public enum MappingConfigurations {
     }
 
     /**
-     * Returns the distance in bytes to touch ahead of a mapping's position, read when a run-ahead region mapper is
-     * created.
+     * Returns how mapping ahead touches pages, read when a run-ahead region mapper is created; prototype.
      *
-     * @return the distance from system property {@value #TOUCH_AHEAD_PROPERTY} if set, and
-     *         {@link #TOUCH_AHEAD_DEFAULT} otherwise, 0 for off
-     * @throws IllegalArgumentException if the system property value is not a non-negative int
+     * @return {@value #TOUCH_AHEAD_WHOLE}, {@value #TOUCH_AHEAD_NONE}, {@value #TOUCH_AHEAD_AUTO} or a positive
+     *         number of bytes, from system property {@value #TOUCH_AHEAD_PROPERTY} if set, upper case, and
+     *         {@link #TOUCH_AHEAD_DEFAULT} otherwise; 0 bytes is {@value #TOUCH_AHEAD_WHOLE}
+     * @throws IllegalArgumentException if the system property value is none of them
      */
-    public static int defaultTouchAhead() {
-        return intProperty(TOUCH_AHEAD_PROPERTY, MappingValidations::validateTouchAhead, TOUCH_AHEAD_DEFAULT);
+    public static String defaultTouchAhead() {
+        final String value = System.getProperty(TOUCH_AHEAD_PROPERTY, TOUCH_AHEAD_DEFAULT).trim()
+                .toUpperCase(Locale.ROOT);
+        if (TOUCH_AHEAD_WHOLE.equals(value) || TOUCH_AHEAD_NONE.equals(value) || TOUCH_AHEAD_AUTO.equals(value)) {
+            return value;
+        }
+        try {
+            final int bytes = Integer.parseInt(value);
+            if (bytes >= 0) {
+                return bytes == 0 ? TOUCH_AHEAD_WHOLE : value;
+            }
+        } catch (final NumberFormatException e) {
+            //invalid, thrown below
+        }
+        throw new IllegalArgumentException("Invalid value for system property " + TOUCH_AHEAD_PROPERTY + ": " + value);
+    }
+
+    /**
+     * Returns the min distance in bytes of adaptive touch-ahead; prototype.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_MIN_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_MIN_DEFAULT}
+     */
+    public static int defaultTouchAheadMin() {
+        return intProperty(TOUCH_AHEAD_MIN_PROPERTY, MappingValidations::validateTouchAhead, TOUCH_AHEAD_MIN_DEFAULT);
+    }
+
+    /**
+     * Returns the max distance in bytes of adaptive touch-ahead, 0 for the mapping size; prototype.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_MAX_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_MAX_DEFAULT}
+     */
+    public static int defaultTouchAheadMax() {
+        return intProperty(TOUCH_AHEAD_MAX_PROPERTY, MappingValidations::validateTouchAhead, TOUCH_AHEAD_MAX_DEFAULT);
+    }
+
+    /**
+     * Returns the factor of adaptive touch-ahead applied to the peak progress; prototype.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_FACTOR_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_FACTOR_DEFAULT}
+     */
+    public static int defaultTouchAheadFactor() {
+        return intProperty(TOUCH_AHEAD_FACTOR_PROPERTY, MappingValidations::validateTouchAhead,
+                TOUCH_AHEAD_FACTOR_DEFAULT);
+    }
+
+    /**
+     * Returns the decay of the peak progress of adaptive touch-ahead per round, as a shift; prototype.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_DECAY_SHIFT_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_DECAY_SHIFT_DEFAULT}
+     */
+    public static int defaultTouchAheadDecayShift() {
+        return intProperty(TOUCH_AHEAD_DECAY_SHIFT_PROPERTY, MappingValidations::validateTouchAhead,
+                TOUCH_AHEAD_DECAY_SHIFT_DEFAULT);
     }
 
     /**

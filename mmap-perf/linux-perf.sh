@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-adaptive jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -21,6 +21,8 @@ HUGETLBFS_DIR="${HUGETLBFS_DIR:-/mnt/mmap-huge}"
 PIN_SET="${PIN+set}"
 PIN="${PIN-2-}"
 SETUP_HINT="run sudo mmap-perf/linux-perf-setup.sh setup"
+#logs the run-ahead mappers' statistics when closed, with the touch-ahead distances
+TOUCH_LOG="-Dorg.slf4j.simpleLogger.log.org.tools4j.mmap.mapping.unsafe.AsyncRunAheadRegionMapper=debug"
 
 usage() {
     cat <<EOF
@@ -52,6 +54,9 @@ Topics:
   touch-ahead    prototype: perf-baseline.sh runs touching 64 KB, 256 KB and 1 MB ahead of the position through
                  madvise, against pre-touching whole regions through madvise and by touching, on disk, /dev/shm and
                  on disk syncing every 1 ms (11 runs of 8 min)
+  touch-adaptive prototype: perf-baseline.sh runs of latency, throughput, length-1000 and length-10000 touching
+                 nothing, whole regions, 256 KB ahead, and ahead at adaptive distances with three settings, on disk,
+                 and whole regions and adaptively on /dev/shm, with the distances chosen (8 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -91,6 +96,7 @@ runs_of() {
             checksums) echo long-checksum range-checksum ;;
             touch-ahead) echo disk disk-touch disk-ahead-64k disk-ahead-256k disk-ahead-1m \
                 shm shm-touch shm-ahead-256k sync-1ms sync-1ms-touch sync-1ms-ahead-256k ;;
+            touch-adaptive) echo ad-none ad-whole ad-fixed ad-auto ad-low ad-high ad-whole-shm ad-auto-shm ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) echo "Unknown topic: $topic, must be one of: ${ALL_TOPICS[*]}" >&2; return 1 ;;
@@ -98,9 +104,22 @@ runs_of() {
     done | tr ' ' '\n' | awk '!seen[$0]++'
 }
 
-# the perf-baseline.sh runs: location|JAVA_OPTS|mmap-perf options|description
+# the perf-baseline.sh runs: location|JAVA_OPTS|mmap-perf options|description|scenarios if not the default ones
 baseline() {
+    local ad="latency throughput length-1000 length-10000" auto="-Dmmap.mapping.touchAhead=AUTO $TOUCH_LOG"
     case "$1" in
+        ad-none) echo "disk|-Dmmap.mapping.touchAhead=NONE||local disk, touching nothing|$ad" ;;
+        ad-whole) echo "disk|$TOUCH_LOG||local disk, whole regions|$ad" ;;
+        ad-fixed) echo "disk|-Dmmap.mapping.touchAhead=262144 $TOUCH_LOG||local disk, 256 KB ahead|$ad" ;;
+        ad-auto) echo "disk|$auto||local disk, adaptive: factor 4, 16 KB to the mapping size, decay 1/64|$ad" ;;
+        ad-low) echo "disk|$auto -Dmmap.mapping.touchAheadFactor=2 -Dmmap.mapping.touchAheadMin=8192 $(
+            )-Dmmap.mapping.touchAheadMax=524288 -Dmmap.mapping.touchAheadDecayShift=4||$(
+            )local disk, adaptive: factor 2, 8 KB to 512 KB, decay 1/16|$ad" ;;
+        ad-high) echo "disk|$auto -Dmmap.mapping.touchAheadFactor=8 -Dmmap.mapping.touchAheadMin=65536 $(
+            )-Dmmap.mapping.touchAheadDecayShift=8||local disk, adaptive: factor 8, 64 KB to the mapping size, $(
+            )decay 1/256|$ad" ;;
+        ad-whole-shm) echo "shm|$TOUCH_LOG||/dev/shm, whole regions|$ad" ;;
+        ad-auto-shm) echo "shm|$auto||/dev/shm, adaptive: factor 4, 16 KB to the mapping size, decay 1/64|$ad" ;;
         disk) echo "disk|||local disk" ;;
         disk-touch) echo "disk|-Dmmap.mapping.preTouch=TOUCH||local disk, pre-touching by touching, not madvise" ;;
         disk-ahead-64k) echo "disk|-Dmmap.mapping.touchAhead=65536||local disk, touching 64 KB ahead" ;;
@@ -271,6 +290,8 @@ run_item() {
         spec="$(baseline "$item")"
         java_opts="$(field "$spec" 2)"
         perf_opts="$(field "$spec" 3)"
+        local selected
+        selected="$(field "$spec" 5)"
         local pidstat=""
         if command -v pidstat > /dev/null; then
             pidstat -t -u -C java 10 > "$dir/pidstat.txt" 2>&1 &
@@ -281,7 +302,7 @@ run_item() {
         sampler=$!
         vmstat_counters > "$dir/vmstat-before.txt"
         RUNS="$RUNS" QUEUE_DIR="$target" JAVA_OPTS="$java_opts" PERF_OPTS="$(pin_opts) $perf_opts" \
-            "$PERF/perf-baseline.sh" run "$dir/results" > "$dir/console.log" 2>&1 || status=$?
+            SELECTED="$selected" "$PERF/perf-baseline.sh" run "$dir/results" > "$dir/console.log" 2>&1 || status=$?
         vmstat_counters > "$dir/vmstat-after.txt"
         vmstat_delta "$dir/vmstat-before.txt" "$dir/vmstat-after.txt" > "$dir/vmstat.txt"
         kill "$sampler" 2>/dev/null || true
@@ -565,6 +586,13 @@ COMPARISONS=(
     "shm|thp-always|Small and huge pages: /dev/shm (before) and tmpfs huge=always (after)"
     "shm|hugetlbfs|Small and huge pages: /dev/shm (before) and hugetlbfs (after)"
     "disk|disk-touch|Pre-touch: madvise (before) and touching (after), on disk"
+    "ad-whole|ad-none|Touching: whole regions (before) and nothing (after), on disk"
+    "ad-whole|ad-fixed|Touch-ahead: whole regions (before) and 256 KB ahead (after), on disk"
+    "ad-whole|ad-auto|Touch-ahead: whole regions (before) and adaptive (after), on disk"
+    "ad-fixed|ad-auto|Touch-ahead: 256 KB (before) and adaptive (after), on disk"
+    "ad-auto|ad-low|Touch-ahead adaptive: proposed (before) and lower (after), on disk"
+    "ad-auto|ad-high|Touch-ahead adaptive: proposed (before) and higher (after), on disk"
+    "ad-whole-shm|ad-auto-shm|Touch-ahead: whole regions (before) and adaptive (after), on /dev/shm"
     "disk|disk-ahead-64k|Touch-ahead: whole regions (before) and 64 KB ahead (after), on disk"
     "disk|disk-ahead-256k|Touch-ahead: whole regions (before) and 256 KB ahead (after), on disk"
     "disk|disk-ahead-1m|Touch-ahead: whole regions (before) and 1 MB ahead (after), on disk"
@@ -627,6 +655,47 @@ fault_table() {
     if [[ "$header" == 1 ]]; then echo '```'; fi
 }
 
+# the touch-ahead distances of the run-ahead mappers closed, per run, scenario and mapping: max of maxUsed, mean avgUsed
+distance_table() {
+    local out=$1 items=$2 item header=0
+    for item in $items; do
+        compgen -G "$out/$item/results/*-run*.txt" > /dev/null || continue
+        grep -h -l "touchAhead=(" "$out/$item"/results/*-run*.txt > /dev/null 2>&1 || continue
+        if [[ "$header" == 0 ]]; then
+            printf '\n## Touch-ahead distances\n\n'
+            printf 'Distances in KB the run-ahead mappers touched ahead at, over all runs: the largest used, and'
+            printf ' the mean of their averages.\n\n```\n'
+            printf '%-14s %-14s %-24s %8s %8s\n' run scenario mapping max avg
+            header=1
+        fi
+        local file
+        for file in "$out/$item"/results/*-run*.txt; do
+            local scenario
+            scenario="$(basename "$file" .txt)"
+            scenario="${scenario#*-}"
+            scenario="${scenario%-run*}"
+            grep -o 'Closed AsyncRunAheadRegionMapper.*' "$file" | grep 'touchAhead=(' | awk -v s="$scenario" '{
+                kind = $0 ~ /_head[_.]/ ? "header" : "payload"
+                mode = $0 ~ /accessMode=READ_ONLY/ ? "read" : "write"
+                match($0, /maxUsed=[0-9]+/); max = substr($0, RSTART + 8, RLENGTH - 8)
+                match($0, /avgUsed=[0-9]+/); avg = substr($0, RSTART + 8, RLENGTH - 8)
+                print s, kind "-" mode, max, avg
+            }'
+        done | awk -v run="$item" '{
+            key = $1 " " $2
+            if (!(key in n)) order[++keys] = key
+            n[key]++; sum[key] += $4; if ($3 > max[key]) max[key] = $3
+        } END {
+            for (i = 1; i <= keys; i++) {
+                split(order[i], k, " ")
+                printf "%-14s %-14s %-24s %8d %8d\n", (i == 1 ? run : ""), k[1], k[2], max[order[i]] / 1024,
+                    sum[order[i]] / n[order[i]] / 1024
+            }
+        }'
+    done
+    if [[ "$header" == 1 ]]; then echo '```'; fi
+}
+
 summary() {
     local out=$1 items=${2:-}
     if [[ -z "$items" ]]; then
@@ -684,6 +753,7 @@ summary() {
         done
         vmstat_table "$out" "$items"
         fault_table "$out" "$items"
+        distance_table "$out" "$items"
         if [[ -e "$out/disk/pidstat.txt" ]]; then
             printf '\n## CPU per thread\n\nSee <run>/pidstat.txt (pidstat -t, every 10 s).\n'
         fi
