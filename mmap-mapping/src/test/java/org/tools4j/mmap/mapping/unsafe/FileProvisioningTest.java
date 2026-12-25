@@ -65,13 +65,13 @@ class FileProvisioningTest {
     void initialisersWritingToTheFileAreRejectedOnHugetlbfs() {
         final File file = tempDir.resolve("huge.map").toFile();
         assertThrows(IllegalArgumentException.class, () -> provisioning(FileInitialiser.MINUS_ONE, HUGE_PAGE_SIZE,
-                ZeroFillMode.AUTO).forFile(file, READ_WRITE, HUGE_PAGE_SIZE, HugePageAdvisor.NONE));
+                ZeroFillMode.AUTO).forFile(file, READ_WRITE, HUGE_PAGE_SIZE));
         assertThrows(IllegalArgumentException.class, () -> provisioning(FileInitialiser.ZERO, HUGE_PAGE_SIZE,
-                ZeroFillMode.WRITE).forFile(file, READ_WRITE, HUGE_PAGE_SIZE, HugePageAdvisor.NONE));
+                ZeroFillMode.WRITE).forFile(file, READ_WRITE, HUGE_PAGE_SIZE));
         assertThrows(IllegalArgumentException.class, () -> provisioning(FileInitialiser.ZERO, HUGE_PAGE_SIZE / 2,
-                ZeroFillMode.AUTO).forFile(file, READ_WRITE, HUGE_PAGE_SIZE, HugePageAdvisor.NONE), "min file size");
+                ZeroFillMode.AUTO).forFile(file, READ_WRITE, HUGE_PAGE_SIZE), "min file size");
         provisioning(FileInitialiser.MINUS_ONE, HUGE_PAGE_SIZE / 2, ZeroFillMode.WRITE)
-                .forFile(file, READ_ONLY, HUGE_PAGE_SIZE, HugePageAdvisor.NONE);//only checked, never written
+                .forFile(file, READ_ONLY, HUGE_PAGE_SIZE);//only checked, never written
     }
 
     @Test
@@ -79,7 +79,7 @@ class FileProvisioningTest {
         for (final FileInitialiser initialiser : new FileInitialiser[] {FileInitialiser.LAZY, FileInitialiser.ZERO}) {
             final File file = tempDir.resolve("huge_" + initialiser + ".map").toFile();
             final FileProvisioner provisioner = provisioning(initialiser, HUGE_PAGE_SIZE, ZeroFillMode.AUTO)
-                    .forFile(file, READ_WRITE, HUGE_PAGE_SIZE, HugePageAdvisor.NONE);
+                    .forFile(file, READ_WRITE, HUGE_PAGE_SIZE);
             try (final RandomAccessFile raf = new RandomAccessFile(file, "rw");
                  final LockFile lock = LockFile.openReadWrite(LockFile.fileFor(file))) {
                 lock.lock();
@@ -109,7 +109,7 @@ class FileProvisioningTest {
         };
         final File file = tempDir.resolve("custom.map").toFile();
         final FileProvisioner provisioner = provisioning(accessMode -> hook, HUGE_PAGE_SIZE, ZeroFillMode.AUTO)
-                .forFile(file, READ_WRITE, HUGE_PAGE_SIZE, HugePageAdvisor.NONE);
+                .forFile(file, READ_WRITE, HUGE_PAGE_SIZE);
         try (final RandomAccessFile raf = new RandomAccessFile(file, "rw");
              final LockFile lock = LockFile.openReadWrite(LockFile.fileFor(file))) {
             lock.lock();
@@ -128,7 +128,7 @@ class FileProvisioningTest {
     void fileOpenedWithoutLockFileIsCheckedOnly() throws IOException {
         final File file = tempDir.resolve("checked.map").toFile();
         final FileProvisioner provisioner = provisioning(FileInitialiser.ZERO, 2 * HUGE_PAGE_SIZE, ZeroFillMode.AUTO)
-                .forFile(file, READ_ONLY, 0, HugePageAdvisor.NONE);
+                .forFile(file, READ_ONLY, 0);
         try (final RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
             raf.setLength(HUGE_PAGE_SIZE);
             assertThrows(IllegalArgumentException.class, () -> provisioner.open(null, raf), "too short");

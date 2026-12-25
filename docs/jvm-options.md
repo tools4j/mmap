@@ -5,7 +5,6 @@ Contents:
   * [Native access](#native-access)
   * [Zero fill](#zero-fill)
   * [Pre-touching](#pre-touching)
-  * [Huge page advice](#huge-page-advice)
 * [Building and benchmarks](#building-and-benchmarks)
 
 mmap runs on Java 17 or later. It needs one JVM option in all cases, and further ones only for optional features.
@@ -55,7 +54,6 @@ skipped.
 | CPU pinning through the `taskset` command (`AUTO` or `TASKSET`) | 17+, Linux | none | |
 | Zero fill through `fallocate` (`FileInitialiser.ZERO`, `mmap.mapping.zeroFill`) | 22+, Linux | `--enable-native-access=ALL-UNNAMED` | zeros are written, see [Zero fill](#zero-fill) |
 | Pre-touching through `madvise` (`mmap.mapping.preTouch`) | 22+, Linux 5.14+ | `--enable-native-access=ALL-UNNAMED` | writable pages are touched, read-only ones not, see [Pre-touching](#pre-touching) |
-| Transparent huge pages through `madvise` (`mmap.mapping.hugePageAdvice`) | 22+, Linux | `--enable-native-access=ALL-UNNAMED` | no advice, the kernel decides by its settings, see [Huge page advice](#huge-page-advice) |
 | Birth time of a queue's sync file through `statx`, to tell a restored copy from the queue (see [crash recovery](crash-recovery.md#sync-file)) | 22+, Linux | `--enable-native-access=ALL-UNNAMED` | not read, without a warning: only the inode number is compared |
 
 An executable jar can set the options in its manifest instead: `Add-Exports: java.base/jdk.internal.misc`,
@@ -71,7 +69,6 @@ remains the supported way to allow it; the FFM API itself is final. Without the 
   `FFM` or `AGRONA`, threads run unpinned and the error listener gets a warning
 * zero fill writes zeros instead of calling `fallocate`, see [Zero fill](#zero-fill)
 * pre-touching touches writable pages instead of calling `madvise`, see [Pre-touching](#pre-touching)
-* no huge page advice is given, see [Huge page advice](#huge-page-advice)
 * the birth time of a queue's sync file is not read, as without the option
 
 ### Zero fill
@@ -110,41 +107,6 @@ touching it. The system property `mmap.mapping.preTouch` selects the mode:
 
 "Touching" stands for touching writable pages and leaving read-only ones alone. Warnings go to the error listener
 once per JVM. A kernel before 5.14 is detected on the first call, which is not repeated.
-
-### Huge page advice
-Linux backs mapped files with transparent huge pages, typically 2 MB, depending on the file system and the kernel's
-settings; on `tmpfs` mounted with `huge=advise`, only mappings advised to use them through `madvise`. Huge pages take
-fewer page faults and TLB entries. mmap advises every mapping of a file that starts at a multiple of the huge page
-size and is at least that long, for instance regions whose size is a multiple of it, as the system property
-`mmap.mapping.hugePageAdvice` selects:
-* `AUTO` (the default): `MADV_HUGEPAGE` on `tmpfs` mounted with `huge=advise` (not overridden by `deny` or `force` in
-  `/sys/kernel/mm/transparent_hugepage/shmem_enabled`), no advice elsewhere: on disk, huge pages make each `msync`
-  write back whole huge pages, 2 MB for a few bytes changed (20 to 60 times slower for small synced writes on ext4
-  and xfs), and `tmpfs` mounted with `huge=always` uses them anyway
-* `OFF`: no advice
-* `HUGEPAGE`: `MADV_HUGEPAGE` everywhere, also on disk, not recommended for files synced often, such as queues with
-  sync mode `ON`
-* `NOHUGEPAGE`: `MADV_NOHUGEPAGE` everywhere, for instance against huge pages on `tmpfs` mounted with `huge=always`
-
-Files on `hugetlbfs` and `ramfs` get no advice. On `tmpfs` mounted with `huge=advise`, `fallocate` allocates small
-pages, so when advised to use huge pages, the file initialiser `ZERO` allocates new space through a temporary mapping
-advised and populated instead, whose pages stay huge for later mappings; a full `tmpfs` still fails when the file is
-extended. Other mounts keep `fallocate`, which allocates huge pages with `huge=always` and `huge=within_size`; with
-`huge=within_size` only within the file size, so the huge page at each previous end of a growing file stays in 4 KB
-pages, unless the overlap size is a multiple of the huge page size. Other initialisers write through the file, which
-allocates small pages. With `LAZY`, pages are allocated when first touched, as huge pages through the advised mappings;
-mapping ahead pre-touches whole huge pages only, leaving the start of the next region to its own mapping, which can map
-it as a huge page.
-
-| Situation | `AUTO` (default) | `HUGEPAGE`, `NOHUGEPAGE` | `OFF` |
-|---|---|---|---|
-| Linux, Java 22+, native access enabled | advice on `tmpfs` with `huge=advise` | advice | none |
-| Java 22+, native access not enabled | none, warning | advice, warning by the JVM; none and a warning once native access is denied | none |
-| kernel without transparent huge pages | none | none, warning | none |
-| Java 17 to 21 | none | none, warning | none |
-| not Linux | none | none, warning | none |
-
-Warnings go to the error listener once per JVM.
 
 ## Building and benchmarks
 * The build compiles mmap-core with `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED`, and runs the tests with

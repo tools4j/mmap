@@ -34,7 +34,6 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.api.PreAccessHook;
-import org.tools4j.mmap.mapping.config.HugePageAdvice;
 import org.tools4j.mmap.mapping.config.ZeroFillMode;
 
 import java.io.File;
@@ -76,7 +75,7 @@ class FileHandleTest {
                                   final ZeroFillMode zeroFillMode, final ErrorListener errorListener) {
         path = tempDir.resolve("handle.map");
         return new FileHandle(OWNER, accessMode, path.toFile(), FileHandle.lockFileFor(accessMode, path.toFile()),
-                initialiser, minSize, zeroFillMode, HugePageAdvice.OFF,
+                initialiser, minSize, zeroFillMode,
                 LifecycleListener.NO_OP, errorListener);
     }
 
@@ -96,7 +95,7 @@ class FileHandleTest {
         };
         path = tempDir.resolve("handle.map");
         try (final FileHandle handle = new FileHandle(OWNER, AccessMode.READ_WRITE, path.toFile(), null, initialiser,
-                SIZE, ZeroFillMode.WRITE, HugePageAdvice.OFF, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
+                SIZE, ZeroFillMode.WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
             assertEquals(SIZE, fileSize(handle));
             assertEquals(List.of(AccessMode.READ_ONLY), hooksInvoked, "validated, not initialised");
             final IllegalStateException exception = assertThrows(IllegalStateException.class,
@@ -105,7 +104,7 @@ class FileHandleTest {
         }
         assertEquals(SIZE, Files.size(path), "not extended");
         try (final FileHandle handle = new FileHandle(OWNER, AccessMode.READ_WRITE, path.toFile(), null, initialiser,
-                2L * SIZE, ZeroFillMode.WRITE, HugePageAdvice.OFF, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
+                2L * SIZE, ZeroFillMode.WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
             assertThrows(IllegalArgumentException.class, handle::channel, "shorter than min size");
         }
     }

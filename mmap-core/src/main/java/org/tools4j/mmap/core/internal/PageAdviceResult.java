@@ -38,12 +38,8 @@ public enum PageAdviceResult {
     NATIVE_ACCESS_DISABLED("madvise needs native access, enable it with --enable-native-access=ALL-UNNAMED", true),
     /** Native access is denied by the JVM. */
     NATIVE_ACCESS_DENIED("madvise needs native access, which the JVM denies", true),
-    /**
-     * The kernel does not support the advice: populating needs Linux 5.14 or later, huge page advice a kernel with
-     * transparent huge pages; remembered for the JVM.
-     */
-    KERNEL_UNSUPPORTED("the kernel does not support the advice: MADV_POPULATE_READ and MADV_POPULATE_WRITE need " +
-            "Linux 5.14 or later, MADV_HUGEPAGE and MADV_NOHUGEPAGE transparent huge pages", true),
+    /** The kernel does not support the advice, for populating Linux 5.14 or later does; remembered for the JVM. */
+    KERNEL_UNSUPPORTED("MADV_POPULATE_READ and MADV_POPULATE_WRITE need Linux 5.14 or later", true),
     /**
      * The advice failed, for instance populating a range beyond the end of the file, which touching would not survive
      * either: the caller must not touch the pages, a real access gets the error.
