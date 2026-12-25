@@ -402,7 +402,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     /**
      * Touches the pages ahead of the requester's position through {@code madvise} on the runtime thread, in the
      * requester's own mapping of its current region, up to the touch-ahead distance and not beyond the mapping; from
-     * the page of the position again after a new region, a move back, or a sync, which write-protects pages.
+     * the page after the position's again after a new region or a move back, and from the position's page after a
+     * sync, which write-protects pages.
      * <p>
      * Prototype: the region is not held while touched, as {@code madvise} on an address no longer mapped fails
      * rather than crashes; an address mapped again meanwhile is populated in vain.
@@ -445,11 +446,13 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                 return 0;
             }
             //NOTE: a position of a later region (racing) still gives a window within this region's mapping
-            final long offset = (position & regionMask) & -PAGE_SIZE;
-            final long from = address + offset;
-            final long to = address + Math.min(offset + distance, mappingSize);
+            final long page = (position & regionMask) & -PAGE_SIZE;
             final long sync = FileChannels.syncCount();
-            if (address != touchedAddress || from < touchedFrom || sync != syncCount) {
+            final boolean synced = sync != syncCount;
+            //NOTE: the requester faulted its own page in already, unless a sync write-protected it since
+            final long from = address + (synced ? page : page + PAGE_SIZE);
+            final long to = address + Math.min(page + distance, mappingSize);
+            if (address != touchedAddress || from < touchedFrom || synced) {
                 touchedAddress = address;
                 touchedEnd = from;
                 syncCount = sync;
