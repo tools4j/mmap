@@ -28,15 +28,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Advice on mapped pages through {@code madvise}, on 64-bit Linux with Java 22 or later, through FFM: populating them,
- * so that they are faulted in by one system call instead of a fault per page, on Linux 5.14 or later, and whether to
- * back them with transparent huge pages.
+ * so that they are faulted in by one system call instead of a fault per page, on Linux 5.14 or later.
  */
 public enum Pages {
     ;
 
     //advice values of Linux, the same on x86_64 and aarch64
-    static final int MADV_HUGEPAGE = 14;
-    static final int MADV_NOHUGEPAGE = 15;
     static final int MADV_POPULATE_READ = 22;
     static final int MADV_POPULATE_WRITE = 23;
     private static final int EINVAL = 22;
@@ -60,24 +57,6 @@ public enum Pages {
     public static PageAdviceResult populate(final long address, final long length, final boolean writable,
                                             final boolean withoutNativeAccess) {
         return advise(address, length, writable ? MADV_POPULATE_WRITE : MADV_POPULATE_READ, withoutNativeAccess);
-    }
-
-    /**
-     * Advises the kernel to back the pages of the given range of a mapping with transparent huge pages, with
-     * {@code MADV_HUGEPAGE}, or not to, with {@code MADV_NOHUGEPAGE}; pages faulted in afterwards follow the advice.
-     * Allocates nothing if successful.
-     *
-     * @param address             the start of the range, as returned by mapping the file
-     * @param length              the length of the range, positive
-     * @param huge                true for {@code MADV_HUGEPAGE}, false for {@code MADV_NOHUGEPAGE}
-     * @param withoutNativeAccess true to advise also if native access is not enabled, as long as the JVM allows it
-     *                            with a warning of its own, false to advise only if native access is enabled
-     * @return {@link PageAdviceResult#ADVISED}, {@link PageAdviceResult#FAILED}, or why {@code madvise} could not be
-     *         used
-     */
-    public static PageAdviceResult adviseHugePages(final long address, final long length, final boolean huge,
-                                                   final boolean withoutNativeAccess) {
-        return advise(address, length, huge ? MADV_HUGEPAGE : MADV_NOHUGEPAGE, withoutNativeAccess);
     }
 
     private static PageAdviceResult advise(final long address, final long length, final int advice,

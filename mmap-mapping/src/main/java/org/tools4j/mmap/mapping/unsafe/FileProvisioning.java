@@ -75,19 +75,16 @@ final class FileProvisioning {
      * @param file       the file
      * @param accessMode the access mode the file is opened with, read-only also for a writable file opened without
      *                   lock file, which is then never created, initialised or extended, only checked
-     * @param advisor    the huge page advisor of the file
      * @return the provisioner of the file
      * @throws java.io.UncheckedIOException if the file system of the file cannot be determined
      * @throws IllegalArgumentException if the file cannot be provisioned on its file system, as on hugetlbfs
      */
-    FileProvisioner forFile(final File file, final AccessMode accessMode, final HugePageAdvisor advisor) {
-        return forFile(file, accessMode, accessMode == AccessMode.READ_ONLY ? 0 : FileStores.hugePageSize(file),
-                advisor);
+    FileProvisioner forFile(final File file, final AccessMode accessMode) {
+        return forFile(file, accessMode, accessMode == AccessMode.READ_ONLY ? 0 : FileStores.hugePageSize(file));
     }
 
     /** Returns the provisioner for the file on a file system with the given huge page size, 0 unless hugetlbfs */
-    FileProvisioner forFile(final File file, final AccessMode accessMode, final long hugePageSize,
-                            final HugePageAdvisor advisor) {
+    FileProvisioner forFile(final File file, final AccessMode accessMode, final long hugePageSize) {
         final PreAccessHook hook = requireNonNull(fileInitialiser.hook(accessMode));
         if (accessMode == AccessMode.READ_ONLY) {
             return new CheckingFileProvisioner(file, minFileSize, hook);
@@ -95,8 +92,7 @@ final class FileProvisioning {
         if (hugePageSize == 0) {
             final ZeroFillAllocator zeroFillAllocator = new ZeroFillAllocator(owner, accessMode, file, fileInitialiser,
                     zeroFillMode, errorListener);
-            return new InitialisingFileProvisioner(file, minFileSize, hook,
-                    new HugePageAllocator(file, fileInitialiser, advisor), zeroFillAllocator);
+            return new InitialisingFileProvisioner(file, minFileSize, hook, zeroFillAllocator);
         }
         if (fileInitialiser == FileInitialiser.MINUS_ONE) {
             throw new IllegalArgumentException("File initialiser MINUS_ONE writes to the file, which hugetlbfs " +

@@ -114,9 +114,11 @@ The full example is in
 
 Mapping ahead also pre-touches the pages of the regions it maps, so that the thread using them later takes no page
 faults: through `madvise` on Linux 5.14 or later with Java 22 or later, also for mappings read only, otherwise by
-touching the pages of writable mappings, see [Pre-touching](jvm-options.md#pre-touching). On `tmpfs` mounted with
-`huge=advise`, mappings are advised to use transparent huge pages if their regions are multiples of the huge page
-size, typically 2 MB, see [Huge page advice](jvm-options.md#huge-page-advice).
+touching the pages of writable mappings, see [Pre-touching](jvm-options.md#pre-touching).
+
+Mappings use huge pages where the file system provides them: on `hugetlbfs`, and on `tmpfs` mounted with
+`huge=always`, where files growing by their min file size plus the overlap currently get mostly pages smaller than
+2 MB. Mappings are not advised through `madvise`, so `tmpfs` mounted with `huge=advise` uses small pages.
 
 ## Region overlap
 Dynamic mappings map the file in regions of the region size, and every region with an overlap beyond its end: the

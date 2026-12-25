@@ -437,7 +437,7 @@ public enum HugePageCheck {
                 dir.resolve("provision"), thp));
     }
 
-    /** Provisions as HugePageAllocator: the huge page at the file end allocated whole, for the file to grow into */
+    /** Provisions through populate: the huge page at the file end allocated whole, for the file to grow into */
     private static String provisionedUnaligned(final Path file, final long thp) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             final int fd = Native.open(file, Native.O_RDWR | Native.O_CREAT);

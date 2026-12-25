@@ -132,10 +132,10 @@ writes zeros as well:
 
 ## All Linux measurements in one go
 `mmap-perf/linux-perf.sh run` (from source, Linux, Java 25) runs the measurements above that depend on Linux in one
-go: queue latency on disk, `/dev/shm`, `tmpfs` with `huge=advise` and `huge=always`, and `hugetlbfs` (huge page
-advice, pre-touching, prefilling), the cost of syncing and checksums, the latency of durable messages, zero fill and
-checksums; the JMH matrix and mmap against Chronicle Queue only when named. It writes the results, a `summary.md`
-comparing the runs, and an archive of both to `mmap-perf/results/linux-perf/<timestamp>`:
+go: queue latency on disk, `/dev/shm`, `tmpfs` with `huge=always`, and `hugetlbfs` (huge pages, pre-touching), the
+cost of syncing and checksums, the latency of durable messages, zero fill and checksums; the JMH matrix and mmap
+against Chronicle Queue only when named. It writes the results, a `summary.md` comparing the runs, and an archive
+of both to `mmap-perf/results/linux-perf/<timestamp>`:
 ```
 sudo mmap-perf/linux-perf-setup.sh setup        # huge pages, the tmpfs mounts and SMT off, needs root
 mmap-perf/linux-perf.sh run                     # about 2.5 hours, --quick about half

@@ -286,14 +286,6 @@ public enum MappingConfigurations {
     public static final String PRE_TOUCH_PROPERTY = "mmap.mapping.preTouch";
     /** The default pre-touch mode, used if the pre-touch property is not set. */
     public static final PreTouchMode PRE_TOUCH_DEFAULT = PreTouchMode.AUTO;
-    /**
-     * Name of the system property selecting whether the pages of mapped files are to be backed by transparent huge
-     * pages, with the name of a {@link HugePageAdvice}: {@code AUTO}, {@code OFF}, {@code HUGEPAGE} or
-     * {@code NOHUGEPAGE}.
-     */
-    public static final String HUGE_PAGE_ADVICE_PROPERTY = "mmap.mapping.hugePageAdvice";
-    /** The default huge page advice, used if the huge page advice property is not set. */
-    public static final HugePageAdvice HUGE_PAGE_ADVICE_DEFAULT = HugePageAdvice.AUTO;
 
     private static final AtomicReference<PropertyInstance> LIFECYCLE_LISTENER_INSTANCE = new AtomicReference<>();
     private static final LifecycleListener LOG_INFO = LifecycleListener.conditional(MappingResources.INTERNAL,
@@ -415,18 +407,6 @@ public enum MappingConfigurations {
      */
     public static PreTouchMode defaultPreTouchMode() {
         return enumProperty(PRE_TOUCH_PROPERTY, PreTouchMode.class, PRE_TOUCH_DEFAULT);
-    }
-
-    /**
-     * Returns whether the pages of mapped files are to be backed by transparent huge pages, read when a file mapper is
-     * created.
-     *
-     * @return the huge page advice named by system property {@value #HUGE_PAGE_ADVICE_PROPERTY} if set, and
-     *         {@link #HUGE_PAGE_ADVICE_DEFAULT} otherwise
-     * @throws IllegalArgumentException if the system property value is not a {@link HugePageAdvice} constant name
-     */
-    public static HugePageAdvice defaultHugePageAdvice() {
-        return enumProperty(HUGE_PAGE_ADVICE_PROPERTY, HugePageAdvice.class, HUGE_PAGE_ADVICE_DEFAULT);
     }
 
     /**

@@ -16,7 +16,6 @@ GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
 SHM_DIR="${SHM_DIR:-/dev/shm}"
-THP_ADVISE_DIR="${THP_ADVISE_DIR:-/mnt/mmap-thp-advise}"
 THP_ALWAYS_DIR="${THP_ALWAYS_DIR:-/mnt/mmap-thp-always}"
 HUGETLBFS_DIR="${HUGETLBFS_DIR:-/mnt/mmap-huge}"
 PIN_SET="${PIN+set}"
@@ -41,16 +40,14 @@ Usage:
 Topics:
   check          etc/linux-checks/HugePageCheck.java: the kernel's behaviour on this machine (3 min)
   hugepages      perf-baseline.sh runs on disk (pre-touch through madvise and by touching), /dev/shm, tmpfs with
-                 huge=advise (huge page advice AUTO and OFF, with and without prefill), huge=always and hugetlbfs
-                 (9 runs of 8 min), with the CPU per thread from pidstat if installed (package sysstat), the
-                 huge page, page fault and compaction counters of /proc/vmstat and the shmem folios per size
-                 per run, and the page faults per thread of the perf JVMs
+                 huge=always and hugetlbfs (5 runs of 8 min), with the CPU per thread from pidstat if installed
+                 (package sysstat), the huge page, page fault and compaction counters of /proc/vmstat and the
+                 shmem folios per size per run, and the page faults per thread of the perf JVMs
   sync-cost      perf-baseline.sh runs on disk syncing at 1 and 10 ms intervals, and with checksums on and off,
                  compared with the run on disk of hugepages, which runs too if not done (4 runs of 8 min)
   sync-latency   bin/mmap-perf-sync, the latency of durable messages (15 min), SyncLatencyPerf (3 min), and
                  SyncedPageTouchPerf, writes and reads after syncs with 0 to 8 pages touched (2 min)
-  zerofill       FileExtensionBenchmark on disk, and on tmpfs with huge=advise with huge page advice AUTO and OFF
-                 (3 x 3 min)
+  zerofill       FileExtensionBenchmark on disk and on /dev/shm (2 x 3 min)
   checksums      LongChecksumBenchmark and RangeChecksumBenchmark (6 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
@@ -64,7 +61,6 @@ Environment (defaults in brackets):
   JAVA_HOME       the JDK, Java 25 or later [java on the path]
   DISK_DIR        a directory on a local disk for the queue files, 5 GB free [build/linux-perf-queues]
   SHM_DIR         tmpfs as the system mounts it, 5 GB free [/dev/shm]
-  THP_ADVISE_DIR  tmpfs effectively mounted huge=advise, 5 GB free [/mnt/mmap-thp-advise]
   THP_ALWAYS_DIR  tmpfs effectively mounted huge=always, 5 GB free [/mnt/mmap-thp-always]
   HUGETLBFS_DIR   hugetlbfs with 2 MB pages, 1600 of them free [/mnt/mmap-huge]
   PIN             CPUs for mmap-perf's --pin, empty for none; needs 6 CPUs, whole cores with simultaneous
@@ -85,11 +81,10 @@ runs_of() {
     for topic in "$@"; do
         case "$topic" in
             check) echo check ;;
-            hugepages) echo disk disk-touch shm thp-advise thp-advise-off thp-advise-prefill thp-advise-prefill-off \
-                    thp-always hugetlbfs ;;
+            hugepages) echo disk disk-touch shm thp-always hugetlbfs ;;
             sync-cost) echo disk sync-1ms sync-10ms checksums-on checksums-off ;;
             sync-latency) echo sync-matrix sync-latency-perf synced-page-touch ;;
-            zerofill) echo zerofill-disk zerofill-advise zerofill-advise-off ;;
+            zerofill) echo zerofill-disk zerofill-shm ;;
             checksums) echo long-checksum range-checksum ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
@@ -104,11 +99,6 @@ baseline() {
         disk) echo "disk|||local disk" ;;
         disk-touch) echo "disk|-Dmmap.mapping.preTouch=TOUCH||local disk, pre-touching by touching, not madvise" ;;
         shm) echo "shm|||/dev/shm as mounted" ;;
-        thp-advise) echo "advise|||tmpfs huge=advise, huge page advice AUTO" ;;
-        thp-advise-off) echo "advise|-Dmmap.mapping.hugePageAdvice=OFF||tmpfs huge=advise, no advice" ;;
-        thp-advise-prefill) echo "advise||--prefill both|tmpfs huge=advise, prefilled in huge pages" ;;
-        thp-advise-prefill-off) echo "advise|-Dmmap.mapping.hugePageAdvice=OFF|--prefill both|tmpfs huge=advise," \
-                "prefilled through fallocate, no advice" ;;
         thp-always) echo "always|||tmpfs huge=always" ;;
         hugetlbfs) echo "hugetlbfs|||hugetlbfs" ;;
         sync-1ms) echo "disk||--sync on --sync-interval 1ms|local disk, syncing every 1 ms" ;;
@@ -127,8 +117,7 @@ other() {
         sync-latency-perf) echo "repo|SyncLatencyPerf, queue in mmap-queue/build|3" ;;
         synced-page-touch) echo "repo|SyncedPageTouchPerf, 0 to 8 pages touched after syncs, in mmap-mapping/build|2" ;;
         zerofill-disk) echo "disk|FileExtensionBenchmark on disk|3" ;;
-        zerofill-advise) echo "advise|FileExtensionBenchmark on tmpfs huge=advise, advice AUTO|3" ;;
-        zerofill-advise-off) echo "advise|FileExtensionBenchmark on tmpfs huge=advise, advice OFF|3" ;;
+        zerofill-shm) echo "shm|FileExtensionBenchmark on /dev/shm|3" ;;
         long-checksum) echo "none|LongChecksumBenchmark|2" ;;
         range-checksum) echo "none|RangeChecksumBenchmark|4" ;;
         jmh-matrix) echo "none|jmh-matrix.sh run --with all|180" ;;
@@ -163,7 +152,6 @@ dir_of() {
     case "$1" in
         disk) echo "$DISK_DIR" ;;
         shm) echo "$SHM_DIR" ;;
-        advise) echo "$THP_ADVISE_DIR" ;;
         always) echo "$THP_ALWAYS_DIR" ;;
         hugetlbfs) echo "$HUGETLBFS_DIR" ;;
         repo) echo "$ROOT" ;;
@@ -225,7 +213,6 @@ unusable() {
     esac
     local wanted=""
     case "$location" in
-        advise) wanted=advise ;;
         always) wanted=always ;;
     esac
     local hint="set SHM_DIR"
@@ -302,11 +289,8 @@ run_item() {
         synced-page-touch)
             ./gradlew :mmap-mapping:perfTest --rerun --tests "org.tools4j.mmap.mapping.perf.SyncedPageTouchPerf" \
                 -Pperf.touchPages=0,1,2,4,8 > "$dir/console.log" 2>&1 ;;
-        zerofill-disk | zerofill-advise)
+        zerofill-disk | zerofill-shm)
             jmh "$dir" "FileExtensionBenchmark -jvmArgsPrepend -Djava.io.tmpdir=$target" ;;
-        zerofill-advise-off)
-            jmh "$dir" "FileExtensionBenchmark -jvmArgsPrepend -Djava.io.tmpdir=$target" \
-                "-jvmArgsPrepend -Dmmap.mapping.hugePageAdvice=OFF" ;;
         long-checksum) jmh "$dir" LongChecksumBenchmark ;;
         range-checksum) jmh "$dir" RangeChecksumBenchmark ;;
         jmh-matrix)
@@ -417,7 +401,7 @@ system_info() {
     echo "smt:       $(cat /sys/devices/system/cpu/smt/control 2>/dev/null || echo n/a)"
     echo "runs:      $RUNS per scenario, PIN: ${PIN:-none}"
     local location
-    for location in disk shm advise always hugetlbfs; do
+    for location in disk shm always hugetlbfs; do
         local dir
         dir="$(dir_of "$location")"
         if [[ -d "$dir" ]]; then
@@ -563,11 +547,8 @@ archive() {
 
 # the comparisons of perf-baseline.sh runs: before|after|title
 COMPARISONS=(
-    "thp-advise-off|thp-advise|Huge page advice: tmpfs huge=advise without advice (before) and AUTO (after)"
-    "shm|thp-advise|Small and huge pages: /dev/shm (before) and tmpfs huge=advise with AUTO (after)"
-    "thp-advise-prefill-off|thp-advise-prefill|Prefilled: fallocate without advice (before), HugePageAllocator (after)"
-    "thp-advise|thp-always|tmpfs huge=advise with AUTO (before) and huge=always (after)"
-    "thp-advise|hugetlbfs|tmpfs huge=advise with AUTO (before) and hugetlbfs (after)"
+    "shm|thp-always|Small and huge pages: /dev/shm (before) and tmpfs huge=always (after)"
+    "shm|hugetlbfs|Small and huge pages: /dev/shm (before) and hugetlbfs (after)"
     "disk|disk-touch|Pre-touch: madvise (before) and touching (after), on disk"
     "disk|sync-1ms|Sync cost: no sync rounds (before) and every 1 ms (after), on disk"
     "disk|sync-10ms|Sync cost: no sync rounds (before) and every 10 ms (after), on disk"
