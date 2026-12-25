@@ -32,6 +32,10 @@ public interface NanoClock {
     /** The clock of {@link System#nanoTime()}, one instance */
     NanoClock SYSTEM = System::nanoTime;
 
-    /** @return the current reading in nanoseconds */
+    /**
+     * Returns the current reading of the clock.
+     *
+     * @return the current reading in nanoseconds
+     */
     long nanoTime();
 }
