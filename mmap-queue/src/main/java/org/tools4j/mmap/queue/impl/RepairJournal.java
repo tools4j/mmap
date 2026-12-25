@@ -23,6 +23,7 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.core.function.LongLongConsumer;
 import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
@@ -183,7 +184,7 @@ final class RepairJournal {
      */
     private static MappingConfig mappingConfig(final QueueFiles files, final QueueConfig queueConfig) {
         final MappingConfig defaults = MappingConfig.getDefault();
-        final long hugePageSize = QueueFiles.hugePageSize(files.directory());
+        final long hugePageSize = FileStores.hugePageSize(files.directory());
         final int regionSize = Math.toIntExact(Math.max(defaults.regionSize(), hugePageSize));
         final long minFileSize = hugePageSize == 0 ? defaults.minFileSize() : 0;
         final long length = Math.max(HEADERS_POSITION + headerFileBytes(files, queueConfig.rollHeaderFile()),

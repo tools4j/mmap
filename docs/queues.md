@@ -92,11 +92,12 @@ process opens its own `Queue` instance on the directory, and entries appended in
 of all others. Creating the queue files is guarded by a file lock (see [Locks](#locks)), so processes may open a queue
 concurrently with `OpenMode.OPEN_OR_CREATE`, which creates it once (`CREATE` succeeds in one process only, and
 `RECREATE` fails while another queue instance has the queue open for writing, and must only be used while no other
-process reads it); a reader in a process started before the queue exists can open it with `READ_ONLY_LAZY`. Appender IDs
-are kept in the queue's meta file, shared by all processes, with up to 256 appenders at a time; the IDs of a process
-that crashed stay taken until the first writer opens the queue again, when no writer is alive, or until released, see
-[Queue admin](#queue-admin). Syncing is shared as well: the durable index and a failed sync are seen by all processes,
-see [Durability](#durability). Closing a queue closes only the instances of its own process.
+process reads it); a reader in a process started before the queue exists can open it with `READ_ONLY_LAZY`, as long
+as the parent directory of the queue exists. Appender IDs are kept in the queue's meta file, shared by all processes,
+with up to 256 appenders at a time; the IDs of a process that crashed stay taken until the first writer opens the
+queue again, when no writer is alive, or until released, see [Queue admin](#queue-admin). Syncing is shared as well:
+the durable index and a failed sync are seen by all processes, see [Durability](#durability). Closing a queue closes
+only the instances of its own process.
 
 Closing a queue also closes the appenders, pollers and readers created through it that are still open, but it does not
 stop the threads using them: closing one while another thread still uses it can crash the JVM, as its memory is
@@ -140,12 +141,16 @@ through `Queue.layout()`:
   that does not fit at the next position starts at the next payload region instead, leaving the rest of the current
   region unused
 
-The payload overlap size is part of the queue layout, stored when the queue is created: 64 KB by default (system
-property `mmap.queue.payloadOverlapSize`, or `QueueConfigurator.payloadOverlapSize(..)`), limited to the payload region
-size unless set explicitly, and a non-negative multiple of 4096 up to the payload region size: of 4096 rather than
-of the page size, so that a queue moves between systems with different page sizes, for instance from x86 to a Mac
-with 16 KB pages, where an overlap that is not a page multiple only maps a few unused KB of address space. Payload
-files are physically larger than the max payload file size by the overlap size.
+The payload overlap size is part of the queue layout, stored when the queue is created. Unless set through
+`QueueConfigurator.payloadOverlapSize(..)`, it is chosen when the queue is created: 0 on `hugetlbfs`, elsewhere 64 KB
+or the value of system property `mmap.queue.payloadOverlapSize`, if not set of `mmap.mapping.overlapSize`. It is a non-negative multiple of 4096 up to the
+payload region size, of 4096 rather than of the page size, so that a queue moves between systems with different page
+sizes, for instance from x86 to a Mac with 16 KB pages, where an overlap that is not a page multiple only maps a few
+unused KB of address space; on `hugetlbfs` it must be 0 or a multiple of the huge page size. Opening a queue fails with
+a configuration that does not meet this, also the unset 64 KB with a payload region smaller than that, and also if the
+queue exists already and its stored layout is used. An existing queue on `hugetlbfs` whose stored layout does not fit
+there, as of a queue copied there, fails to open too. Payload files are physically larger than the max payload file
+size by the overlap size.
 
 The capacity of `Appender.appending()` is set per appender through `AppenderConfig.appendingCapacity()` (system
 property `mmap.queue.appenderAppendingCapacity`), by default the safe entry length, or 1 KB for a queue without

@@ -138,7 +138,7 @@ public final class MmapPerfQueue implements PerfQueue {
         sb.append("queue                 : mmap\n");
         sb.append("reader                : ").append(readerType == ReaderType.POLLER ? "poller" :
                 "continuous iterator").append('\n');
-        ConfigPrinter.describeConfig(config, sb);
+        ConfigPrinter.describeConfig(config, queue.layout(), sb);
         sb.append("sync                  : ").append(queue.layout().syncMode()).append('\n');
         sb.append("syncInterval          : ").append(formatDurationNanos(queue.durability().syncIntervalNanos()))
                 .append('\n');

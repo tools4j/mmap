@@ -33,7 +33,8 @@ public enum ReadOnlyOpenMode implements OpenMode {
     READ_ONLY,
     /**
      * Opens for reading only, which may not exist yet. A mapping becomes available once its file is created, and a
-     * queue's entries once the queue is created and they are appended.
+     * queue's entries once the queue is created and they are appended. The directory of the file, or the parent
+     * directory of the queue directory, must exist, as the file system decides some of the configuration.
      */
     READ_ONLY_LAZY;
 

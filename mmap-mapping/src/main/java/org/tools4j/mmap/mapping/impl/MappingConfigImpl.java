@@ -36,6 +36,7 @@ import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFilesToCr
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxFileSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxOpenFiles;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMinFileSize;
+import static org.tools4j.mmap.mapping.impl.MappingValidations.validateConfiguredOverlapSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateOverlapSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateRegionSize;
 
@@ -51,17 +52,18 @@ public record MappingConfigImpl(long minFileSize, long maxFileSize, int regionSi
 
     public MappingConfigImpl(final MappingConfig toCopy) {
         this(toCopy.minFileSize(), toCopy.maxFileSize(), toCopy.regionSize(), toCopy.overlapSize(), toCopy.expandFile(),
-                toCopy.rollFiles(), toCopy.maxOpenFiles(), toCopy.filesToCreateAhead(),
-                toCopy.fileInitialiser(), toCopy.mappingStrategy().toImmutableConfig(), toCopy.lifecycleListener(),
-                toCopy.errorListener());
+                toCopy.rollFiles(), toCopy.maxOpenFiles(), toCopy.filesToCreateAhead(), toCopy.fileInitialiser(),
+                toCopy.mappingStrategy().toImmutableConfig(), toCopy.lifecycleListener(), toCopy.errorListener());
     }
 
     public MappingConfigImpl {
         validateMinFileSize(minFileSize);
         validateMaxFileSize(maxFileSize);
         validateRegionSize(regionSize);
-        validateOverlapSize(overlapSize);
-        validateOverlapSize(regionSize, overlapSize);
+        validateConfiguredOverlapSize(overlapSize);
+        if (overlapSize != OVERLAP_SIZE_AUTO) {
+            validateOverlapSize(regionSize, overlapSize);
+        }
         validateMaxOpenFiles(maxOpenFiles);
         validateFilesToCreateAhead(filesToCreateAhead);
         requireNonNull(fileInitialiser);

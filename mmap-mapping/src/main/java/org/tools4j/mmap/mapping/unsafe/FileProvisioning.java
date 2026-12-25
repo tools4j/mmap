@@ -25,6 +25,7 @@ package org.tools4j.mmap.mapping.unsafe;
 
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.api.PreAccessHook;
@@ -80,7 +81,7 @@ final class FileProvisioning {
      * @throws IllegalArgumentException if the file cannot be provisioned on its file system, as on hugetlbfs
      */
     FileProvisioner forFile(final File file, final AccessMode accessMode, final HugePageAdvisor advisor) {
-        return forFile(file, accessMode, accessMode == AccessMode.READ_ONLY ? 0 : FileMappers.hugePageSize(file),
+        return forFile(file, accessMode, accessMode == AccessMode.READ_ONLY ? 0 : FileStores.hugePageSize(file),
                 advisor);
     }
 

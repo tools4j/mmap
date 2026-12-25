@@ -84,11 +84,13 @@ public interface MappingConfigurator extends MappingConfig {
      * Sets the overlap size, the number of bytes mapped beyond the end of every region, see
      * {@link MappingConfig#overlapSize()}. The overlap size must be a multiple of the OS dependant
      * {@linkplain org.tools4j.mmap.mapping.impl.Constants#REGION_SIZE_GRANULARITY page size}, and no more than the
-     * {@linkplain #regionSize() region size}, which is validated when the configuration is used.
+     * {@linkplain #regionSize() region size}, which is validated when the configuration is used;
+     * {@link MappingConfig#OVERLAP_SIZE_AUTO} chooses it for the file when a mapping is created.
      *
-     * @param overlapSize the overlap size in bytes, zero for no overlap
+     * @param overlapSize the overlap size in bytes, zero for no overlap, or {@link MappingConfig#OVERLAP_SIZE_AUTO}
      * @return this configurator for method chaining
-     * @throws IllegalArgumentException if overlap size is negative or not a multiple of the OS page size
+     * @throws IllegalArgumentException if overlap size is neither {@link MappingConfig#OVERLAP_SIZE_AUTO} nor a
+     *                                  non-negative multiple of the OS page size
      */
     MappingConfigurator overlapSize(int overlapSize);
 

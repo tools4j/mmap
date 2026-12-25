@@ -55,13 +55,14 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxHeader
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxPayloadFileSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMinHeaderFileSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMinPayloadFileSize;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPayloadOverlapSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPayloadRegionSize;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxAppenders;
 import static org.tools4j.mmap.queue.impl.QueueConfigDefaults.QUEUE_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validatePayloadOverlapSize;
 
 public class QueueConfiguratorImpl implements QueueConfigurator {
+    /** Payload overlap size not set, taken from the defaults, unlike {@link #PAYLOAD_OVERLAP_SIZE_AUTO} */
+    private static final int PAYLOAD_OVERLAP_SIZE_UNSET = -2;
     private final QueueConfig defaults;
     private int maxAppenders;
     private long minHeaderFileSize;
@@ -104,7 +105,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
         maxPayloadFileSize = 0;
         headerRegionSize = 0;
         payloadRegionSize = 0;
-        payloadOverlapSize = -1;
+        payloadOverlapSize = PAYLOAD_OVERLAP_SIZE_UNSET;
         expandHeaderFile = null;
         expandPayloadFiles = null;
         rollHeaderFile = null;
@@ -248,20 +249,15 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
         return this;
     }
 
-    /**
-     * Returns the payload overlap size if set, and otherwise the default limited to the payload region size; the
-     * default is not kept, so that it follows a payload region size set later
-     */
     @Override
     public int payloadOverlapSize() {
-        if (payloadOverlapSize >= 0) {
-            return payloadOverlapSize;
+        if (payloadOverlapSize == PAYLOAD_OVERLAP_SIZE_UNSET) {
+            payloadOverlapSize = defaults.payloadOverlapSize();
         }
-        int defaultOverlapSize = defaults.payloadOverlapSize();
-        if (defaultOverlapSize < 0) {
-            defaultOverlapSize = defaultPayloadOverlapSize();
+        if (payloadOverlapSize == PAYLOAD_OVERLAP_SIZE_UNSET) {
+            payloadOverlapSize = PAYLOAD_OVERLAP_SIZE_AUTO;
         }
-        return Math.min(defaultOverlapSize, payloadRegionSize());
+        return payloadOverlapSize;
     }
 
     @Override

@@ -36,6 +36,13 @@ import static org.tools4j.mmap.mapping.impl.MappingConfigDefaults.MAPPING_CONFIG
  */
 public interface MappingConfig {
     /**
+     * The {@linkplain #overlapSize() overlap size} of a configuration that does not set it: chosen for the file when a
+     * mapping is created, 0 on {@code hugetlbfs} and {@link MappingConfigurations#defaultOverlapSize()} elsewhere,
+     * 64 KB unless system property {@value MappingConfigurations#OVERLAP_SIZE_PROPERTY} is set.
+     */
+    int OVERLAP_SIZE_AUTO = -1;
+
+    /**
      * Returns the minimum size (and size increment) of a file when {@link #expandFile() expand-file} mode is in use.
      *
      * @return the minimum size (and size increment) of file when {@link #expandFile() expand-file} mode is in use
@@ -78,10 +85,12 @@ public interface MappingConfig {
      * overlap. A smaller overlap is fine, but limits the contiguous bytes accessible to the reader's overlap. A
      * writable mapping with a larger overlap than the file was created with grows the file by the difference.
      * <p>
-     * Unless set explicitly, the overlap size is the {@linkplain MappingConfigurations#defaultOverlapSize() default},
-     * limited to the {@linkplain #regionSize() region size}.
+     * Unless set explicitly, the overlap size is {@link #OVERLAP_SIZE_AUTO}, chosen for the file when a mapping is
+     * created; creating a mapping fails if the overlap size is greater than the {@linkplain #regionSize() region size},
+     * or on {@code hugetlbfs} not 0 or a multiple of the huge page size.
      *
-     * @return the overlap size in bytes, between zero and region size, and a multiple of the OS page size
+     * @return the overlap size in bytes, between zero and region size, and a multiple of the OS page size, or
+     *         {@link #OVERLAP_SIZE_AUTO} to choose it for the file
      * @see org.tools4j.mmap.mapping.api.RegionMetrics#overlapSize()
      */
     int overlapSize();

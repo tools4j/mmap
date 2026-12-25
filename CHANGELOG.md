@@ -29,8 +29,10 @@ Notable changes per release. Entries are curated from the commits since the prev
   or the reverse, does not compile. `Queue.open(..)` still takes any `OpenMode`. As `OpenMode` is no longer an enum,
   `OpenMode.values()` and `valueOf(..)` are gone, and switches need the enum types.
 - Dynamic mappings map every region with an overlap beyond its end, the first bytes of the next region, so that at
-  least the overlap size of contiguous bytes is accessible from any position: `MappingConfig.overlapSize()`, 64 KB by
-  default (system property `mmap.mapping.overlapSize`), limited to the region size unless set explicitly. The max
+  least the overlap size of contiguous bytes is accessible from any position: `MappingConfig.overlapSize()`, unless
+  set (`MappingConfig.OVERLAP_SIZE_AUTO`) chosen for the file when a mapping is created, 0 on `hugetlbfs`, elsewhere
+  64 KB or the value of system property `mmap.mapping.overlapSize`; at most the region size, so that a region smaller
+  than 64 KB needs a smaller overlap. The max
   length at a position and `DynamicMapping.STRETCH_LENGTH` extend to the end of the overlap, and the new
   `DynamicMapping.safeLength(alignment)` is the length that fits at every aligned position. The last region of a file
   is mapped with its overlap too, so that **files are physically larger than the max file size by the overlap size**;
@@ -40,8 +42,11 @@ Notable changes per release. Entries are curated from the commits since the prev
   `mappingSize()`, `maxLengthAtPosition(..)` and `safeLength(..)`, and no longer extends `RegionAware`, which is
   removed; the `@Unsafe` `RegionMappers` factories take `RegionMetrics` instead of a region size.
 - Queues map their payload with an overlap, the payload overlap size stored in the queue layout,
-  `QueueLayoutConfig.payloadOverlapSize()`: 64 KB by default (system property `mmap.queue.payloadOverlapSize`),
-  limited to the payload region size unless set explicitly, a non-negative multiple of 4096. An entry up to the new
+  `QueueLayoutConfig.payloadOverlapSize()`: unless set through `QueueConfigurator.payloadOverlapSize(..)`
+  (`QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO`), chosen when the queue is created, 0 on `hugetlbfs`, elsewhere
+  64 KB or the value of system property `mmap.queue.payloadOverlapSize`, if not set of `mmap.mapping.overlapSize`;
+  a non-negative multiple of 4096 up to the payload region size, on `hugetlbfs` 0 or a multiple of the
+  huge page size, checked whenever a queue is opened, also with an existing queue. An entry up to the new
   `QueueLayoutConfig.safeEntryLength()`, equal to the payload overlap size, fits at every position, also across
   region and file ends; the new `Appender.appending()` has this capacity by default, or 1 KB without overlap, and
   the new `AppenderConfig.appendingCapacity()` (system property `mmap.queue.appenderAppendingCapacity`) sets it. `Appender.appending(capacity)` and the

@@ -44,7 +44,6 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxHeader
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxPayloadFileSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMinHeaderFileSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMinPayloadFileSize;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPayloadOverlapSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPayloadRegionSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultRollHeaderFile;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultRollPayloadFiles;
@@ -96,7 +95,7 @@ public enum QueueConfigDefaults implements QueueConfig {
 
     @Override
     public int payloadOverlapSize() {
-        return Math.min(defaultPayloadOverlapSize(), payloadRegionSize());
+        return PAYLOAD_OVERLAP_SIZE_AUTO;
     }
 
     @Override

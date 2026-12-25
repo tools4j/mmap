@@ -138,6 +138,13 @@ public enum MappingValidations {
         }
     }
 
+    /** Validates a configured overlap size, which may be {@link MappingConfig#OVERLAP_SIZE_AUTO} */
+    public static void validateConfiguredOverlapSize(final int overlapSize) {
+        if (overlapSize != MappingConfig.OVERLAP_SIZE_AUTO) {
+            validateOverlapSize(overlapSize);
+        }
+    }
+
     public static void validateOverlapSize(final int overlapSize) {
         if (overlapSize < 0 || overlapSize % REGION_SIZE_GRANULARITY != 0) {
             throw new IllegalArgumentException("Overlap size must be non-negative and a multiple of " +

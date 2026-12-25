@@ -23,6 +23,7 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
@@ -366,7 +367,7 @@ final class QueueMetaFile implements Closeable, Describable {
                                     final boolean changing) {
         final long magic = format.magic();
         if (magic == QueueMetaFormat.NO_MAGIC &&
-                (length <= LENGTH || length <= QueueFiles.hugePageSize(file.getAbsoluteFile().getParentFile()))) {
+                (length <= LENGTH || length <= FileStores.hugePageSize(file.getAbsoluteFile().getParentFile()))) {
             return false;
         }
         if (magic != QueueMetaFormat.MAGIC) {
@@ -426,7 +427,7 @@ final class QueueMetaFile implements Closeable, Describable {
      * files and mappings are huge page multiples in length, else {@link QueueMetaFormat#LENGTH}
      */
     private static int lengthIn(final File directory) {
-        return Math.toIntExact(Math.max(LENGTH, QueueFiles.hugePageSize(directory)));
+        return Math.toIntExact(Math.max(LENGTH, FileStores.hugePageSize(directory)));
     }
 
     private static IllegalArgumentException queueDoesNotExist(final File file) {

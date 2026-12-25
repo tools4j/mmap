@@ -96,9 +96,10 @@ class QueueOpenModeTest {
     }
 
     @Test
-    void creatingQueueInMissingParentFails() {
+    void openingQueueInMissingParentFails() {
         final File dir = tempDir.resolve("missing").resolve("queue").toFile();
         assertThrows(IllegalArgumentException.class, () -> Queue.open(dir, OpenMode.OPEN_OR_CREATE));
+        assertThrows(IllegalArgumentException.class, () -> Queue.open(dir, OpenMode.READ_ONLY_LAZY), "lazy too");
     }
 
     @ParameterizedTest
