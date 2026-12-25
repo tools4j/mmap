@@ -50,7 +50,7 @@ import org.tools4j.mmap.queue.config.ReaderConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
-import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -94,6 +94,8 @@ public final class QueueImpl implements Queue, Describable {
         this.config = queueConfig.toImmutableQueueConfig();
         this.lifecycleListener = config.lifecycleListener();
         this.errorListener = config.errorListener();
+        validateParentDirExists(files.directory());
+        QueueLayoutConfigImpl.of(config, files.directory());//validates the configuration, also for an existing queue
         warnIfOnNetworkFileSystem();
         final OpenedQueue opened = openQueue(openMode);
         this.effectiveConfig = new AtomicReference<>(opened.config());
@@ -313,6 +315,7 @@ public final class QueueImpl implements Queue, Describable {
         }
         //NOTE: readers of several threads may read the meta file concurrently, the first to publish its config wins;
         //      each checks the queue first, a pending recovery found by any of them is legitimate when found
+        validateStoredLayout(layout);
         final QueueConfig cfg = QueueLayoutConfigs.applyLayout(config, layout);
         final long pendingTerm = QueueRecovery.openReader(files, cfg, this, errorListener);
         if (pendingTerm != QueueRecovery.NO_TERM) {
@@ -326,8 +329,15 @@ public final class QueueImpl implements Queue, Describable {
     }
 
     private QueueConfig applyLayout(final QueueLayoutConfig layout) {
+        validateStoredLayout(layout);
         warnIfDifferent(layout);
         return QueueLayoutConfigs.applyLayout(config, layout);
+    }
+
+    /** Fails for a stored layout that the file system of the queue cannot hold, as of a queue copied there */
+    private void validateStoredLayout(final QueueLayoutConfig layout) {
+        QueueValidations.validateStoredHugePageLayout(layout, files.directory(),
+                FileStores.hugePageSize(files.directory()));
     }
 
     /**
@@ -342,7 +352,7 @@ public final class QueueImpl implements Queue, Describable {
         final String type;
         try {
             type = FileStores.type(files.directory());
-        } catch (final IOException e) {
+        } catch (final UncheckedIOException e) {
             //NOTE: a type that cannot be determined is not known to be a network file system
             return;
         }
@@ -357,6 +367,13 @@ public final class QueueImpl implements Queue, Describable {
         final CharSequence differences = QueueLayoutConfigs.diff(layout, config);
         if (differences != null) {
             errorListener.onWarning(this, "Queue was created with a different layout, using: " + differences);
+        }
+    }
+
+    /** The file system of the queue decides the layout, so the parent directory must exist also for lazy readers */
+    private static void validateParentDirExists(final File directory) {
+        if (!directory.isDirectory() && !directory.getAbsoluteFile().getParentFile().isDirectory()) {
+            throw new IllegalArgumentException("Parent directory does not exist: " + directory);
         }
     }
 

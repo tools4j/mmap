@@ -110,12 +110,16 @@ public enum MappingConfigurations {
      * interrupting other threads of the process, rare when data is accessed sequentially.
      */
     public static final int REGION_SIZE_DEFAULT = (int)Math.max(2*1024*1024, REGION_SIZE_GRANULARITY);
-    /** Name of the system property to override the default overlap size. */
+    /**
+     * Name of the system property to override the overlap size chosen for a mapping configured with
+     * {@link MappingConfig#OVERLAP_SIZE_AUTO} anywhere but on {@code hugetlbfs}, where it is 0.
+     */
     public static final String OVERLAP_SIZE_PROPERTY = "mmap.mapping.overlapSize";
     /**
-     * The default overlap size, used if system property {@value #OVERLAP_SIZE_PROPERTY} is not set: 64 KB, a multiple
-     * of all common OS page sizes (4 KB, 16 KB and 64 KB). A default overlap size is limited to the region size of the
-     * configuration it is used for.
+     * The overlap size chosen for a mapping configured with {@link MappingConfig#OVERLAP_SIZE_AUTO} anywhere but on
+     * {@code hugetlbfs}, used if system property {@value #OVERLAP_SIZE_PROPERTY} is not set: 64 KB, a multiple of all
+     * common OS page sizes (4 KB, 16 KB and 64 KB). A configuration with a smaller region size must set a smaller
+     * overlap size.
      */
     public static final int OVERLAP_SIZE_DEFAULT = (int)Math.max(64*1024, REGION_SIZE_GRANULARITY);
     /** Name of the system property to override the default initial mapping pool size. */
@@ -438,8 +442,9 @@ public enum MappingConfigurations {
     }
 
     /**
-     * Returns the default overlap size. A mapping configuration uses at most its region size of it, see
-     * {@link MappingConfig#overlapSize()}.
+     * Returns the overlap size chosen for a mapping configured with {@link MappingConfig#OVERLAP_SIZE_AUTO} anywhere
+     * but on {@code hugetlbfs}, where it is 0; a configuration leaves the overlap size to AUTO unless set through
+     * {@link MappingConfigurator#overlapSize(int)}, see {@link MappingConfig#overlapSize()}.
      *
      * @return the value of system property {@value #OVERLAP_SIZE_PROPERTY} if set, and {@link #OVERLAP_SIZE_DEFAULT}
      *         otherwise

@@ -24,13 +24,16 @@
 package org.tools4j.mmap.core.internal;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
-import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.NoSuchFileException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -39,9 +42,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class FileStoresTest {
     @Test
-    void tellsFileSystemsInMemoryAndNetworkFileSystemsApart(@TempDir final File dir) throws IOException {
+    void tellsFileSystemsInMemoryAndNetworkFileSystemsApart(@TempDir final File dir) {
         assertFalse(FileStores.type(dir).isEmpty());
-        assertThrows(IOException.class, () -> FileStores.type(new File(dir, "missing")));
+        assertEquals(FileStores.type(dir), FileStores.type(new File(dir, "not-created-yet")), "through the directory");
         assertTrue(FileStores.isInMemory("tmpfs"));
         assertFalse(FileStores.isInMemory("ext4"));
         assertTrue(FileStores.isNetwork("nfs4"));
@@ -52,11 +55,21 @@ class FileStoresTest {
     }
 
     @Test
-    void hugePageSizeIsZeroUnlessOnHugetlbfs(@TempDir final File dir) throws IOException {
+    void hugePageSizeIsZeroUnlessOnHugetlbfs(@TempDir final File dir) {
         final long expected = FileStores.HUGETLBFS.equals(FileStores.type(dir)) ? FileStores.hugePageSize(dir) : 0;
         assertEquals(expected, FileStores.hugePageSize(dir));
         assertEquals(expected, FileStores.hugePageSize(new File(dir, "not-created-yet")), "through the directory");
-        assertThrows(IOException.class, () -> FileStores.hugePageSize(new File(dir, "missing/file")));
         assertTrue(FileStores.isInMemory(FileStores.HUGETLBFS));
+    }
+
+    @Test
+    void fileInAMissingDirectoryIsRejected(@TempDir final File dir) {
+        final File file = new File(dir, "missing/file");
+        for (final Executable lookup : new Executable[] {() -> FileStores.type(file),
+                () -> FileStores.hugePageSize(file)}) {
+            final UncheckedIOException e = assertThrows(UncheckedIOException.class, lookup);
+            assertInstanceOf(NoSuchFileException.class, e.getCause());
+            assertTrue(e.getMessage().contains("neither the file nor its directory exists"), e.getMessage());
+        }
     }
 }

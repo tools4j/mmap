@@ -110,7 +110,7 @@ baseline() {
         thp-advise-prefill-off) echo "advise|-Dmmap.mapping.hugePageAdvice=OFF|--prefill both|tmpfs huge=advise," \
                 "prefilled through fallocate, no advice" ;;
         thp-always) echo "always|||tmpfs huge=always" ;;
-        hugetlbfs) echo "hugetlbfs|-Dmmap.queue.payloadOverlapSize=0||hugetlbfs, payload overlap 0" ;;
+        hugetlbfs) echo "hugetlbfs|||hugetlbfs" ;;
         sync-1ms) echo "disk||--sync on --sync-interval 1ms|local disk, syncing every 1 ms" ;;
         sync-10ms) echo "disk||--sync on --sync-interval 10ms|local disk, syncing every 10 ms" ;;
         checksums-on) echo "disk||--sync off --checksums on|local disk, no sync, checksums" ;;

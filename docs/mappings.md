@@ -27,7 +27,7 @@ Moves of a dynamic mapping map the length last requested: by default `DynamicMap
 end of the overlap, and an explicit length exactly, throwing if it does not fit at the new position.
 
 An `OpenMode` defines how a file is opened: a `ReadOnlyOpenMode` (`READ_ONLY`, or `READ_ONLY_LAZY` before the file
-exists) for mappings for reading, or a `ReadWriteOpenMode` (`READ_WRITE`, `CREATE`, `OPEN_OR_CREATE`, `RECREATE`) for
+exists, in an existing directory) for mappings for reading, or a `ReadWriteOpenMode` (`READ_WRITE`, `CREATE`, `OPEN_OR_CREATE`, `RECREATE`) for
 mutable ones, e.g. `Mappings.dynamicMapping(file, OpenMode.READ_ONLY)` and
 `Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE)`; the other kind of open mode does not compile.
 
@@ -131,9 +131,11 @@ extra bytes at its end are only accessible through the overlap of its last regio
 starts with its own bytes: the tail of a file is not continued in the next one, so data written across the max file
 size stays in the file it started in, and is read back through the same region.
 
-The overlap size is 64 KB by default (system property `mmap.mapping.overlapSize`), limited to the region size unless
-set explicitly through `MappingConfigurator.overlapSize(..)`; it is a multiple of the OS page size, at most the region
-size, and zero for no overlap.
+Unless set through `MappingConfigurator.overlapSize(..)`, the overlap size is chosen for the file when a mapping is
+created (`MappingConfig.OVERLAP_SIZE_AUTO`): 0 on `hugetlbfs`, elsewhere 64 KB or the value of system property
+`mmap.mapping.overlapSize`. It is a multiple of the OS page size, at most the region size, and zero for no overlap; on
+`hugetlbfs` 0 or a multiple of the huge page size. A configuration with a region smaller than 64 KB must set a smaller
+overlap, as creating a mapping fails otherwise.
 
 **A file must be read with an overlap size no larger than the one it was written with.** A region can only be mapped
 for reading once the file covers the region plus the reader's overlap, so with a larger overlap, the last region of a

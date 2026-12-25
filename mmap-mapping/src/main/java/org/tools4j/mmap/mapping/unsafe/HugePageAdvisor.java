@@ -107,11 +107,11 @@ final class HugePageAdvisor {
         if (advice == HugePageAdvice.OFF || (!explicit && !OS.LINUX)) {
             return NONE;
         }
+        final String type = FileStores.type(file);
+        if (type.equals(FileStores.HUGETLBFS) || type.equals("ramfs")) {
+            return NONE;
+        }
         try {
-            final String type = FileStores.type(existing(file));
-            if (type.equals(FileStores.HUGETLBFS) || type.equals("ramfs")) {
-                return NONE;
-            }
             final boolean adviceOnlyTmpfs = type.equals(TMPFS) && TransparentHugePages.adviceOnly(file);
             if (!explicit && !adviceOnlyTmpfs) {
                 return NONE;
@@ -122,11 +122,6 @@ final class HugePageAdvisor {
         } catch (final IOException e) {
             throw new UncheckedIOException("Failed to determine the huge page advice for file " + file, e);
         }
-    }
-
-    private static File existing(final File file) {
-        final File absolute = file.getAbsoluteFile();
-        return absolute.exists() ? absolute : absolute.getParentFile();
     }
 
     /**

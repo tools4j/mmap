@@ -577,11 +577,12 @@ class DurabilityTest {
         final AtomicBoolean failing = new AtomicBoolean();
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST);
              final Appender appender = queue.createAppender()) {
+            final QueueConfig effective = QueueLayoutConfigs.applyLayout(SYNCING_ON_REQUEST, queue.layout());
             final Supplier<QueueConfig> config = () -> {
                 if (failing.get()) {
                     throw new Error("test error aborting the syncer");
                 }
-                return SYNCING_ON_REQUEST;
+                return effective;
             };
             final DurabilityImpl durability = new DurabilityImpl(new QueueFiles(dir()), AccessMode.READ_WRITE,
                     Index.NULL, DurabilityConfigurator.configure().syncerRuntimeSupplier(runtimeSupplier), config,
@@ -623,9 +624,10 @@ class DurabilityTest {
     void syncWaitsAtMostTheMaxWaitOnTheClock() {
         final AtomicLong nanos = new AtomicLong();
         final NanoClock minutePerReading = () -> nanos.addAndGet(TimeUnit.MINUTES.toNanos(1));
-        try (final Queue ignored = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST)) {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST)) {
+            final QueueConfig effective = QueueLayoutConfigs.applyLayout(SYNCING_ON_REQUEST, queue.layout());
             final DurabilityImpl durability = new DurabilityImpl(new QueueFiles(dir()), AccessMode.READ_WRITE,
-                    Index.NULL, DurabilityConfigurator.configure(), () -> SYNCING_ON_REQUEST,
+                    Index.NULL, DurabilityConfigurator.configure(), () -> effective,
                     LifecycleListener.NO_OP, ErrorListener.NO_OP, minutePerReading);
             try {
                 assertTimeoutPreemptively(Duration.ofSeconds(10), () ->

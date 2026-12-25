@@ -29,6 +29,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.mapping.api.OpenMode;
+import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.queue.admin.QueueAdmin;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Move;
@@ -36,6 +37,7 @@ import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
+import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
@@ -103,7 +105,7 @@ class QueueMetaTest {
         assertEquals(QueueMetaFormat.LENGTH, bytes.capacity());
         assertEquals("t4jmmapq", new String(Arrays.copyOf(bytes.array(), 8), StandardCharsets.US_ASCII));
         assertEquals(QueueMetaFormat.VERSION, bytes.getInt(8));
-        assertEquals(QueueConfig.getDefault().payloadOverlapSize(), bytes.getInt(56));
+        assertEquals(MappingConfigurations.OVERLAP_SIZE_DEFAULT, bytes.getInt(56));
     }
 
     @Test

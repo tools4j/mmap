@@ -295,7 +295,10 @@ public enum Mappings {
         return new DynamicMappingImpl(regionMapper(file, openMode, config), true);
     }
 
-    private static RegionMapper regionMapper(final File file, final OpenMode openMode, final MappingConfig config) {
+    private static RegionMapper regionMapper(final File file,
+                                             final OpenMode openMode,
+                                             final MappingConfig mappingConfig) {
+        final MappingConfig config = FileMappers.resolveOverlapSize(file, mappingConfig);
         final FileMapper fileMapper = FileMappers.create(file, openMode.accessMode(), config);
         return RegionMappers.create(fileMapper, config);
     }

@@ -38,14 +38,16 @@ import java.util.function.Consumer;
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingConfigDefaults.MAPPING_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.mapping.impl.MappingStrategyConfigDefaults.MAPPING_STRATEGY_CONFIG_DEFAULTS;
+import static org.tools4j.mmap.mapping.impl.MappingValidations.validateConfiguredOverlapSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFilesToCreateAhead;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxFileSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxOpenFiles;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMinFileSize;
-import static org.tools4j.mmap.mapping.impl.MappingValidations.validateOverlapSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateRegionSize;
 
 public class MappingConfiguratorImpl implements MappingConfigurator {
+    /** Overlap size not set, taken from the defaults, unlike {@link #OVERLAP_SIZE_AUTO} */
+    private static final int OVERLAP_SIZE_UNSET = -2;
     protected final MappingConfig defaults;
     protected long minFileSize;
     protected long maxFileSize;
@@ -74,7 +76,7 @@ public class MappingConfiguratorImpl implements MappingConfigurator {
         this.minFileSize = -1;
         this.maxFileSize = 0;
         this.regionSize = 0;
-        this.overlapSize = -1;
+        this.overlapSize = OVERLAP_SIZE_UNSET;
         this.expandFile = null;
         this.rollFiles = null;
         this.maxOpenFiles = 0;
@@ -124,20 +126,15 @@ public class MappingConfiguratorImpl implements MappingConfigurator {
         return regionSize;
     }
 
-    /**
-     * Returns the overlap size if set, and otherwise the default limited to the region size; the default is not kept,
-     * so that it follows a region size set later
-     */
     @Override
     public int overlapSize() {
-        if (overlapSize >= 0) {
-            return overlapSize;
+        if (overlapSize <= OVERLAP_SIZE_UNSET) {
+            overlapSize = defaults.overlapSize();
         }
-        int defaultOverlapSize = defaults.overlapSize();
-        if (defaultOverlapSize < 0) {
-            defaultOverlapSize = MappingConfigurations.defaultOverlapSize();
+        if (overlapSize <= OVERLAP_SIZE_UNSET) {
+            overlapSize = OVERLAP_SIZE_AUTO;
         }
-        return Math.min(defaultOverlapSize, regionSize());
+        return overlapSize;
     }
 
     @Override
@@ -245,7 +242,7 @@ public class MappingConfiguratorImpl implements MappingConfigurator {
 
     @Override
     public MappingConfigurator overlapSize(final int overlapSize) {
-        validateOverlapSize(overlapSize);
+        validateConfiguredOverlapSize(overlapSize);
         this.overlapSize = overlapSize;
         return this;
     }

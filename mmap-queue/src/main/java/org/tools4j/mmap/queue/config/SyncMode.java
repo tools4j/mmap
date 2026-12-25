@@ -26,7 +26,6 @@ package org.tools4j.mmap.queue.config;
 import org.tools4j.mmap.core.internal.FileStores;
 
 import java.io.File;
-import java.io.IOException;
 import java.io.UncheckedIOException;
 
 /**
@@ -59,20 +58,15 @@ public enum SyncMode {
      * type {@code tmpfs}, {@code ramfs} or {@code hugetlbfs}, and as {@link #ON} otherwise. Resolving {@link #AUTO}
      * reads the type of the file system of the directory.
      *
-     * @param directory the directory of the queue, an existing directory
+     * @param directory the directory of the queue, which may not exist yet if its parent directory does
      * @return {@link #ON} or {@link #OFF}
      * @throws UncheckedIOException if this is {@link #AUTO} and the file system of the directory cannot be determined,
-     *                              for instance as it does not exist
+     *                              for instance as neither it nor its parent exists
      */
     public SyncMode resolve(final File directory) {
         if (this != AUTO) {
             return this;
         }
-        try {
-            return FileStores.isInMemory(FileStores.type(directory)) ? OFF : ON;
-        } catch (final IOException e) {
-            throw new UncheckedIOException("Determining the file system of queue directory " + directory +
-                    " failed: " + e, e);
-        }
+        return FileStores.isInMemory(FileStores.type(directory)) ? OFF : ON;
     }
 }

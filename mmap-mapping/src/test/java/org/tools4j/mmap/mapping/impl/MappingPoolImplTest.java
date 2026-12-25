@@ -60,6 +60,7 @@ class MappingPoolImplTest {
                 .rollFiles(false)
                 .maxFileSize(4L * REGION_SIZE)
                 .regionSize(REGION_SIZE)
+                .overlapSize(REGION_SIZE)
                 .mappingStrategy(MappingStrategyConfig.getDefaultSync());
         pool = Mappings.mutableMappingPool(tempDir.resolve("pool.map").toFile(), OpenMode.OPEN_OR_CREATE, config, 4);
     }

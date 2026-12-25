@@ -25,6 +25,8 @@ package org.tools4j.mmap.core.internal;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
 
@@ -39,29 +41,56 @@ public enum FileStores {
     public static final String HUGETLBFS = "hugetlbfs";
 
     /**
-     * Returns the type of the file system of the given file or directory.
+     * Returns the type of the file system of the given file or directory. A file that does not exist yet is looked up
+     * through its directory.
      *
-     * @param file an existing file or directory
+     * @param file a file or directory, or a file not created yet in an existing directory
      * @return the file system type, for instance {@code ext4}, {@code apfs} or {@code nfs4}
-     * @throws IOException if the file does not exist, or the file system cannot be determined
+     * @throws UncheckedIOException if neither the file nor its directory exists, with a
+     *                              {@link NoSuchFileException} as cause, or the file system cannot be determined
      */
-    public static String type(final File file) throws IOException {
-        return Files.getFileStore(file.toPath()).type();
+    public static String type(final File file) {
+        return store(file).type();
     }
 
     /**
      * Returns the size of the huge pages of the file system of the given file or directory if it is {@code hugetlbfs},
-     * and 0 otherwise. A file that does not exist yet is looked up through its parent directory.
+     * and 0 otherwise. A file that does not exist yet is looked up through its directory.
      *
      * @param file a file or directory, or a file not created yet in an existing directory
      * @return the huge page size in bytes, for instance 2097152, or 0 if the file system is not {@code hugetlbfs}
-     * @throws IOException if neither the file nor its parent directory exists, or the file system cannot be determined
+     * @throws UncheckedIOException if neither the file nor its directory exists, with a
+     *                              {@link NoSuchFileException} as cause, or the file system cannot be determined
      */
-    public static long hugePageSize(final File file) throws IOException {
+    public static long hugePageSize(final File file) {
+        final FileStore store = store(file);
+        try {
+            return HUGETLBFS.equals(store.type()) ? store.getBlockSize() : 0;
+        } catch (final IOException e) {
+            throw new UncheckedIOException("Determining the huge page size of the file system of " + file +
+                    " failed: " + e, e);
+        }
+    }
+
+    private static FileStore store(final File file) {
+        try {
+            return Files.getFileStore(existing(file).toPath());
+        } catch (final IOException e) {
+            throw new UncheckedIOException("Determining the file system of " + file + " failed: " + e, e);
+        }
+    }
+
+    /** Returns the file if it exists, else its directory if that exists */
+    private static File existing(final File file) throws NoSuchFileException {
         final File absolute = file.getAbsoluteFile();
-        final File existing = absolute.exists() ? absolute : absolute.getParentFile();//a root always exists
-        final FileStore store = Files.getFileStore(existing.toPath());
-        return HUGETLBFS.equals(store.type()) ? store.getBlockSize() : 0;
+        if (absolute.exists()) {
+            return absolute;
+        }
+        final File directory = absolute.getParentFile();//null for a missing root, a Windows drive
+        if (directory != null && directory.exists()) {
+            return directory;
+        }
+        throw new NoSuchFileException(absolute.getPath(), null, "neither the file nor its directory exists");
     }
 
     /**

@@ -117,6 +117,7 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.MIN_HEADER_FILE_
 import static org.tools4j.mmap.queue.config.QueueConfigurations.MIN_HEADER_FILE_SIZE_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.MIN_PAYLOAD_FILE_SIZE_DEFAULT;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.MIN_PAYLOAD_FILE_SIZE_PROPERTY;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.PAYLOAD_OVERLAP_SIZE_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.PAYLOAD_REGION_SIZE_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.POLLER_HEADER_MAPPING_STRATEGY_DEFAULT;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.POLLER_HEADER_MAPPING_STRATEGY_PROPERTY;
@@ -170,6 +171,8 @@ class QueueConfigurationsTest {
                         MappingConfigurations.defaultRegionSize(), regionSize, "0"),
                 intProperty(PAYLOAD_REGION_SIZE_PROPERTY, QueueConfigurations::defaultPayloadRegionSize,
                         MappingConfigurations.defaultRegionSize(), regionSize, "4097"),
+                intProperty(PAYLOAD_OVERLAP_SIZE_PROPERTY, QueueConfigurations::defaultPayloadOverlapSize,
+                        MappingConfigurations.defaultOverlapSize(), 8192, "-1"),
                 intProperty(MAX_OPEN_POLLER_HEADER_FILES_PROPERTY, QueueConfigurations::defaultMaxOpenPollerHeaderFiles,
                         MAX_OPEN_POLLER_HEADER_FILES_DEFAULT, 11, "0"),
                 intProperty(MAX_OPEN_POLLER_PAYLOAD_FILES_PROPERTY,

@@ -26,18 +26,27 @@ package org.tools4j.mmap.mapping.unsafe;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.mapping.api.AccessMode;
+import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
+import org.tools4j.mmap.mapping.api.Mappings;
+import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
+import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 
 import java.io.File;
+import java.io.UncheckedIOException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
@@ -59,6 +68,7 @@ class FileMappersTest {
                 .maxFileSize(MAX_FILE_SIZE)
                 .maxOpenFiles(maxOpenFiles)
                 .regionSize(REGION_SIZE)
+                .overlapSize(REGION_SIZE)
                 .mappingStrategy(strategy);
     }
 
@@ -145,6 +155,47 @@ class FileMappersTest {
                 AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, 0, 0, 2, FILE_INITIALISER)) {
             assertThrows(IllegalArgumentException.class, () -> FileMappers.forThread(rolling));
         }
+    }
+
+    @Test
+    void autoOverlapSizeIsChosenForTheFile() {
+        final File file = tempDir.resolve("file.mmap").toFile();
+        final MappingConfig set = MappingConfig.configure().regionSize(REGION_SIZE).overlapSize(0);
+        assertSame(set, FileMappers.resolveOverlapSize(file, set));
+        final MappingConfig auto = MappingConfig.configure().regionSize(2 * MappingConfigurations.OVERLAP_SIZE_DEFAULT);
+        assertEquals(MappingConfig.OVERLAP_SIZE_AUTO, auto.overlapSize());
+        assertEquals(MappingConfigurations.OVERLAP_SIZE_DEFAULT,
+                FileMappers.resolveOverlapSize(file, auto).overlapSize(), "not on hugetlbfs");
+    }
+
+    @Test
+    void autoOverlapSizeOfAFileInAMissingDirectoryIsRejected() {
+        final File file = tempDir.resolve("missing/file.mmap").toFile();
+        final MappingConfig auto = MappingConfig.configure();
+        final UncheckedIOException e = assertThrows(UncheckedIOException.class,
+                () -> Mappings.dynamicMapping(file, OpenMode.READ_ONLY_LAZY, auto));
+        assertInstanceOf(NoSuchFileException.class, e.getCause());
+        try (DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY_LAZY,
+                MappingConfig.configure().overlapSize(0))) {
+            assertFalse(mapping.moveTo(0), "explicit overlap: waits for the file");
+        }
+    }
+
+    @Test
+    void autoOverlapSizeGreaterThanTheRegionSizeIsRejectedNamingTheProperty() {
+        assumeTrue(REGION_SIZE < MappingConfigurations.OVERLAP_SIZE_DEFAULT, "pages smaller than 64 KB");
+        final File file = tempDir.resolve("file.mmap").toFile();
+        final MappingConfig auto = MappingConfig.configure().regionSize(REGION_SIZE);
+        final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> FileMappers.create(file, AccessMode.READ_WRITE, auto));
+        assertTrue(e.getMessage().contains(MappingConfigurations.OVERLAP_SIZE_PROPERTY), e.getMessage());
+        assertFalse(file.exists());
+    }
+
+    @Test
+    void regionMapperRejectsAutoOverlapSize() {
+        final MappingConfig auto = MappingConfig.configure().regionSize(REGION_SIZE);
+        assertThrows(IllegalArgumentException.class, () -> RegionMappers.create(mock(FileMapper.class), auto));
     }
 
     @Test

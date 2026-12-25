@@ -25,6 +25,7 @@ package org.tools4j.mmap.perf;
 
 import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.QueueConfig;
+import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.ReaderConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 
@@ -43,11 +44,12 @@ public enum ConfigPrinter {
      * Appends the appender and poller header and payload settings of the given config, one line per setting.
      *
      * @param config the queue config to describe
+     * @param layout the layout of the queue, with the payload overlap size chosen
      * @param sb     the string builder to append to
      */
-    public static void describeConfig(final QueueConfig config, final StringBuilder sb) {
+    public static void describeConfig(final QueueConfig config, final QueueLayoutConfig layout, final StringBuilder sb) {
         sb.append("regionSize            : ").append(regionSize(config)).append('\n');
-        sb.append("payloadOverlapSize    : ").append(size(config.payloadOverlapSize())).append('\n');
+        sb.append("payloadOverlapSize    : ").append(size(layout.payloadOverlapSize())).append('\n');
         sb.append("mappingStrategy       : ").append(mappingStrategy(config)).append('\n');
         sb.append("cacheSize             : ").append(cacheSize(config)).append('\n');
         sb.append("regionsToMapAhead     : ").append(regionsToMapAhead(config)).append('\n');

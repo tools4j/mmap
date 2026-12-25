@@ -145,17 +145,12 @@ public enum QueueConfigurations {
      */
     public static final String PAYLOAD_REGION_SIZE_PROPERTY = "mmap.queue.payloadRegionSize";
     /**
-     * Name of the system property to override the default
-     * {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size}.
+     * Name of the system property to override the
+     * {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size} chosen for a queue created with
+     * {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} anywhere but on {@code hugetlbfs}, where it is 0; if not set,
+     * {@value MappingConfigurations#OVERLAP_SIZE_PROPERTY} applies.
      */
     public static final String PAYLOAD_OVERLAP_SIZE_PROPERTY = "mmap.queue.payloadOverlapSize";
-    /**
-     * The default {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size}, used if system property
-     * {@value #PAYLOAD_OVERLAP_SIZE_PROPERTY} is not set: 64 KB, so that entries of up to 64 KB fit at every payload
-     * position. A default payload overlap size is limited to the payload region size of the configuration it is used
-     * for.
-     */
-    public static final int PAYLOAD_OVERLAP_SIZE_DEFAULT = 64*1024;
     /**
      * Name of the system property to override the default
      * {@linkplain QueueLayoutConfig#expandHeaderFile() expand-header-file flag}.
@@ -756,16 +751,18 @@ public enum QueueConfigurations {
     }
 
     /**
-     * Returns the default {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size}. A queue
-     * configuration uses at most its payload region size of it.
+     * Returns the {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size} chosen for a queue created
+     * with {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} anywhere but on {@code hugetlbfs}, where it is 0; a
+     * configuration leaves the payload overlap size to AUTO unless set through
+     * {@link QueueConfigurator#payloadOverlapSize(int)}.
      *
      * @return the value of system property {@value #PAYLOAD_OVERLAP_SIZE_PROPERTY} if set, and
-     *         {@link #PAYLOAD_OVERLAP_SIZE_DEFAULT} otherwise
+     *         {@link MappingConfigurations#defaultOverlapSize()} otherwise
      * @throws IllegalArgumentException if the system property value is invalid
      */
     public static int defaultPayloadOverlapSize() {
-        return intProperty(PAYLOAD_OVERLAP_SIZE_PROPERTY, QueueValidations::validatePayloadOverlapSize,
-                PAYLOAD_OVERLAP_SIZE_DEFAULT);
+        return intProperty(PAYLOAD_OVERLAP_SIZE_PROPERTY, QueueValidations::validateChosenPayloadOverlapSize,
+                MappingConfigurations::defaultOverlapSize);
     }
 
     /**

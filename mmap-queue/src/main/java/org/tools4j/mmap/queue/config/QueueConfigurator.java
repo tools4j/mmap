@@ -112,12 +112,16 @@ public interface QueueConfigurator extends QueueConfig {
 
     /**
      * Sets the payload overlap size in bytes, defining the maximum entry length, see
-     * {@link QueueLayoutConfig#payloadOverlapSize()}. If not set, the default is limited to the payload region size.
-     * It is part of the queue layout, used only when the queue is created; an existing queue uses its stored layout.
+     * {@link QueueLayoutConfig#payloadOverlapSize()}; {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} leaves it
+     * to the file system. It is part of the queue layout, used only when the queue is created; an existing queue uses
+     * its stored layout. Opening a queue fails if it is greater than the payload region size, or on {@code hugetlbfs}
+     * not 0 or a multiple of the huge page size.
      *
-     * @param payloadOverlapSize the payload overlap size in bytes
+     * @param payloadOverlapSize the payload overlap size in bytes, or
+     *                           {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO}
      * @return this configurator for method chaining
-     * @throws IllegalArgumentException if the value is not a non-negative multiple of 4096
+     * @throws IllegalArgumentException if the value is neither {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} nor
+     *                                  a non-negative multiple of 4096
      */
     QueueConfigurator payloadOverlapSize(int payloadOverlapSize);
 

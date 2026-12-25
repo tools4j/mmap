@@ -50,7 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MappingsTest {
 
     private static final int REGION_SIZE = MappingConfigurations.defaultRegionSize();
-    private static final int OVERLAP_SIZE = MappingConfig.getDefault().overlapSize();
+    private static final int OVERLAP_SIZE = MappingConfigurations.defaultOverlapSize();//AUTO, not on hugetlbfs
     private static final int MAPPING_SIZE = REGION_SIZE + OVERLAP_SIZE;
     private static final long VALUE = 0x0123456789abcdefL;
 

@@ -64,6 +64,9 @@ class SyncModeTest {
 
     @Test
     void autoFailsIfTheFileSystemCannotBeDetermined() {
-        assertThrows(UncheckedIOException.class, () -> SyncMode.AUTO.resolve(tempDir.resolve("missing").toFile()));
+        assertEquals(SyncMode.AUTO.resolve(tempDir.toFile()), SyncMode.AUTO.resolve(tempDir.resolve("queue").toFile()),
+                "through the parent directory");
+        assertThrows(UncheckedIOException.class,
+                () -> SyncMode.AUTO.resolve(tempDir.resolve("missing").resolve("queue").toFile()));
     }
 }

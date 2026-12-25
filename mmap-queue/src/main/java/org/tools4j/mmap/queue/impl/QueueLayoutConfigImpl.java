@@ -23,8 +23,10 @@
  */
 package org.tools4j.mmap.queue.impl;
 
+import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
+import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
@@ -92,21 +94,26 @@ record QueueLayoutConfigImpl(int headerRegionSize,
 
     /**
      * Returns the layout of a queue created with the given configuration in the given directory, with the sync and
-     * checksum modes resolved.
+     * checksum modes and the payload overlap size resolved.
      *
      * @param config    the layout configuration of the queue to create
      * @param directory the directory of the queue, an existing directory, whose file system resolves
-     *                  {@link SyncMode#AUTO AUTO} and may limit the layout, as {@code hugetlbfs} does
+     *                  {@link SyncMode#AUTO AUTO} and {@link #PAYLOAD_OVERLAP_SIZE_AUTO}, and may limit the layout, as
+     *                  {@code hugetlbfs} does
      * @return the layout to store
      * @throws UncheckedIOException if the file system of the directory cannot be determined
-     * @throws IllegalArgumentException if the layout is not supported on {@code hugetlbfs}
+     * @throws IllegalArgumentException if the layout is invalid, or not supported on {@code hugetlbfs}
      */
     static QueueLayoutConfigImpl of(final QueueLayoutConfig config, final File directory) {
+        final long hugePageSize = FileStores.hugePageSize(directory);
+        final int payloadOverlapSize = choosePayloadOverlapSize(config, hugePageSize);
+        QueueValidations.validatePayloadOverlapSize(config.payloadRegionSize(), payloadOverlapSize,
+                config.payloadOverlapSize() == PAYLOAD_OVERLAP_SIZE_AUTO, directory);
         final SyncMode syncMode = config.syncMode().resolve(directory);
         final QueueLayoutConfigImpl layout = new QueueLayoutConfigImpl(
                 config.headerRegionSize(),
                 config.payloadRegionSize(),
-                config.payloadOverlapSize(),
+                payloadOverlapSize,
                 config.minHeaderFileSize(),
                 config.maxHeaderFileSize(),
                 config.minPayloadFileSize(),
@@ -117,8 +124,17 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                 config.rollPayloadFiles(),
                 syncMode,
                 config.checksumMode().resolve(syncMode));
-        QueueValidations.validateHugePageLayout(layout, directory, QueueFiles.hugePageSize(directory));
+        QueueValidations.validateHugePageLayout(layout, directory, hugePageSize);
         return layout;
+    }
+
+    /** Returns the configured payload overlap size, or if AUTO the one chosen for the file system */
+    static int choosePayloadOverlapSize(final QueueLayoutConfig config, final long hugePageSize) {
+        final int payloadOverlapSize = config.payloadOverlapSize();
+        if (payloadOverlapSize != PAYLOAD_OVERLAP_SIZE_AUTO) {
+            return payloadOverlapSize;
+        }
+        return hugePageSize == 0 ? QueueConfigurations.defaultPayloadOverlapSize() : 0;
     }
 
     /**

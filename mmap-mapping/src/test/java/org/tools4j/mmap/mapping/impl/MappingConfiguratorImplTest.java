@@ -38,7 +38,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.tools4j.mmap.mapping.config.MappingConfigurations.OVERLAP_SIZE_DEFAULT;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 import static org.tools4j.mmap.mapping.impl.MappingStrategyConfigDefaults.MAPPING_STRATEGY_CONFIG_DEFAULTS;
 
@@ -129,8 +128,7 @@ class MappingConfiguratorImplTest {
         assertEquals(MappingConfigurations.defaultMinFileSize(), config.minFileSize());
         assertEquals(MappingConfigurations.defaultMaxFileSize(), config.maxFileSize());
         assertEquals(MappingConfigurations.defaultRegionSize(), config.regionSize());
-        assertEquals(Math.min(MappingConfigurations.defaultOverlapSize(), MappingConfigurations.defaultRegionSize()),
-                config.overlapSize());
+        assertEquals(MappingConfig.OVERLAP_SIZE_AUTO, config.overlapSize());
         assertEquals(MappingConfigurations.defaultMaxOpenFiles(), config.maxOpenFiles());
         assertEquals(MappingConfigurations.defaultFilesToCreateAhead(), config.filesToCreateAhead());
         assertSame(MappingConfigurations.defaultFileInitialiser(), config.fileInitialiser());
@@ -180,17 +178,26 @@ class MappingConfiguratorImplTest {
     }
 
     @Test
-    void defaultOverlapSizeIsLimitedToRegionSize() {
+    void unsetOverlapSizeIsAutoWhateverTheRegionSize() {
         final int smallRegionSize = (int) REGION_SIZE_GRANULARITY;
         final MappingConfigurator config = MappingConfigurator.configure().regionSize(smallRegionSize);
-        assertEquals(Math.min(OVERLAP_SIZE_DEFAULT, smallRegionSize), config.overlapSize());
-        assertEquals(config.overlapSize(), config.toImmutableConfig().overlapSize());
-        config.regionSize(4 * OVERLAP_SIZE_DEFAULT);
-        assertEquals(OVERLAP_SIZE_DEFAULT, config.overlapSize(), "follows a region size set later");
+        assertEquals(MappingConfig.OVERLAP_SIZE_AUTO, config.overlapSize());
+        assertEquals(MappingConfig.OVERLAP_SIZE_AUTO, config.toImmutableConfig().overlapSize());
+        assertEquals(smallRegionSize, config.overlapSize(smallRegionSize).toImmutableConfig().overlapSize());
 
         final MappingConfig defaults = MappingConfigurator.configure().regionSize(REGION_SIZE).overlapSize(REGION_SIZE);
-        assertEquals(smallRegionSize, MappingConfigurator.configure(defaults).regionSize(smallRegionSize).overlapSize(),
-                "overlap of defaults limited to own region size");
+        assertEquals(REGION_SIZE, MappingConfigurator.configure(defaults).regionSize(smallRegionSize).overlapSize(),
+                "overlap of defaults not limited to own region size");
+    }
+
+    @Test
+    void overlapSizeSetToAutoOverridesDefaultsSettingOne() {
+        final MappingConfig defaults = MappingConfigurator.configure().overlapSize(REGION_SIZE);
+        assertEquals(REGION_SIZE, MappingConfigurator.configure(defaults).overlapSize(), "unset: from the defaults");
+        assertEquals(MappingConfig.OVERLAP_SIZE_AUTO, MappingConfigurator.configure(defaults)
+                .overlapSize(MappingConfig.OVERLAP_SIZE_AUTO).toImmutableConfig().overlapSize());
+        assertEquals(REGION_SIZE, MappingConfigurator.configure(defaults).overlapSize(0).reset().overlapSize(),
+                "reset: from the defaults again");
     }
 
     @Test
@@ -218,7 +225,7 @@ class MappingConfiguratorImplTest {
         assertThrows(IllegalArgumentException.class, () -> config.minFileSize(3));
         assertThrows(IllegalArgumentException.class, () -> config.maxFileSize(0));
         assertThrows(IllegalArgumentException.class, () -> config.regionSize(REGION_SIZE + 1));
-        assertThrows(IllegalArgumentException.class, () -> config.overlapSize(-1));
+        assertThrows(IllegalArgumentException.class, () -> config.overlapSize(-2));
         assertThrows(IllegalArgumentException.class, () -> config.overlapSize(REGION_SIZE + 1));
         assertThrows(IllegalArgumentException.class, () -> config.maxOpenFiles(-1));
         assertThrows(IllegalArgumentException.class, () -> config.filesToCreateAhead(-1));
@@ -242,7 +249,7 @@ class MappingConfiguratorImplTest {
     @Test
     void toStringShowsUnresolvedValuesAndDefaults() {
         final MappingConfigurator config = MappingConfigurator.configure(UNSET_DEFAULTS);
-        assertEquals("MappingConfiguratorImpl:minFileSize=-1|maxFileSize=0|regionSize=0|overlapSize=-1" +
+        assertEquals("MappingConfiguratorImpl:minFileSize=-1|maxFileSize=0|regionSize=0|overlapSize=-2" +
                 "|expandFile=null|rollFiles=null|maxOpenFiles=0|filesToCreateAhead=-1|fileInitialiser=null" +
                 "|mappingStrategy=null" +
                 "|lifecycleListener=null" +
@@ -250,7 +257,7 @@ class MappingConfiguratorImplTest {
                 config.toString());
         config.maxOpenFiles(5);
         config.rollFiles();
-        assertEquals("MappingConfiguratorImpl:minFileSize=-1|maxFileSize=0|regionSize=0|overlapSize=-1" +
+        assertEquals("MappingConfiguratorImpl:minFileSize=-1|maxFileSize=0|regionSize=0|overlapSize=-2" +
                 "|expandFile=null|rollFiles=false|maxOpenFiles=5|filesToCreateAhead=-1|fileInitialiser=null" +
                 "|mappingStrategy=null" +
                 "|lifecycleListener=null" +

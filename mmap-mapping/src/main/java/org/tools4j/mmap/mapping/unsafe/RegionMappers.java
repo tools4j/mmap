@@ -63,10 +63,16 @@ public enum RegionMappers {
      * listeners from the given mapping configuration.
      *
      * @param fileMapper the file mapper to map and unmap regions of
-     * @param config     the mapping configuration with region size, overlap size, mapping strategy and listeners
+     * @param config     the mapping configuration with region size, overlap size, mapping strategy and listeners,
+     *                   its overlap size resolved for the file through {@link FileMappers#resolveOverlapSize}
      * @return a new region mapper
+     * @throws IllegalArgumentException if the overlap size is {@link MappingConfig#OVERLAP_SIZE_AUTO}
      */
     public static RegionMapper create(final FileMapper fileMapper, final MappingConfig config) {
+        if (config.overlapSize() == MappingConfig.OVERLAP_SIZE_AUTO) {
+            throw new IllegalArgumentException("Overlap size AUTO must be chosen for the file through " +
+                    "FileMappers.resolveOverlapSize(..) before creating a region mapper");
+        }
         final RegionMetrics regionMetrics = new RegionMetricsImpl(config.regionSize(), config.overlapSize());
         return create(fileMapper, regionMetrics, config.mappingStrategy(), config.lifecycleListener(),
                 config.errorListener());

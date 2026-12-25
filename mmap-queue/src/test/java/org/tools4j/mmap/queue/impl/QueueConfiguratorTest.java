@@ -36,6 +36,7 @@ import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.RecoveryMode;
 import org.tools4j.mmap.queue.config.QueueConfigurator;
+import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.ReaderConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
@@ -123,8 +124,7 @@ class QueueConfiguratorTest {
         assertEquals(QueueConfigurations.defaultMaxPayloadFileSize(), config.maxPayloadFileSize());
         assertEquals(QueueConfigurations.defaultHeaderRegionSize(), config.headerRegionSize());
         assertEquals(QueueConfigurations.defaultPayloadRegionSize(), config.payloadRegionSize());
-        assertEquals(Math.min(QueueConfigurations.defaultPayloadOverlapSize(), config.payloadRegionSize()),
-                config.payloadOverlapSize());
+        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, config.payloadOverlapSize());
         assertEquals(QueueConfigurations.defaultExpandHeaderFile(), config.expandHeaderFile());
         assertEquals(QueueConfigurations.defaultExpandPayloadFiles(), config.expandPayloadFiles());
         assertEquals(QueueConfigurations.defaultRollHeaderFile(), config.rollHeaderFile());
@@ -192,13 +192,32 @@ class QueueConfiguratorTest {
     }
 
     @Test
-    void unsetPayloadOverlapSizeIsLimitedToPayloadRegionSizeSetLater() {
+    void payloadOverlapSizeSetToAutoOverridesDefaultsSettingOne() {
+        final QueueConfig defaults = QueueConfig.configure().payloadOverlapSize(8192);
+        assertEquals(8192, QueueConfig.configure(defaults).payloadOverlapSize(), "unset: from the defaults");
+        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, QueueConfig.configure(defaults)
+                .payloadOverlapSize(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO).payloadOverlapSize());
+        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, QueueConfig.configure(defaults)
+                .payloadOverlapSize(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO).toImmutableQueueConfig()
+                .payloadOverlapSize());
+        assertEquals(8192, QueueConfig.configure(defaults).payloadOverlapSize(4096).reset().payloadOverlapSize(),
+                "reset: from the defaults again");
+    }
+
+    @Test
+    void unsetPayloadOverlapSizeIsAutoWhateverThePayloadRegionSize() {
         final QueueConfigurator config = QueueConfig.configure();
-        final int defaultOverlapSize = QueueConfigurations.defaultPayloadOverlapSize();
-        assertEquals(Math.min(defaultOverlapSize, REGION_SIZE),
+        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO,
                 config.payloadRegionSize(REGION_SIZE).payloadOverlapSize());
-        assertEquals(defaultOverlapSize, config.payloadRegionSize(1 << 20).payloadOverlapSize());
+        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, config.toImmutableQueueConfig().payloadOverlapSize());
         assertEquals(4096, config.payloadOverlapSize(4096).payloadRegionSize(REGION_SIZE).payloadOverlapSize());
+        assertEquals(2 * REGION_SIZE, config.payloadOverlapSize(2 * REGION_SIZE).payloadOverlapSize(),
+                "not limited to the payload region size, opening the queue fails");
+        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO,
+                config.payloadOverlapSize(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO).payloadOverlapSize());
+        assertThrows(IllegalArgumentException.class, () -> config.payloadOverlapSize(-2));
+        assertThrows(IllegalArgumentException.class, () -> config.payloadOverlapSize(-3));
+        assertThrows(IllegalArgumentException.class, () -> config.payloadOverlapSize(1000));
     }
 
     @Test
