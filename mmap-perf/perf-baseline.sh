@@ -13,9 +13,13 @@ SCENARIOS=(
     "throughput|1|--rate 0 --receivers 1"
     "senders-2|6|--senders 2 --receivers 2"
     "length-1000|1|--length 1000 --messages 3m --receivers 1"
+    "length-10000|1|--length 10000 --rate 100k --messages 400k --warmup 50k --receivers 1"
 )
+#the scenarios run unless SELECTED names others; length-10000 only when selected
+DEFAULT_SCENARIOS="latency throughput senders-2 length-1000"
 
 name_of() { echo "${1%%|*}"; }
+selected() { [[ " ${SELECTED:-$DEFAULT_SCENARIOS} " == *" $1 "* ]]; }
 min_cpus_of() { local rest="${1#*|}"; echo "${rest%%|*}"; }
 options_of() { local rest="${1#*|}"; echo "${rest#*|}"; }
 cpus() { nproc 2> /dev/null || sysctl -n hw.ncpu; }
@@ -36,13 +40,15 @@ Usage:
       prints this help
 
 Scenarios (mmap queue, otherwise mmap-perf's defaults: 1 sender, 100 bytes, 1M msg/s, 11M messages of which 1M
-warmup), skipped with fewer available CPUs than given:
+warmup), skipped with fewer available CPUs than given, length-10000 only if selected:
 $(for scenario in "${SCENARIOS[@]}"; do
     printf '  %-12s %s CPUs  %s\n' "$(name_of "$scenario")" "$(min_cpus_of "$scenario")" "$(options_of "$scenario")"
 done)
 
 Environment (defaults in brackets):
   RUNS [5]                      runs per scenario
+  SELECTED [$DEFAULT_SCENARIOS]
+                                the names of the scenarios to run, separated by spaces
   PAUSE [10]                    seconds of pause before each run but the first, so that the previous run's queue
                                 files are written back and deleted before the next run starts
   QUEUE_DIR [java.io.tmpdir]    parent directory of the temporary queue files, passed as --dir
@@ -169,6 +175,7 @@ run_scenarios() {
             local scenario="${SCENARIOS[$position]}"
             local name
             name="$(name_of "$scenario")"
+            selected "$name" || continue
             if [[ "$(cpus)" -lt "$(min_cpus_of "$scenario")" ]]; then
                 [[ "$run" -gt 1 ]] || echo "Skipping $name: $(cpus) CPUs, $(min_cpus_of "$scenario") needed"
                 continue
