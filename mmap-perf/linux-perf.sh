@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-adaptive jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-adaptive touch-capped jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -57,6 +57,9 @@ Topics:
   touch-adaptive prototype: perf-baseline.sh runs of latency, throughput, length-1000 and length-10000 touching
                  nothing, whole regions, 256 KB ahead, and ahead at adaptive distances with three settings, on disk,
                  and whole regions and adaptively on /dev/shm, with the distances chosen (8 runs of 8 min)
+  touch-capped   prototype: like touch-adaptive, with 64 KB ahead and the lower adaptive setting touching 32, 64
+                 or 128 KB per round or unlimited, the proposed one 64 KB per round, length-10000 at 30k msg/s on
+                 disk, and whole regions and the lower setting at 64 KB per round on /dev/shm (10 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -97,6 +100,8 @@ runs_of() {
             touch-ahead) echo disk disk-touch disk-ahead-64k disk-ahead-256k disk-ahead-1m \
                 shm shm-touch shm-ahead-256k sync-1ms sync-1ms-touch sync-1ms-ahead-256k ;;
             touch-adaptive) echo ad-none ad-whole ad-fixed ad-auto ad-low ad-high ad-whole-shm ad-auto-shm ;;
+            touch-capped) echo cap-whole cap-none cap-fixed-64k cap-low cap-low-32k cap-low-64k cap-low-128k \
+                cap-auto-64k cap-whole-shm cap-low-64k-shm ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) echo "Unknown topic: $topic, must be one of: ${ALL_TOPICS[*]}" >&2; return 1 ;;
@@ -107,7 +112,22 @@ runs_of() {
 # the perf-baseline.sh runs: location|JAVA_OPTS|mmap-perf options|description|scenarios if not the default ones
 baseline() {
     local ad="latency throughput length-1000 length-10000" auto="-Dmmap.mapping.touchAhead=AUTO $TOUCH_LOG"
+    local cap="latency throughput length-1000 length-10000-30k" chunk="-Dmmap.mapping.touchAheadChunk"
+    local low="$auto -Dmmap.mapping.touchAheadFactor=2 -Dmmap.mapping.touchAheadMin=8192 $(
+        )-Dmmap.mapping.touchAheadMax=524288 -Dmmap.mapping.touchAheadDecayShift=4"
+    local lowtext="adaptive: factor 2, 8 KB to 512 KB, decay 1/16"
     case "$1" in
+        cap-whole) echo "disk|$TOUCH_LOG||local disk, whole regions|$cap" ;;
+        cap-none) echo "disk|-Dmmap.mapping.touchAhead=NONE||local disk, touching nothing|$cap" ;;
+        cap-fixed-64k) echo "disk|-Dmmap.mapping.touchAhead=65536 $TOUCH_LOG||local disk, 64 KB ahead|$cap" ;;
+        cap-low) echo "disk|$low||local disk, $lowtext, unlimited per round|$cap" ;;
+        cap-low-32k) echo "disk|$low $chunk=32768||local disk, $lowtext, 32 KB per round|$cap" ;;
+        cap-low-64k) echo "disk|$low $chunk=65536||local disk, $lowtext, 64 KB per round|$cap" ;;
+        cap-low-128k) echo "disk|$low $chunk=131072||local disk, $lowtext, 128 KB per round|$cap" ;;
+        cap-auto-64k) echo "disk|$auto $chunk=65536||local disk, adaptive: factor 4, 16 KB to the mapping size, $(
+            )decay 1/64, 64 KB per round|$cap" ;;
+        cap-whole-shm) echo "shm|$TOUCH_LOG||/dev/shm, whole regions|$ad" ;;
+        cap-low-64k-shm) echo "shm|$low $chunk=65536||/dev/shm, $lowtext, 64 KB per round|$ad" ;;
         ad-none) echo "disk|-Dmmap.mapping.touchAhead=NONE||local disk, touching nothing|$ad" ;;
         ad-whole) echo "disk|$TOUCH_LOG||local disk, whole regions|$ad" ;;
         ad-fixed) echo "disk|-Dmmap.mapping.touchAhead=262144 $TOUCH_LOG||local disk, 256 KB ahead|$ad" ;;
@@ -586,6 +606,17 @@ COMPARISONS=(
     "shm|thp-always|Small and huge pages: /dev/shm (before) and tmpfs huge=always (after)"
     "shm|hugetlbfs|Small and huge pages: /dev/shm (before) and hugetlbfs (after)"
     "disk|disk-touch|Pre-touch: madvise (before) and touching (after), on disk"
+    "cap-whole|cap-none|Touching: whole regions (before) and nothing (after), on disk"
+    "cap-whole|cap-fixed-64k|Touch-ahead: whole regions (before) and 64 KB ahead (after), on disk"
+    "cap-whole|cap-low|Touch-ahead: whole regions (before) and adaptive lower, unlimited (after), on disk"
+    "cap-whole|cap-low-64k|Touch-ahead: whole regions (before) and adaptive lower, 64 KB per round (after), on disk"
+    "cap-low|cap-low-32k|Touch-ahead adaptive lower: unlimited (before) and 32 KB per round (after), on disk"
+    "cap-low|cap-low-64k|Touch-ahead adaptive lower: unlimited (before) and 64 KB per round (after), on disk"
+    "cap-low|cap-low-128k|Touch-ahead adaptive lower: unlimited (before) and 128 KB per round (after), on disk"
+    "cap-fixed-64k|cap-low-64k|Touch-ahead: 64 KB (before) and adaptive lower, 64 KB per round (after), on disk"
+    "cap-low-64k|cap-auto-64k|Touch-ahead, 64 KB per round: adaptive lower (before) and proposed (after), on disk"
+    "cap-whole-shm|cap-low-64k-shm|Touch-ahead: whole regions (before) and adaptive lower, 64 KB per round $(
+        )(after), on /dev/shm"
     "ad-whole|ad-none|Touching: whole regions (before) and nothing (after), on disk"
     "ad-whole|ad-fixed|Touch-ahead: whole regions (before) and 256 KB ahead (after), on disk"
     "ad-whole|ad-auto|Touch-ahead: whole regions (before) and adaptive (after), on disk"

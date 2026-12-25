@@ -14,8 +14,9 @@ SCENARIOS=(
     "senders-2|6|--senders 2 --receivers 2"
     "length-1000|1|--length 1000 --messages 3m --receivers 1"
     "length-10000|1|--length 10000 --rate 100k --messages 400k --warmup 50k --receivers 1"
+    "length-10000-30k|1|--length 10000 --rate 30k --messages 300k --warmup 30k --receivers 1"
 )
-#the scenarios run unless SELECTED names others; length-10000 only when selected
+#the scenarios run unless SELECTED names others; length-10000 and length-10000-30k only when selected
 DEFAULT_SCENARIOS="latency throughput senders-2 length-1000"
 
 name_of() { echo "${1%%|*}"; }
@@ -40,7 +41,7 @@ Usage:
       prints this help
 
 Scenarios (mmap queue, otherwise mmap-perf's defaults: 1 sender, 100 bytes, 1M msg/s, 11M messages of which 1M
-warmup), skipped with fewer available CPUs than given, length-10000 only if selected:
+warmup), skipped with fewer available CPUs than given, the length-10000 ones only if selected:
 $(for scenario in "${SCENARIOS[@]}"; do
     printf '  %-12s %s CPUs  %s\n' "$(name_of "$scenario")" "$(min_cpus_of "$scenario")" "$(options_of "$scenario")"
 done)
