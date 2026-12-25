@@ -32,6 +32,7 @@ import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.unsafe.MappingMode;
 import org.tools4j.mmap.mapping.unsafe.RegionMapper;
+import org.tools4j.mmap.mapping.unsafe.TouchAheadCursor;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
@@ -49,6 +50,8 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
     private final RegionMetrics regionMetrics;
     private final MemoryBufferFlyweight buffer = MemoryBuffers.flyweight();
     private final boolean readOnly;
+    /** Where the position is published for touching ahead, null if the region mapper does not touch ahead */
+    private final TouchAheadCursor touchAheadCursor;
     private long mappedRegionPosition;
     private long mappedRegionAddress;
     private int offset;
@@ -73,6 +76,7 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         this.readOnly = regionMapper.accessMode() == AccessMode.READ_ONLY;
         this.closeRegionMapperOnClose = closeRegionMapperOnClose;
         this.regionMetrics = regionMapper.regionMetrics();
+        this.touchAheadCursor = regionMapper.touchAheadCursor();
         this.mappedRegionPosition = NULL_POSITION;
         this.mappedRegionAddress = NULL_ADDRESS;
         this.offset = 0;
@@ -186,6 +190,9 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
                 initBufferAndOffset(mappedRegionAddress, newOffset, newLength);
             }
             requestedLength = length;
+            if (touchAheadCursor != null) {
+                touchAheadCursor.moved(position);
+            }
             return true;
         }
         final long oldRegionAddress = mappedRegionAddress;
@@ -193,6 +200,9 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         if (newRegionAddress > NULL_ADDRESS) {
             initBufferAndOffset(newRegionAddress, newOffset, newLength);
             requestedLength = length;
+            if (touchAheadCursor != null) {
+                touchAheadCursor.regionChanged(position, newRegionAddress);
+            }
             unmap(oldRegionPosition, oldRegionAddress, false);
             return true;
         }
@@ -331,6 +341,9 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
     public void close() {
         if (closed) {
             return;
+        }
+        if (touchAheadCursor != null) {
+            touchAheadCursor.regionChanged(NULL_POSITION, NULL_ADDRESS);
         }
         unmap(mappedRegionPosition, mappedRegionAddress, true);
         closed = true;

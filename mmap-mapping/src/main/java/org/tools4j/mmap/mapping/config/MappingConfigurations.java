@@ -286,6 +286,14 @@ public enum MappingConfigurations {
     public static final String PRE_TOUCH_PROPERTY = "mmap.mapping.preTouch";
     /** The default pre-touch mode, used if the pre-touch property is not set. */
     public static final PreTouchMode PRE_TOUCH_DEFAULT = PreTouchMode.AUTO;
+    /**
+     * Name of the system property with the distance in bytes to touch ahead of a mapping's position, through
+     * {@code madvise} on the mapping-ahead thread, instead of pre-touching whole regions mapped ahead; 0 for off.
+     * Prototype.
+     */
+    public static final String TOUCH_AHEAD_PROPERTY = "mmap.mapping.touchAhead";
+    /** The default touch-ahead distance, 0 for off, used if the touch-ahead property is not set. */
+    public static final int TOUCH_AHEAD_DEFAULT = 0;
 
     private static final AtomicReference<PropertyInstance> LIFECYCLE_LISTENER_INSTANCE = new AtomicReference<>();
     private static final LifecycleListener LOG_INFO = LifecycleListener.conditional(MappingResources.INTERNAL,
@@ -407,6 +415,18 @@ public enum MappingConfigurations {
      */
     public static PreTouchMode defaultPreTouchMode() {
         return enumProperty(PRE_TOUCH_PROPERTY, PreTouchMode.class, PRE_TOUCH_DEFAULT);
+    }
+
+    /**
+     * Returns the distance in bytes to touch ahead of a mapping's position, read when a run-ahead region mapper is
+     * created.
+     *
+     * @return the distance from system property {@value #TOUCH_AHEAD_PROPERTY} if set, and
+     *         {@link #TOUCH_AHEAD_DEFAULT} otherwise, 0 for off
+     * @throws IllegalArgumentException if the system property value is not a non-negative int
+     */
+    public static int defaultTouchAhead() {
+        return intProperty(TOUCH_AHEAD_PROPERTY, MappingValidations::validateTouchAhead, TOUCH_AHEAD_DEFAULT);
     }
 
     /**

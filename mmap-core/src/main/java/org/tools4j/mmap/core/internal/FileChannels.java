@@ -75,7 +75,9 @@ public enum FileChannels {
     private static final int COUNTER_PADDING = CACHE_LINE_LENGTH / Long.BYTES;
     private static final int MAPPED_BYTES = COUNTER_PADDING;
     private static final int MAPPING_COUNT = COUNTER_PADDING + 1;
-    private static final AtomicLongArray COUNTERS = new AtomicLongArray(MAPPING_COUNT + 1 + COUNTER_PADDING);
+    //NOTE: on a line of its own, incremented by every sync
+    private static final int SYNC_COUNT = MAPPING_COUNT + 1 + COUNTER_PADDING;
+    private static final AtomicLongArray COUNTERS = new AtomicLongArray(SYNC_COUNT + 1 + COUNTER_PADDING);
 
     /**
      * Returns the number of bytes currently mapped through {@link #map(FileChannel, MapMode, long, long)} and not
@@ -95,6 +97,16 @@ public enum FileChannels {
      */
     public static long mappingCount() {
         return COUNTERS.get(MAPPING_COUNT);
+    }
+
+    /**
+     * Returns the number of syncs through {@link #force(FileChannel, long, long)} completed so far in this JVM, for
+     * instance to touch pages again, which syncing write-protects.
+     *
+     * @return the number of syncs completed
+     */
+    public static long syncCount() {
+        return COUNTERS.getOpaque(SYNC_COUNT);
     }
 
     /**
@@ -165,6 +177,7 @@ public enum FileChannels {
     public static void force(final FileChannel fileChannel, final long address, final long length) {
         try {
             Internals.FORCE.invokeExact(fileChannel, address, false, 0L, length);
+            COUNTERS.getAndIncrement(SYNC_COUNT);
         } catch (final UncheckedIOException ex) {
             throw new UncheckedIOException("Failed to sync " + length + " bytes at address " + address,
                     ex.getCause());
