@@ -43,6 +43,7 @@ import org.tools4j.mmap.mapping.unsafe.FileMapper;
 import org.tools4j.mmap.mapping.unsafe.RegionMapper;
 import org.tools4j.mmap.mapping.unsafe.RegionMappers;
 
+import java.io.File;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -111,6 +112,8 @@ public class AsyncRingRegionMapperTest {
             return data.address() + position;
         });
         when(fileMapper.mappingLimit()).thenReturn(Long.MAX_VALUE);
+        //NOTE: the file's file system resolves the touch-ahead mode, the file itself is never opened
+        when(fileMapper.file()).thenReturn(new File(System.getProperty("java.io.tmpdir"), "async-ring.mmap"));
         final AtomicBoolean closed = new AtomicBoolean();
         when(fileMapper.isClosed()).thenAnswer(invocation -> closed.get());
         doAnswer(invocation -> {

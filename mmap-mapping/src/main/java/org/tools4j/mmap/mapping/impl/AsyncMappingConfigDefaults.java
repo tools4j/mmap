@@ -26,6 +26,7 @@ package org.tools4j.mmap.mapping.impl;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.config.AsyncMappingConfig;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 
 import java.util.function.Supplier;
 
@@ -33,6 +34,7 @@ import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultAhead
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappingCloseTimeoutNanos;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappingRuntimeSupplier;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultRegionsToMapAhead;
+import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultTouchAheadMode;
 
 /**
  * Configuration taking values from {@link MappingConfigurations}.
@@ -53,6 +55,11 @@ public enum AsyncMappingConfigDefaults implements AsyncMappingConfig {
     @Override
     public int aheadMappingCacheSize() {
         return defaultAheadMappingCacheSize();
+    }
+
+    @Override
+    public TouchAheadMode touchAheadMode() {
+        return defaultTouchAheadMode();
     }
 
     @Override

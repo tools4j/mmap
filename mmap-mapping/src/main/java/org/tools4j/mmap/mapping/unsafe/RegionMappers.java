@@ -33,6 +33,7 @@ import org.tools4j.mmap.mapping.config.AsyncMappingConfig;
 import org.tools4j.mmap.mapping.config.AsyncUnmappingConfig;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import org.tools4j.mmap.mapping.impl.RegionMetricsImpl;
 
@@ -246,7 +247,7 @@ public enum RegionMappers {
                                                                 final ErrorListener errorListener) {
         return createAsyncRunAheadRegionMapper(baseMapper, config.mappingRuntimeSupplier().get(), cacheSize,
                 lruCacheSize, deferUnmapping, config.regionsToMapAhead(), config.aheadMappingCacheSize(),
-                config.closeTimeoutNanos(), lifecycleListener, errorListener);
+                config.touchAheadMode(), config.closeTimeoutNanos(), lifecycleListener, errorListener);
     }
 
     public static RegionMapper createAsyncRunAheadRegionMapper(final FileMapper fileMapper,
@@ -257,11 +258,13 @@ public enum RegionMappers {
                                                                final AsyncRuntime mappingRuntime,
                                                                final int regionsToMapAhead,
                                                                final int mapAheadCacheSize,
+                                                               final TouchAheadMode touchAheadMode,
                                                                final LifecycleListener lifecycleListener) {
         final DirectRegionMapper baseMapper = new SyncRegionMapper(fileMapper, regionMetrics);
         return createAsyncRunAheadRegionMapper(baseMapper, mappingRuntime, cacheSize, lruCacheSize, deferUnmapping,
-                regionsToMapAhead, mapAheadCacheSize, MappingConfigurations.defaultMappingCloseTimeoutNanos(),
-                lifecycleListener, CoreConfigurations.defaultErrorListener());
+                regionsToMapAhead, mapAheadCacheSize, touchAheadMode,
+                MappingConfigurations.defaultMappingCloseTimeoutNanos(), lifecycleListener,
+                CoreConfigurations.defaultErrorListener());
     }
 
     public static RegionMapper createAsyncRunAheadRegionMapper(final FileMapper fileMapper,
@@ -278,8 +281,9 @@ public enum RegionMappers {
         final DirectRegionMapper baseMapper = new SyncRegionMapperAsyncUnmapper(unmappingRuntime, fileMapper,
                 regionMetrics, unmapCacheSize);
         return createAsyncRunAheadRegionMapper(baseMapper, mappingRuntime, cacheSize, lruCacheSize, deferUnmapping,
-                regionsToMapAhead, mapAheadCacheSize, MappingConfigurations.defaultMappingCloseTimeoutNanos(),
-                lifecycleListener, CoreConfigurations.defaultErrorListener());
+                regionsToMapAhead, mapAheadCacheSize, MappingConfigurations.defaultTouchAheadMode(),
+                MappingConfigurations.defaultMappingCloseTimeoutNanos(), lifecycleListener,
+                CoreConfigurations.defaultErrorListener());
     }
 
     private static RegionMapper createAsyncRunAheadRegionMapper(final DirectRegionMapper baseMapper,
@@ -289,6 +293,7 @@ public enum RegionMappers {
                                                                 final boolean deferUnmapping,
                                                                 final int regionsToMapAhead,
                                                                 final int mapAheadCacheSize,
+                                                                final TouchAheadMode touchAheadMode,
                                                                 final long closeTimeoutNanos,
                                                                 final LifecycleListener lifecycleListener,
                                                                 final ErrorListener errorListener) {
@@ -310,6 +315,6 @@ public enum RegionMappers {
             );
         }
         return new AsyncRunAheadRegionMapper(mappingRuntime, baseMapper, cacheFactory, regionsToMapAhead, mapAheadCacheSize,
-                closeTimeoutNanos, lifecycleListener, errorListener);
+                touchAheadMode, closeTimeoutNanos, lifecycleListener, errorListener);
     }
 }

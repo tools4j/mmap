@@ -25,6 +25,7 @@ package org.tools4j.mmap.mapping.impl;
 
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.config.AsyncMappingConfig;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 
 import java.util.function.Supplier;
 
@@ -37,6 +38,7 @@ import static org.tools4j.mmap.mapping.impl.MappingValidations.validateRegionsTo
 
 public record AsyncMappingConfigImpl(int regionsToMapAhead,
                                      int aheadMappingCacheSize,
+                                     TouchAheadMode touchAheadMode,
                                      Supplier<? extends AsyncRuntime> mappingRuntimeSupplier,
                                      long closeTimeoutNanos) implements AsyncMappingConfig {
     public AsyncMappingConfigImpl() {
@@ -44,13 +46,14 @@ public record AsyncMappingConfigImpl(int regionsToMapAhead,
     }
 
     public AsyncMappingConfigImpl(final AsyncMappingConfig toCopy) {
-        this(toCopy.regionsToMapAhead(), toCopy.aheadMappingCacheSize(), toCopy.mappingRuntimeSupplier(),
-                toCopy.closeTimeoutNanos());
+        this(toCopy.regionsToMapAhead(), toCopy.aheadMappingCacheSize(), toCopy.touchAheadMode(),
+                toCopy.mappingRuntimeSupplier(), toCopy.closeTimeoutNanos());
     }
 
     public AsyncMappingConfigImpl {
         validateRegionsToMapAhead(regionsToMapAhead);
         validateAheadMappingCacheSize(aheadMappingCacheSize);
+        requireNonNull(touchAheadMode);
         requireNonNull(mappingRuntimeSupplier);
         validateCloseTimeout(closeTimeoutNanos);
     }
@@ -69,6 +72,7 @@ public record AsyncMappingConfigImpl(int regionsToMapAhead,
         return name +
                 ":regionsToMapAhead=" + config.regionsToMapAhead() +
                 "|aheadMappingCacheSize=" + config.aheadMappingCacheSize() +
+                "|touchAheadMode=" + config.touchAheadMode() +
                 "|closeTimeout=" + formatDurationNanos(config.closeTimeoutNanos());
     }
 }

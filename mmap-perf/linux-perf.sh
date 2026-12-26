@@ -11,8 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-adaptive touch-capped touch-rate touch-window \
-    touch-max jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -52,25 +51,11 @@ Topics:
                  SyncedPageTouchPerf, writes and reads after syncs with 0 to 8 pages touched (2 min)
   zerofill       FileExtensionBenchmark on disk and on /dev/shm (2 x 3 min)
   checksums      LongChecksumBenchmark and RangeChecksumBenchmark (6 min)
-  touch-ahead    prototype: perf-baseline.sh runs touching 64 KB, 256 KB and 1 MB ahead of the position through
-                 madvise, against pre-touching whole regions through madvise and by touching, on disk, /dev/shm and
-                 on disk syncing every 1 ms (11 runs of 8 min)
-  touch-adaptive prototype: perf-baseline.sh runs of latency, throughput, length-1000 and length-10000 touching
-                 nothing, whole regions, 256 KB ahead, and ahead at adaptive distances with three settings, on disk,
-                 and whole regions and adaptively on /dev/shm, with the distances chosen (8 runs of 8 min)
-  touch-capped   prototype: like touch-adaptive, with 64 KB ahead and the lower adaptive setting touching 32, 64
-                 or 128 KB per round or unlimited, the proposed one 64 KB per round, length-10000 at 30k msg/s on
-                 disk, and whole regions and the lower setting at 64 KB per round on /dev/shm (10 runs of 8 min)
-  touch-rate     prototype: like touch-capped, touching ahead at the requester's rate times a lead time of 250 us
-                 or 1 ms, the rate a decaying peak or an average plus deviations, 32 KB per round, against whole
-                 regions, nothing and the lower adaptive setting at 32 KB per round, on disk, and whole regions and
-                 both rates with 1 ms on /dev/shm (10 runs of 8 min)
-  touch-window   prototype: like touch-rate, the average rate sampled over at least 8 pages, 500 us, 1 ms and 2 ms
-                 ahead up to the mapping size, against whole regions and the lower adaptive setting at 32 KB per
-                 round, on disk, and 1 ms ahead against both on /dev/shm (8 runs of 8 min)
-  touch-max      prototype: like touch-window, the average rate 1 ms ahead up to 256 KB or 512 KB, against whole
-                 regions and the lower adaptive setting at 32 KB per round, on disk, and 1 ms ahead up to the
-                 mapping size against whole regions on /dev/shm (6 runs of 8 min)
+  touch-ahead    perf-baseline.sh runs of latency, throughput, length-1000 and length-10000 at 30k msg/s on disk
+                 touching ahead adaptively (the default there), whole regions through madvise and by touching (as
+                 without madvise), and nothing, and of length-10000 at 100k msg/s instead on /dev/shm touching whole
+                 regions (the default there) through madvise and by touching, and adaptively, with the distances
+                 chosen (7 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -108,16 +93,8 @@ runs_of() {
             sync-latency) echo sync-matrix sync-latency-perf synced-page-touch ;;
             zerofill) echo zerofill-disk zerofill-shm ;;
             checksums) echo long-checksum range-checksum ;;
-            touch-ahead) echo disk disk-touch disk-ahead-64k disk-ahead-256k disk-ahead-1m \
-                shm shm-touch shm-ahead-256k sync-1ms sync-1ms-touch sync-1ms-ahead-256k ;;
-            touch-adaptive) echo ad-none ad-whole ad-fixed ad-auto ad-low ad-high ad-whole-shm ad-auto-shm ;;
-            touch-capped) echo cap-whole cap-none cap-fixed-64k cap-low cap-low-32k cap-low-64k cap-low-128k \
-                cap-auto-64k cap-whole-shm cap-low-64k-shm ;;
-            touch-rate) echo rt-whole rt-none rt-low-32k rt-peak-250 rt-peak-1000 rt-ema-250 rt-ema-1000 \
-                rt-whole-shm rt-peak-1000-shm rt-ema-1000-shm ;;
-            touch-window) echo wn-whole wn-low-32k wn-ema-500 wn-ema-1000 wn-ema-2000 \
-                wn-whole-shm wn-low-32k-shm wn-ema-1000-shm ;;
-            touch-max) echo mx-whole mx-low-32k mx-ema-256k mx-ema-512k mx-whole-shm mx-ema-1000-shm ;;
+            touch-ahead) echo ta-adaptive ta-region ta-region-touch ta-off \
+                ta-region-shm ta-region-touch-shm ta-adaptive-shm ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) echo "Unknown topic: $topic, must be one of: ${ALL_TOPICS[*]}" >&2; return 1 ;;
@@ -127,84 +104,25 @@ runs_of() {
 
 # the perf-baseline.sh runs: location|JAVA_OPTS|mmap-perf options|description|scenarios if not the default ones
 baseline() {
-    local ad="latency throughput length-1000 length-10000" auto="-Dmmap.mapping.touchAhead=AUTO $TOUCH_LOG"
-    local cap="latency throughput length-1000 length-10000-30k" chunk="-Dmmap.mapping.touchAheadChunk"
-    local low="$auto -Dmmap.mapping.touchAheadFactor=2 -Dmmap.mapping.touchAheadMin=8192 $(
-        )-Dmmap.mapping.touchAheadMax=524288 -Dmmap.mapping.touchAheadDecayShift=4"
-    local lowtext="adaptive: factor 2, 8 KB to 512 KB, decay 1/16"
-    local rate="$TOUCH_LOG $chunk=32768 -Dmmap.mapping.touchAheadMax=1048576 -Dmmap.mapping.touchAhead"
-    local peak="$rate=RATE_PEAK" ema="$rate=RATE_EMA" lead="-Dmmap.mapping.touchAheadLeadMicros"
-    local ratetext="16 KB to 1 MB, 32 KB per round"
-    local wema="$TOUCH_LOG $chunk=32768 -Dmmap.mapping.touchAhead=RATE_EMA $lead"
-    local wtext="average + 4 deviations, half-life 1 ms, 16 KB to the mapping size, 32 KB per round"
-    local max="-Dmmap.mapping.touchAheadMax" mtext="average + 4 deviations, half-life 1 ms, 1 ms ahead, 16 KB"
+    local shm="latency throughput length-1000 length-10000" mode="-Dmmap.mapping.touchAhead"
+    local disk="latency throughput length-1000 length-10000-30k" touch="-Dmmap.mapping.preTouch=TOUCH"
     case "$1" in
-        mx-whole) echo "disk|$TOUCH_LOG||local disk, whole regions|$cap" ;;
-        mx-low-32k) echo "disk|$low $chunk=32768||local disk, $lowtext, 32 KB per round|$cap" ;;
-        mx-ema-256k) echo "disk|$wema=1000 $max=262144||local disk, $mtext to 256 KB, 32 KB per round|$cap" ;;
-        mx-ema-512k) echo "disk|$wema=1000 $max=524288||local disk, $mtext to 512 KB, 32 KB per round|$cap" ;;
-        mx-whole-shm) echo "shm|$TOUCH_LOG||/dev/shm, whole regions|$ad" ;;
-        mx-ema-1000-shm) echo "shm|$wema=1000||/dev/shm, 1 ms ahead, $wtext|$ad" ;;
-        wn-whole) echo "disk|$TOUCH_LOG||local disk, whole regions|$cap" ;;
-        wn-low-32k) echo "disk|$low $chunk=32768||local disk, $lowtext, 32 KB per round|$cap" ;;
-        wn-ema-500) echo "disk|$wema=500||local disk, 500 us ahead, $wtext|$cap" ;;
-        wn-ema-1000) echo "disk|$wema=1000||local disk, 1 ms ahead, $wtext|$cap" ;;
-        wn-ema-2000) echo "disk|$wema=2000||local disk, 2 ms ahead, $wtext|$cap" ;;
-        wn-whole-shm) echo "shm|$TOUCH_LOG||/dev/shm, whole regions|$ad" ;;
-        wn-low-32k-shm) echo "shm|$low $chunk=32768||/dev/shm, $lowtext, 32 KB per round|$ad" ;;
-        wn-ema-1000-shm) echo "shm|$wema=1000||/dev/shm, 1 ms ahead, $wtext|$ad" ;;
-        rt-whole) echo "disk|$TOUCH_LOG||local disk, whole regions|$cap" ;;
-        rt-none) echo "disk|-Dmmap.mapping.touchAhead=NONE||local disk, touching nothing|$cap" ;;
-        rt-low-32k) echo "disk|$low $chunk=32768||local disk, $lowtext, 32 KB per round|$cap" ;;
-        rt-peak-250) echo "disk|$peak $lead=250||local disk, peak rate, half-life 1 ms, 250 us ahead, $ratetext|$cap" ;;
-        rt-peak-1000) echo "disk|$peak $lead=1000||local disk, peak rate, half-life 1 ms, 1 ms ahead, $ratetext|$cap" ;;
-        rt-ema-250) echo "disk|$ema $lead=250||local disk, average + 4 deviations, half-life 1 ms, 250 us ahead, $(
-            )$ratetext|$cap" ;;
-        rt-ema-1000) echo "disk|$ema $lead=1000||local disk, average + 4 deviations, half-life 1 ms, 1 ms ahead, $(
-            )$ratetext|$cap" ;;
-        rt-whole-shm) echo "shm|$TOUCH_LOG||/dev/shm, whole regions|$ad" ;;
-        rt-peak-1000-shm) echo "shm|$peak $lead=1000||/dev/shm, peak rate, half-life 1 ms, 1 ms ahead, $ratetext|$ad" ;;
-        rt-ema-1000-shm) echo "shm|$ema $lead=1000||/dev/shm, average + 4 deviations, half-life 1 ms, 1 ms ahead, $(
-            )$ratetext|$ad" ;;
-        cap-whole) echo "disk|$TOUCH_LOG||local disk, whole regions|$cap" ;;
-        cap-none) echo "disk|-Dmmap.mapping.touchAhead=NONE||local disk, touching nothing|$cap" ;;
-        cap-fixed-64k) echo "disk|-Dmmap.mapping.touchAhead=65536 $TOUCH_LOG||local disk, 64 KB ahead|$cap" ;;
-        cap-low) echo "disk|$low||local disk, $lowtext, unlimited per round|$cap" ;;
-        cap-low-32k) echo "disk|$low $chunk=32768||local disk, $lowtext, 32 KB per round|$cap" ;;
-        cap-low-64k) echo "disk|$low $chunk=65536||local disk, $lowtext, 64 KB per round|$cap" ;;
-        cap-low-128k) echo "disk|$low $chunk=131072||local disk, $lowtext, 128 KB per round|$cap" ;;
-        cap-auto-64k) echo "disk|$auto $chunk=65536||local disk, adaptive: factor 4, 16 KB to the mapping size, $(
-            )decay 1/64, 64 KB per round|$cap" ;;
-        cap-whole-shm) echo "shm|$TOUCH_LOG||/dev/shm, whole regions|$ad" ;;
-        cap-low-64k-shm) echo "shm|$low $chunk=65536||/dev/shm, $lowtext, 64 KB per round|$ad" ;;
-        ad-none) echo "disk|-Dmmap.mapping.touchAhead=NONE||local disk, touching nothing|$ad" ;;
-        ad-whole) echo "disk|$TOUCH_LOG||local disk, whole regions|$ad" ;;
-        ad-fixed) echo "disk|-Dmmap.mapping.touchAhead=262144 $TOUCH_LOG||local disk, 256 KB ahead|$ad" ;;
-        ad-auto) echo "disk|$auto||local disk, adaptive: factor 4, 16 KB to the mapping size, decay 1/64|$ad" ;;
-        ad-low) echo "disk|$auto -Dmmap.mapping.touchAheadFactor=2 -Dmmap.mapping.touchAheadMin=8192 $(
-            )-Dmmap.mapping.touchAheadMax=524288 -Dmmap.mapping.touchAheadDecayShift=4||$(
-            )local disk, adaptive: factor 2, 8 KB to 512 KB, decay 1/16|$ad" ;;
-        ad-high) echo "disk|$auto -Dmmap.mapping.touchAheadFactor=8 -Dmmap.mapping.touchAheadMin=65536 $(
-            )-Dmmap.mapping.touchAheadDecayShift=8||local disk, adaptive: factor 8, 64 KB to the mapping size, $(
-            )decay 1/256|$ad" ;;
-        ad-whole-shm) echo "shm|$TOUCH_LOG||/dev/shm, whole regions|$ad" ;;
-        ad-auto-shm) echo "shm|$auto||/dev/shm, adaptive: factor 4, 16 KB to the mapping size, decay 1/64|$ad" ;;
+        ta-adaptive) echo "disk|$TOUCH_LOG||local disk, touching ahead adaptively, the default|$disk" ;;
+        ta-region) echo "disk|$mode=REGION $TOUCH_LOG||local disk, touching whole regions|$disk" ;;
+        ta-region-touch) echo "disk|$mode=REGION $touch $TOUCH_LOG||local disk, touching whole regions $(
+            )by touching, not madvise|$disk" ;;
+        ta-off) echo "disk|$mode=OFF $TOUCH_LOG||local disk, touching nothing|$disk" ;;
+        ta-region-shm) echo "shm|$TOUCH_LOG||/dev/shm, touching whole regions, the default|$shm" ;;
+        ta-region-touch-shm) echo "shm|$touch $TOUCH_LOG||/dev/shm, touching whole regions by touching, $(
+            )not madvise|$shm" ;;
+        ta-adaptive-shm) echo "shm|$mode=ADAPTIVE $TOUCH_LOG||/dev/shm, touching ahead adaptively|$shm" ;;
         disk) echo "disk|||local disk" ;;
         disk-touch) echo "disk|-Dmmap.mapping.preTouch=TOUCH||local disk, pre-touching by touching, not madvise" ;;
-        disk-ahead-64k) echo "disk|-Dmmap.mapping.touchAhead=65536||local disk, touching 64 KB ahead" ;;
-        disk-ahead-256k) echo "disk|-Dmmap.mapping.touchAhead=262144||local disk, touching 256 KB ahead" ;;
-        disk-ahead-1m) echo "disk|-Dmmap.mapping.touchAhead=1048576||local disk, touching 1 MB ahead" ;;
         shm) echo "shm|||/dev/shm as mounted" ;;
-        shm-touch) echo "shm|-Dmmap.mapping.preTouch=TOUCH||/dev/shm, pre-touching by touching, not madvise" ;;
-        shm-ahead-256k) echo "shm|-Dmmap.mapping.touchAhead=262144||/dev/shm, touching 256 KB ahead" ;;
         thp-always) echo "always|||tmpfs huge=always" ;;
         hugetlbfs) echo "hugetlbfs|||hugetlbfs" ;;
         sync-1ms) echo "disk||--sync on --sync-interval 1ms|local disk, syncing every 1 ms" ;;
         sync-10ms) echo "disk||--sync on --sync-interval 10ms|local disk, syncing every 10 ms" ;;
-        sync-1ms-touch) echo "disk|-Dmmap.mapping.preTouch=TOUCH|--sync on --sync-interval 1ms|$(
-            )local disk, syncing every 1 ms, pre-touching by touching" ;;
-        sync-1ms-ahead-256k) echo "disk|-Dmmap.mapping.touchAhead=262144|--sync on --sync-interval 1ms|$(
-            )local disk, syncing every 1 ms, touching 256 KB ahead" ;;
         checksums-on) echo "disk||--sync off --checksums on|local disk, no sync, checksums" ;;
         checksums-off) echo "disk||--sync off --checksums off|local disk, no sync, no checksums" ;;
         *) return 1 ;;
@@ -652,70 +570,16 @@ archive() {
 
 # the comparisons of perf-baseline.sh runs: before|after|title
 COMPARISONS=(
-    "mx-whole|mx-low-32k|Touch-ahead: whole regions (before) and adaptive lower, 32 KB per round (after), on disk"
-    "mx-whole|mx-ema-256k|Touch-ahead: whole regions (before) and average rate, 1 ms ahead up to 256 KB (after), $(
-        )on disk"
-    "mx-whole|mx-ema-512k|Touch-ahead: whole regions (before) and average rate, 1 ms ahead up to 512 KB (after), $(
-        )on disk"
-    "mx-low-32k|mx-ema-256k|Touch-ahead: adaptive lower (before) and average rate, 1 ms ahead up to 256 KB $(
-        )(after), on disk"
-    "mx-ema-512k|mx-ema-256k|Touch-ahead, average rate 1 ms ahead: up to 512 KB (before) and 256 KB (after), on disk"
-    "mx-whole-shm|mx-ema-1000-shm|Touch-ahead: whole regions (before) and average rate, 1 ms ahead (after), $(
+    "ta-region|ta-adaptive|Touch-ahead: whole regions (before) and adaptively (after), on disk"
+    "ta-region|ta-region-touch|Touch-ahead whole regions: madvise (before) and touching (after), on disk"
+    "ta-region-touch|ta-adaptive|Touch-ahead: whole regions by touching (before) and adaptively (after), on disk"
+    "ta-off|ta-adaptive|Touch-ahead: nothing (before) and adaptively (after), on disk"
+    "ta-region-shm|ta-adaptive-shm|Touch-ahead: whole regions (before) and adaptively (after), on /dev/shm"
+    "ta-region-shm|ta-region-touch-shm|Touch-ahead whole regions: madvise (before) and touching (after), $(
         )on /dev/shm"
     "shm|thp-always|Small and huge pages: /dev/shm (before) and tmpfs huge=always (after)"
     "shm|hugetlbfs|Small and huge pages: /dev/shm (before) and hugetlbfs (after)"
     "disk|disk-touch|Pre-touch: madvise (before) and touching (after), on disk"
-    "wn-whole|wn-low-32k|Touch-ahead: whole regions (before) and adaptive lower, 32 KB per round (after), on disk"
-    "wn-whole|wn-ema-500|Touch-ahead: whole regions (before) and average rate, 500 us ahead (after), on disk"
-    "wn-whole|wn-ema-1000|Touch-ahead: whole regions (before) and average rate, 1 ms ahead (after), on disk"
-    "wn-whole|wn-ema-2000|Touch-ahead: whole regions (before) and average rate, 2 ms ahead (after), on disk"
-    "wn-low-32k|wn-ema-1000|Touch-ahead: adaptive lower (before) and average rate, 1 ms ahead (after), on disk"
-    "wn-ema-1000|wn-ema-500|Touch-ahead, average rate: 1 ms (before) and 500 us ahead (after), on disk"
-    "wn-ema-1000|wn-ema-2000|Touch-ahead, average rate: 1 ms (before) and 2 ms ahead (after), on disk"
-    "wn-whole-shm|wn-ema-1000-shm|Touch-ahead: whole regions (before) and average rate, 1 ms ahead (after), $(
-        )on /dev/shm"
-    "wn-low-32k-shm|wn-ema-1000-shm|Touch-ahead: adaptive lower (before) and average rate, 1 ms ahead $(
-        )(after), on /dev/shm"
-    "rt-whole|rt-none|Touching: whole regions (before) and nothing (after), on disk"
-    "rt-whole|rt-low-32k|Touch-ahead: whole regions (before) and adaptive lower, 32 KB per round (after), on disk"
-    "rt-whole|rt-peak-250|Touch-ahead: whole regions (before) and peak rate, 250 us ahead (after), on disk"
-    "rt-whole|rt-peak-1000|Touch-ahead: whole regions (before) and peak rate, 1 ms ahead (after), on disk"
-    "rt-whole|rt-ema-250|Touch-ahead: whole regions (before) and average rate, 250 us ahead (after), on disk"
-    "rt-whole|rt-ema-1000|Touch-ahead: whole regions (before) and average rate, 1 ms ahead (after), on disk"
-    "rt-low-32k|rt-peak-1000|Touch-ahead: adaptive lower (before) and peak rate, 1 ms ahead (after), on disk"
-    "rt-low-32k|rt-ema-1000|Touch-ahead: adaptive lower (before) and average rate, 1 ms ahead (after), on disk"
-    "rt-peak-250|rt-ema-250|Touch-ahead 250 us ahead: peak rate (before) and average rate (after), on disk"
-    "rt-peak-1000|rt-ema-1000|Touch-ahead 1 ms ahead: peak rate (before) and average rate (after), on disk"
-    "rt-whole-shm|rt-peak-1000-shm|Touch-ahead: whole regions (before) and peak rate, 1 ms ahead (after), $(
-        )on /dev/shm"
-    "rt-whole-shm|rt-ema-1000-shm|Touch-ahead: whole regions (before) and average rate, 1 ms ahead (after), $(
-        )on /dev/shm"
-    "cap-whole|cap-none|Touching: whole regions (before) and nothing (after), on disk"
-    "cap-whole|cap-fixed-64k|Touch-ahead: whole regions (before) and 64 KB ahead (after), on disk"
-    "cap-whole|cap-low|Touch-ahead: whole regions (before) and adaptive lower, unlimited (after), on disk"
-    "cap-whole|cap-low-64k|Touch-ahead: whole regions (before) and adaptive lower, 64 KB per round (after), on disk"
-    "cap-low|cap-low-32k|Touch-ahead adaptive lower: unlimited (before) and 32 KB per round (after), on disk"
-    "cap-low|cap-low-64k|Touch-ahead adaptive lower: unlimited (before) and 64 KB per round (after), on disk"
-    "cap-low|cap-low-128k|Touch-ahead adaptive lower: unlimited (before) and 128 KB per round (after), on disk"
-    "cap-fixed-64k|cap-low-64k|Touch-ahead: 64 KB (before) and adaptive lower, 64 KB per round (after), on disk"
-    "cap-low-64k|cap-auto-64k|Touch-ahead, 64 KB per round: adaptive lower (before) and proposed (after), on disk"
-    "cap-whole-shm|cap-low-64k-shm|Touch-ahead: whole regions (before) and adaptive lower, 64 KB per round $(
-        )(after), on /dev/shm"
-    "ad-whole|ad-none|Touching: whole regions (before) and nothing (after), on disk"
-    "ad-whole|ad-fixed|Touch-ahead: whole regions (before) and 256 KB ahead (after), on disk"
-    "ad-whole|ad-auto|Touch-ahead: whole regions (before) and adaptive (after), on disk"
-    "ad-fixed|ad-auto|Touch-ahead: 256 KB (before) and adaptive (after), on disk"
-    "ad-auto|ad-low|Touch-ahead adaptive: proposed (before) and lower (after), on disk"
-    "ad-auto|ad-high|Touch-ahead adaptive: proposed (before) and higher (after), on disk"
-    "ad-whole-shm|ad-auto-shm|Touch-ahead: whole regions (before) and adaptive (after), on /dev/shm"
-    "disk|disk-ahead-64k|Touch-ahead: whole regions (before) and 64 KB ahead (after), on disk"
-    "disk|disk-ahead-256k|Touch-ahead: whole regions (before) and 256 KB ahead (after), on disk"
-    "disk|disk-ahead-1m|Touch-ahead: whole regions (before) and 1 MB ahead (after), on disk"
-    "disk-touch|disk-ahead-256k|Touch-ahead: whole regions by touching (before) and 256 KB ahead (after), on disk"
-    "shm|shm-touch|Pre-touch: madvise (before) and touching (after), on /dev/shm"
-    "shm|shm-ahead-256k|Touch-ahead: whole regions (before) and 256 KB ahead (after), on /dev/shm"
-    "sync-1ms|sync-1ms-touch|Pre-touch syncing every 1 ms: madvise (before) and touching (after), on disk"
-    "sync-1ms|sync-1ms-ahead-256k|Touch-ahead syncing every 1 ms: whole regions (before) and 256 KB ahead (after)"
     "disk|sync-1ms|Sync cost: no sync rounds (before) and every 1 ms (after), on disk"
     "disk|sync-10ms|Sync cost: no sync rounds (before) and every 10 ms (after), on disk"
     "checksums-off|checksums-on|Checksums: off (before) and on (after), on disk without sync"
@@ -775,7 +639,7 @@ distance_table() {
     local out=$1 items=$2 item header=0
     for item in $items; do
         compgen -G "$out/$item/results/*-run*.txt" > /dev/null || continue
-        grep -h -l "touchAhead=(" "$out/$item"/results/*-run*.txt > /dev/null 2>&1 || continue
+        grep -h -l "touchAhead=ADAPTIVE(" "$out/$item"/results/*-run*.txt > /dev/null 2>&1 || continue
         if [[ "$header" == 0 ]]; then
             printf '\n## Touch-ahead distances\n\n'
             printf 'Distances in KB the run-ahead mappers touched ahead at, over all runs: the largest used, and'
@@ -789,7 +653,7 @@ distance_table() {
             scenario="$(basename "$file" .txt)"
             scenario="${scenario#*-}"
             scenario="${scenario%-run*}"
-            grep -o 'Closed AsyncRunAheadRegionMapper.*' "$file" | grep 'touchAhead=(' | awk -v s="$scenario" '{
+            grep -o 'Closed AsyncRunAheadRegionMapper.*' "$file" | grep 'touchAhead=ADAPTIVE(' | awk -v s="$scenario" '{
                 kind = $0 ~ /_head[_.]/ ? "header" : "payload"
                 mode = $0 ~ /accessMode=READ_ONLY/ ? "read" : "write"
                 match($0, /maxUsed=[0-9]+/); max = substr($0, RSTART + 8, RLENGTH - 8)

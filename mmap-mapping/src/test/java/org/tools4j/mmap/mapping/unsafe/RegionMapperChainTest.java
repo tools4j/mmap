@@ -298,6 +298,11 @@ class RegionMapperChainTest {
         }
 
         @Override
+        public File file() {
+            return fileMapper.file();
+        }
+
+        @Override
         public long map(final long position, final int length, final MappingMode mode) {
             return fileMapper.map(position, length, mode);
         }

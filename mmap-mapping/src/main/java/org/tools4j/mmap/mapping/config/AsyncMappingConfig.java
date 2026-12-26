@@ -52,6 +52,14 @@ public interface AsyncMappingConfig {
     int aheadMappingCacheSize();
 
     /**
+     * Returns how mapping ahead touches pages, before the thread using a mapping gets there;
+     * {@link TouchAheadMode#AUTO} is resolved per file when a region mapper is created.
+     *
+     * @return the touch-ahead mode, not null
+     */
+    TouchAheadMode touchAheadMode();
+
+    /**
      * Returns the supplier of the runtime that performs ahead-mapping operations. The supplier is invoked once for
      * every region mapper created with this configuration.
      *

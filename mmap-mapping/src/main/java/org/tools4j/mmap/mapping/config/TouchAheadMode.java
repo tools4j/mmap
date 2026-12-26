@@ -1,0 +1,74 @@
+/*
+ * The MIT License (MIT)
+ *
+ * Copyright (c) 2016-2026 tools4j.org (Marco Terzer, Anton Anufriev)
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package org.tools4j.mmap.mapping.config;
+
+import org.tools4j.mmap.core.internal.FileStores;
+
+import java.io.File;
+import java.io.UncheckedIOException;
+
+/**
+ * How mapping ahead touches pages, faulting them in before the thread using a mapping gets there, part of the
+ * {@link AsyncMappingConfig}: ahead of the mapping's position at a distance adapting to its progress, or whole regions
+ * as they are mapped ahead. Pages are touched as the {@link PreTouchMode} defines; adaptive touching needs
+ * {@code madvise}, and touches whole regions where it cannot be used.
+ * <p>
+ * {@link #AUTO} is {@linkplain #resolve(File) resolved} per file when a region mapper is created.
+ */
+public enum TouchAheadMode {
+    /**
+     * {@link #ADAPTIVE} on disk, and {@link #REGION} on a file system in memory, of type {@code tmpfs}, {@code ramfs}
+     * or {@code hugetlbfs}, where no writeback is held up by pages touched far ahead; the default.
+     */
+    AUTO,
+    /**
+     * Touches ahead of the mapping's position, at its average rate plus four times the rate's mean deviation times a
+     * lead time, between a minimum and a maximum distance, at most a chunk at a time; tuned by the system properties
+     * {@value MappingConfigurations#TOUCH_AHEAD_LEAD_MICROS_PROPERTY},
+     * {@value MappingConfigurations#TOUCH_AHEAD_MAX_PROPERTY} and
+     * {@value MappingConfigurations#TOUCH_AHEAD_CHUNK_PROPERTY}.
+     */
+    ADAPTIVE,
+    /** Touches whole regions, as they are mapped ahead. */
+    REGION,
+    /** Touches nothing. */
+    OFF;
+
+    /**
+     * Returns this mode resolved for the given file: {@link #AUTO} as {@link #REGION} if the file is on a file system
+     * in memory, of type {@code tmpfs}, {@code ramfs} or {@code hugetlbfs}, and as {@link #ADAPTIVE} otherwise, the
+     * other modes as they are. Resolving {@link #AUTO} reads the type of the file system of the file, or of its nearest
+     * existing ancestor if it does not exist yet.
+     *
+     * @param file the file, or the base file of rolling files, which may not exist yet
+     * @return {@link #ADAPTIVE}, {@link #REGION} or {@link #OFF}
+     * @throws UncheckedIOException if this is {@link #AUTO} and the file system of the file cannot be determined
+     */
+    public TouchAheadMode resolve(final File file) {
+        if (this != AUTO) {
+            return this;
+        }
+        return FileStores.isInMemory(FileStores.type(file)) ? REGION : ADAPTIVE;
+    }
+}
