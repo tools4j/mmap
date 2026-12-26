@@ -29,13 +29,11 @@ import org.tools4j.mmap.core.internal.OS;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Unit test for {@link SyncMode}.
@@ -63,10 +61,9 @@ class SyncModeTest {
     }
 
     @Test
-    void autoFailsIfTheFileSystemCannotBeDetermined() {
-        assertEquals(SyncMode.AUTO.resolve(tempDir.toFile()), SyncMode.AUTO.resolve(tempDir.resolve("queue").toFile()),
-                "through the parent directory");
-        assertThrows(UncheckedIOException.class,
-                () -> SyncMode.AUTO.resolve(tempDir.resolve("missing").resolve("queue").toFile()));
+    void autoIsResolvedThroughTheNearestExistingAncestor() {
+        final SyncMode expected = SyncMode.AUTO.resolve(tempDir.toFile());
+        assertEquals(expected, SyncMode.AUTO.resolve(tempDir.resolve("queue").toFile()), "through the parent");
+        assertEquals(expected, SyncMode.AUTO.resolve(tempDir.resolve("missing").resolve("queue").toFile()));
     }
 }

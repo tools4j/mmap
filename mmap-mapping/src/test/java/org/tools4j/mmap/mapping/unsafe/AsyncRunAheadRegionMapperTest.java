@@ -29,8 +29,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.core.config.CoreConfigurations;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.AsyncRuntime.Recurring;
+import org.tools4j.mmap.mapping.config.MappingConfigurations;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.mapping.impl.Constants;
 
 import org.tools4j.mmap.mapping.impl.RegionMetricsImpl;
@@ -39,6 +42,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -70,13 +74,14 @@ class AsyncRunAheadRegionMapperTest {
     private AsyncRunAheadRegionMapper regionMapper;
 
     private RegionMapper regionMapper(final long mappingLimit, final int mapAhead, final int mapAheadCacheSize) {
-        return regionMapper(mappingLimit, mapAhead, mapAheadCacheSize, 0);
+        return regionMapper(mappingLimit, mapAhead, mapAheadCacheSize, 0, TouchAheadMode.REGION);
     }
 
     private RegionMapper regionMapper(final long mappingLimit,
                                       final int mapAhead,
                                       final int mapAheadCacheSize,
-                                      final int overlapSize) {
+                                      final int overlapSize,
+                                      final TouchAheadMode touchAheadMode) {
         final AsyncRuntime asyncRuntime = mock(AsyncRuntime.class);
         doAnswer(invocation -> recurring.add(invocation.getArgument(0))).when(asyncRuntime).register(any());
         doAnswer(invocation -> recurring.remove(invocation.getArgument(0))).when(asyncRuntime).deregister(any());
@@ -86,7 +91,9 @@ class AsyncRunAheadRegionMapperTest {
                 .thenAnswer(invocation -> address(invocation.getArgument(0)));
         regionMapper = new AsyncRunAheadRegionMapper(asyncRuntime,
                 new SyncRegionMapper(fileMapper, new RegionMetricsImpl(REGION_SIZE, overlapSize)),
-                4, true, mapAhead, mapAheadCacheSize);
+                self -> new RingCacheRegionMapper(self, 4, true), mapAhead, mapAheadCacheSize,
+                touchAheadMode, MappingConfigurations.defaultMappingCloseTimeoutNanos(),
+                MappingConfigurations.defaultLifecycleListener(), CoreConfigurations.defaultErrorListener());
         assertEquals(1, recurring.size());
         return regionMapper;
     }
@@ -131,7 +138,7 @@ class AsyncRunAheadRegionMapperTest {
         final int overlapSize = REGION_SIZE;
         final long lastRegion = (REGIONS - 1L) * REGION_SIZE;
         final long mappingLimit = (long) REGIONS * REGION_SIZE + (fileCoversOverlap ? overlapSize : 0);
-        final RegionMapper mapper = regionMapper(mappingLimit, 2, 0, overlapSize);
+        final RegionMapper mapper = regionMapper(mappingLimit, 2, 0, overlapSize, TouchAheadMode.REGION);
         for (long position = 0; position < lastRegion; position += REGION_SIZE) {
             assertEquals(address(position), mapper.map(position, MAP_OR_CREATE));
             executeAsyncMapper();
@@ -152,6 +159,16 @@ class AsyncRunAheadRegionMapperTest {
         executeAsyncMapper();
         verify(fileMapper).map(2L * REGION_SIZE, REGION_SIZE, MAP_AND_TOUCH);
         verify(fileMapper, never()).map(0L, REGION_SIZE, MAP_AND_TOUCH);
+    }
+
+    @Test
+    void mapAheadWithoutTouchingAheadDoesNotPreTouch() {
+        final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0, 0, TouchAheadMode.OFF);
+        assertEquals(address(0), mapper.map(0, MAP_OR_CREATE));
+        executeAsyncMapper();
+        verify(fileMapper).map(REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
+        verify(fileMapper, never()).map(anyLong(), anyInt(), eq(MAP_AND_TOUCH));
+        assertTrue(regionMapper.toString().contains("|touchAhead=OFF"), regionMapper.toString());
     }
 
     @Test

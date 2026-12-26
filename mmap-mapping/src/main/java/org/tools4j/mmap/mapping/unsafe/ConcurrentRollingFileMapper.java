@@ -327,6 +327,11 @@ public final class ConcurrentRollingFileMapper implements Describable {
         }
 
         @Override
+        public File file() {
+            return baseFile;
+        }
+
+        @Override
         public long mappingLimit() {
             return Long.MAX_VALUE;
         }

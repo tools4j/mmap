@@ -31,6 +31,8 @@ import org.tools4j.mmap.mapping.unsafe.FileMapper;
 import org.tools4j.mmap.mapping.unsafe.MappingMode;
 import org.tools4j.mmap.mapping.unsafe.RegionMapper;
 
+import java.io.File;
+
 import static java.util.Objects.requireNonNull;
 
 class LoggingFileMapper implements FileMapper {
@@ -44,6 +46,11 @@ class LoggingFileMapper implements FileMapper {
     @Override
     public AccessMode accessMode() {
         return mapper.accessMode();
+    }
+
+    @Override
+    public File file() {
+        return mapper.file();
     }
 
     @Override

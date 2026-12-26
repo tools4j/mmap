@@ -24,17 +24,12 @@
 package org.tools4j.mmap.core.internal;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
-import java.io.UncheckedIOException;
-import java.nio.file.NoSuchFileException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -63,13 +58,9 @@ class FileStoresTest {
     }
 
     @Test
-    void fileInAMissingDirectoryIsRejected(@TempDir final File dir) {
-        final File file = new File(dir, "missing/file");
-        for (final Executable lookup : new Executable[] {() -> FileStores.type(file),
-                () -> FileStores.hugePageSize(file)}) {
-            final UncheckedIOException e = assertThrows(UncheckedIOException.class, lookup);
-            assertInstanceOf(NoSuchFileException.class, e.getCause());
-            assertTrue(e.getMessage().contains("neither the file nor its directory exists"), e.getMessage());
-        }
+    void fileInMissingDirectoriesIsLookedUpThroughTheNearestExistingAncestor(@TempDir final File dir) {
+        final File file = new File(dir, "missing/also-missing/file");
+        assertEquals(FileStores.type(dir), FileStores.type(file));
+        assertEquals(FileStores.hugePageSize(dir), FileStores.hugePageSize(file));
     }
 }

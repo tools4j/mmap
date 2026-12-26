@@ -104,6 +104,7 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
         fileHandle.ensureOpen();
     }
 
+    @Override
     public File file() {
         return file;
     }

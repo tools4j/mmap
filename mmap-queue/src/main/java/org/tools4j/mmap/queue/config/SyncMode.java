@@ -58,10 +58,10 @@ public enum SyncMode {
      * type {@code tmpfs}, {@code ramfs} or {@code hugetlbfs}, and as {@link #ON} otherwise. Resolving {@link #AUTO}
      * reads the type of the file system of the directory.
      *
-     * @param directory the directory of the queue, which may not exist yet if its parent directory does
+     * @param directory the directory of the queue, which may not exist yet
      * @return {@link #ON} or {@link #OFF}
      * @throws UncheckedIOException if this is {@link #AUTO} and the file system of the directory cannot be determined,
-     *                              for instance as neither it nor its parent exists
+     *                              for instance as no ancestor of it exists
      */
     public SyncMode resolve(final File directory) {
         if (this != AUTO) {

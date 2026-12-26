@@ -34,6 +34,7 @@ import org.tools4j.mmap.mapping.config.AsyncUnmappingConfig;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -55,14 +56,15 @@ class ConfigImplTest {
 
     @Test
     void asyncMappingConfigImpl() {
-        final AsyncMappingConfigImpl config = new AsyncMappingConfigImpl(3, 8, MAPPING_RUNTIME, 2_000_000_000L);
+        final AsyncMappingConfigImpl config = new AsyncMappingConfigImpl(3, 8, TouchAheadMode.REGION, MAPPING_RUNTIME,
+                2_000_000_000L);
         assertSame(config, config.toImmutableConfig());
         assertEquals(config, new AsyncMappingConfigImpl(config));
         assertEquals(config, new AsyncMappingConfigImpl(AsyncMappingConfig.configure()
-                .regionsToMapAhead(3).aheadMappingCacheSize(8).mappingRuntimeSupplier(MAPPING_RUNTIME)
-                .closeTimeout(2, TimeUnit.SECONDS)));
-        assertEquals("AsyncMappingConfigImpl:regionsToMapAhead=3|aheadMappingCacheSize=8|closeTimeout=2s",
-                config.toString());
+                .regionsToMapAhead(3).aheadMappingCacheSize(8).touchAheadMode(TouchAheadMode.REGION)
+                .mappingRuntimeSupplier(MAPPING_RUNTIME).closeTimeout(2, TimeUnit.SECONDS)));
+        assertEquals("AsyncMappingConfigImpl:regionsToMapAhead=3|aheadMappingCacheSize=8" +
+                "|touchAheadMode=REGION|closeTimeout=2s", config.toString());
     }
 
     @Test
@@ -72,6 +74,7 @@ class ConfigImplTest {
         assertEquals(MappingConfigurations.defaultAheadMappingCacheSize(), config.aheadMappingCacheSize());
         assertSame(MappingConfigurations.defaultMappingRuntimeSupplier(), config.mappingRuntimeSupplier());
         assertEquals(MappingConfigurations.MAPPING_CLOSE_TIMEOUT_DEFAULT, config.closeTimeoutNanos());
+        assertEquals(MappingConfigurations.TOUCH_AHEAD_DEFAULT, config.touchAheadMode());
         assertEquals(config, new AsyncMappingConfigImpl());
     }
 
@@ -98,12 +101,13 @@ class ConfigImplTest {
     @Test
     void mappingStrategyConfigImpl() {
         final MappingStrategyConfigImpl config = new MappingStrategyConfigImpl(4, 2, true,
-                Optional.of(new AsyncMappingConfigImpl(3, 8, MAPPING_RUNTIME, 2_000_000_000L)), Optional.empty());
+                Optional.of(new AsyncMappingConfigImpl(3, 8, TouchAheadMode.REGION, MAPPING_RUNTIME,
+                2_000_000_000L)), Optional.empty());
         assertSame(config, config.toImmutableConfig());
         assertEquals(config, new MappingStrategyConfigImpl(config));
         assertEquals("MappingStrategyConfigImpl:cacheSize=4|lruCacheSize=2" +
                 "|deferUnmapping=true|asyncMapping=AsyncMappingConfigImpl:regionsToMapAhead=3|aheadMappingCacheSize=8" +
-                "|closeTimeout=2s" +
+                "|touchAheadMode=REGION|closeTimeout=2s" +
                 "|asyncUnmapping=n/a", config.toString());
     }
 

@@ -29,6 +29,7 @@ import org.tools4j.mmap.mapping.api.AsyncRuntimeInstances;
 import org.tools4j.mmap.mapping.config.AsyncMappingConfig;
 import org.tools4j.mmap.mapping.config.AsyncMappingConfigurator;
 import org.tools4j.mmap.mapping.config.SharingPolicy;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
@@ -42,6 +43,7 @@ import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappi
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappingRuntimeSupplier;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMappingRuntimeThreadFactory;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultRegionsToMapAhead;
+import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultTouchAheadMode;
 import static org.tools4j.mmap.mapping.impl.AsyncMappingConfigDefaults.ASYNC_MAPPING_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateAheadMappingCacheSize;
@@ -51,9 +53,10 @@ public class AsyncMappingConfiguratorImpl implements AsyncMappingConfigurator {
 
     private final AsyncMappingConfig defaults;
     private int regionsToMapAhead;
-    private long closeTimeoutNanos;
     private int aheadMappingCacheSize;
+    private TouchAheadMode touchAheadMode;
     private Supplier<? extends AsyncRuntime> mappingRuntimeSupplier;
+    private long closeTimeoutNanos;
     //set only by mappingRuntimeUsing(..), combined into the runtime supplier, null for the system default
     private Idler newRuntimeIdler;
     private ThreadFactory newRuntimeThreadFactory;
@@ -71,6 +74,7 @@ public class AsyncMappingConfiguratorImpl implements AsyncMappingConfigurator {
     public AsyncMappingConfigurator reset() {
         regionsToMapAhead = 0;
         aheadMappingCacheSize = -1;
+        touchAheadMode = null;
         mappingRuntimeSupplier = null;
         closeTimeoutNanos = 0;
         newRuntimeIdler = null;
@@ -111,6 +115,23 @@ public class AsyncMappingConfiguratorImpl implements AsyncMappingConfigurator {
     public AsyncMappingConfigurator aheadMappingCacheSize(final int cacheSize) {
         validateAheadMappingCacheSize(cacheSize);
         this.aheadMappingCacheSize = cacheSize;
+        return this;
+    }
+
+    @Override
+    public TouchAheadMode touchAheadMode() {
+        if (touchAheadMode == null) {
+            touchAheadMode = defaults.touchAheadMode();
+        }
+        if (touchAheadMode == null) {
+            touchAheadMode = defaultTouchAheadMode();
+        }
+        return touchAheadMode;
+    }
+
+    @Override
+    public AsyncMappingConfigurator touchAheadMode(final TouchAheadMode touchAheadMode) {
+        this.touchAheadMode = requireNonNull(touchAheadMode);
         return this;
     }
 
@@ -192,6 +213,7 @@ public class AsyncMappingConfiguratorImpl implements AsyncMappingConfigurator {
         return "AsyncMappingConfiguratorImpl" +
                 ":regionsToMapAhead=" + regionsToMapAhead +
                 "|aheadMappingCacheSize=" + aheadMappingCacheSize +
+                "|touchAheadMode=" + (touchAheadMode == null ? "unset" : touchAheadMode) +
                 "|closeTimeout=" + (closeTimeoutNanos <= 0 ? "unset" : formatDurationNanos(closeTimeoutNanos)) +
                 "|defaults=" + defaults;
     }
