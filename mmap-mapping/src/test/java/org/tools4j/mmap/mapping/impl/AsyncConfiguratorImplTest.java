@@ -33,6 +33,7 @@ import org.tools4j.mmap.mapping.config.AsyncUnmappingConfig;
 import org.tools4j.mmap.mapping.config.AsyncUnmappingConfigurator;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.config.SharingPolicy;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
@@ -66,6 +67,11 @@ class AsyncConfiguratorImplTest {
         @Override
         public int aheadMappingCacheSize() {
             return -1;
+        }
+
+        @Override
+        public TouchAheadMode touchAheadMode() {
+            return null;
         }
 
         @Override
@@ -181,8 +187,18 @@ class AsyncConfiguratorImplTest {
         final AsyncMappingConfigurator config = AsyncMappingConfigurator.configure(UNSET_MAPPING_DEFAULTS);
         assertEquals(MappingConfigurations.defaultRegionsToMapAhead(), config.regionsToMapAhead());
         assertEquals(MappingConfigurations.defaultAheadMappingCacheSize(), config.aheadMappingCacheSize());
+        assertSame(MappingConfigurations.defaultTouchAheadMode(), config.touchAheadMode());
         assertSame(MappingConfigurations.defaultMappingRuntimeSupplier(), config.mappingRuntimeSupplier());
         assertEquals(MappingConfigurations.defaultMappingCloseTimeoutNanos(), config.closeTimeoutNanos());
+    }
+
+    @Test
+    void touchAheadModeIsResolvedFromDefaults() {
+        assertSame(TouchAheadMode.OFF, AsyncMappingConfigurator.configure(
+                AsyncMappingConfigurator.configure().touchAheadMode(TouchAheadMode.OFF)).touchAheadMode());
+        assertThrows(NullPointerException.class, () -> AsyncMappingConfigurator.configure().touchAheadMode(null));
+        assertThrows(NullPointerException.class, () -> new AsyncMappingConfigImpl(1, 0, null,
+                MappingConfigurations.defaultMappingRuntimeSupplier(), 1));
     }
 
     @Test
@@ -203,7 +219,7 @@ class AsyncConfiguratorImplTest {
                 () -> AsyncMappingConfigurator.configure().closeTimeout(0, TimeUnit.SECONDS));
         assertThrows(IllegalArgumentException.class,
                 () -> AsyncUnmappingConfigurator.configure().closeTimeout(-1, TimeUnit.SECONDS));
-        assertThrows(IllegalArgumentException.class, () -> new AsyncMappingConfigImpl(1, 0,
+        assertThrows(IllegalArgumentException.class, () -> new AsyncMappingConfigImpl(1, 0, TouchAheadMode.AUTO,
                 MappingConfigurations.defaultMappingRuntimeSupplier(), 0));
     }
 
@@ -327,7 +343,7 @@ class AsyncConfiguratorImplTest {
     @Test
     void toStringShowsUnresolvedValuesAndDefaults() {
         assertEquals("AsyncMappingConfiguratorImpl:regionsToMapAhead=3|aheadMappingCacheSize=-1" +
-                        "|closeTimeout=unset|defaults=UNSET_MAPPING_DEFAULTS",
+                        "|touchAheadMode=unset|closeTimeout=unset|defaults=UNSET_MAPPING_DEFAULTS",
                 AsyncMappingConfigurator.configure(UNSET_MAPPING_DEFAULTS).regionsToMapAhead(3).toString());
         assertEquals("AsyncUnmappingConfiguratorImpl:unmappingCacheSize=0|closeTimeout=250ms" +
                         "|defaults=UNSET_UNMAPPING_DEFAULTS",

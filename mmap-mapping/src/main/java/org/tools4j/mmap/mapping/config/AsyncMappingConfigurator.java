@@ -61,6 +61,15 @@ public interface AsyncMappingConfigurator extends AsyncMappingConfig {
     AsyncMappingConfigurator aheadMappingCacheSize(int cacheSize);
 
     /**
+     * Sets how mapping ahead touches pages, before the thread using a mapping gets there.
+     *
+     * @param touchAheadMode the touch-ahead mode
+     * @return this configurator for method chaining
+     * @see #touchAheadMode()
+     */
+    AsyncMappingConfigurator touchAheadMode(TouchAheadMode touchAheadMode);
+
+    /**
      * Sets the close timeout: the time closing a region mapper waits for its ahead-mapping task to stop.
      *
      * @param timeout the close timeout, positive

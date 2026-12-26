@@ -26,17 +26,25 @@ package org.tools4j.mmap.mapping.unsafe;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.config.CoreConfigurations;
+import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.internal.PageAdviceResult;
+import org.tools4j.mmap.core.internal.Pages;
 import org.tools4j.mmap.core.unsafe.Unsafe;
+import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
+import org.tools4j.mmap.mapping.config.PreTouchMode;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.mapping.impl.RecurringRunner;
 import org.tools4j.mmap.mapping.impl.RecurringRunner.StoppableRecurring;
 
+import java.io.File;
 import java.util.function.Function;
 
 import static java.util.Objects.requireNonNull;
@@ -66,6 +74,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     private final RegionMapper cachingMapper;
     private final LifecycleListener lifecycleListener;
     private final SharedState sharedState;
+    private final TouchAheadMode touchAheadMode;
+    private final TouchAheadCursor touchAheadCursor;
     private final AsyncMapper asyncMapper;
     private final RecurringRunner asyncMapperRunner;
     private final int mapAhead;
@@ -106,8 +116,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                                      final int mapAheadCacheSize,
                                      final LifecycleListener lifecycleListener) {
         this(asyncRuntime, baseMapper, cacheFactory, mapAhead, mapAheadCacheSize,
-                MappingConfigurations.defaultMappingCloseTimeoutNanos(), lifecycleListener,
-                CoreConfigurations.defaultErrorListener());
+                MappingConfigurations.defaultTouchAheadMode(), MappingConfigurations.defaultMappingCloseTimeoutNanos(),
+                lifecycleListener, CoreConfigurations.defaultErrorListener());
     }
 
     public AsyncRunAheadRegionMapper(final AsyncRuntime asyncRuntime,
@@ -115,6 +125,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                                      final Function<? super RegionMapper, ? extends RegionMapper> cacheFactory,
                                      final int mapAhead,
                                      final int mapAheadCacheSize,
+                                     final TouchAheadMode touchAheadMode,
                                      final long closeTimeoutNanos,
                                      final LifecycleListener lifecycleListener,
                                      final ErrorListener errorListener) {
@@ -128,14 +139,37 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.maxAheadPosition = baseMapper.fileMapper().mappingLimit() - baseMapper.regionMetrics().mappingSize();
         this.cachingMapper = cacheFactory.apply(new AheadMapper());
-        this.sharedState = new SharedState(cacheSize, baseMapper.regionMetrics());
-        this.asyncMapper = new AsyncMapper(FileMappers.forThread(baseMapper.fileMapper()), sharedState);
+        final RegionMetrics regionMetrics = baseMapper.regionMetrics();
+        final TouchAheadMode resolvedTouchAheadMode = touchAheadMode(touchAheadMode, baseMapper.fileMapper().file());
+        this.sharedState = new SharedState(cacheSize, regionMetrics, resolvedTouchAheadMode);
+        final boolean writable = baseMapper.accessMode() != AccessMode.READ_ONLY;
+        final AheadToucher toucher = resolvedTouchAheadMode != TouchAheadMode.ADAPTIVE ? null
+                : AheadToucher.create(regionMetrics, writable,
+                        MappingConfigurations.defaultPreTouchMode() == PreTouchMode.MADVISE);
+        this.touchAheadMode = resolvedTouchAheadMode;
+        this.touchAheadCursor = toucher == null ? null : toucher.cursor;
+        this.asyncMapper = new AsyncMapper(FileMappers.forThread(baseMapper.fileMapper()), sharedState, toucher);
         this.mapAhead = mapAhead;
         this.lastPositionMapped = NULL_POSITION;
         //NOTE: the source of the errors while stopping, which only describes this mapper once it is constructed
         this.asyncMapperRunner = RecurringRunner.start(asyncRuntime, asyncMapper, closeTimeoutNanos, false, this,
                 errorListener);
         lifecycleListener.onOpened(this);
+    }
+
+    /**
+     * Returns the mode resolved for the file, {@link TouchAheadMode#ADAPTIVE} as {@link TouchAheadMode#REGION} if pages
+     * are always touched rather than populated through {@code madvise}, which adaptive touching needs for now
+     */
+    private static TouchAheadMode touchAheadMode(final TouchAheadMode touchAheadMode, final File file) {
+        final TouchAheadMode resolved = touchAheadMode.resolve(file);
+        return resolved == TouchAheadMode.ADAPTIVE && MappingConfigurations.defaultPreTouchMode() == PreTouchMode.TOUCH
+                ? TouchAheadMode.REGION : resolved;
+    }
+
+    /** Whether regions mapped ahead are pre-touched whole, also by a toucher that cannot populate */
+    private static boolean touchesRegions(final TouchAheadMode touchAheadMode, final AheadToucher toucher) {
+        return touchAheadMode == TouchAheadMode.REGION || toucher != null && toucher.unsupported();
     }
 
     private static int mapAheadCacheSize(final int mapAhead, final int mapAheadCacheSize) {
@@ -159,7 +193,6 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     public RegionMetrics regionMetrics() {
         return baseMapper.regionMetrics();
     }
-
 
     @Override
     public long map(final long position, final MappingMode mode) {
@@ -189,6 +222,11 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     @Override
     public boolean isMappedInCache(final long position) {
         return cachingMapper.isMappedInCache(position);
+    }
+
+    @Override
+    public TouchAheadCursor touchAheadCursor() {
+        return touchAheadCursor;
     }
 
     private void mapAhead(final long position) {
@@ -244,13 +282,19 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
 
     @Override
     public StringBuilder describeTo(final StringBuilder sb) {
-        return sb.append("AsyncRunAheadRegionMapper")
+        sb.append("AsyncRunAheadRegionMapper")
                 .append(":mapAhead=").append(mapAhead)
                 .append("|cachingMapper=").append(cachingMapper)
                 .append("|statistics=(async=").append(asyncStats)
                 .append("|sync=").append(syncStats)
                 .append("|busy=").append(busyStats)
                 .append(')');
+        final AheadToucher toucher = asyncMapper.toucher();
+        sb.append("|touchAhead=");
+        if (toucher != null && !toucher.unsupported()) {
+            return toucher.describeTo(sb.append(TouchAheadMode.ADAPTIVE));
+        }
+        return sb.append(touchesRegions(touchAheadMode, toucher) ? TouchAheadMode.REGION : TouchAheadMode.OFF);
     }
 
     @Override
@@ -263,7 +307,6 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         public AccessMode accessMode() {
             return AsyncRunAheadRegionMapper.this.accessMode();
         }
-
 
         @Override
         public long map(final long position, final MappingMode mode) {
@@ -318,6 +361,11 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         }
 
         @Override
+        public TouchAheadCursor touchAheadCursor() {
+            return RegionMapper.super.touchAheadCursor();
+        }
+
+        @Override
         public boolean isClosed() {
             return baseMapper.isClosed();
         }
@@ -342,8 +390,12 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         }
     }
 
-    /** Maps ahead on the runtime thread, through its own file mapper for the thread */
-    private record AsyncMapper(FileMapper fileMapper, SharedState sharedState) implements StoppableRecurring {
+    /**
+     * Maps ahead on the runtime thread, through its own file mapper for the thread, and touches ahead of the
+     * requester's position if the toucher is not null
+     */
+    private record AsyncMapper(FileMapper fileMapper, SharedState sharedState, AheadToucher toucher)
+            implements StoppableRecurring {
         AsyncMapper {
             requireNonNull(fileMapper);
             requireNonNull(sharedState);
@@ -351,13 +403,222 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
 
         @Override
         public int execute() {
-            return sharedState.mapNext(fileMapper);
+            final int mapped = sharedState.mapNext(fileMapper, toucher);
+            return toucher == null ? mapped : mapped + toucher.touch();
         }
 
         /** Maps nothing ahead any more, its mappings are unmapped by the closing thread */
         @Override
         public boolean finish() {
             return true;
+        }
+    }
+
+    /**
+     * Touches the pages ahead of the requester's position through {@code madvise} on the runtime thread, in the
+     * requester's own mapping of its current region, not beyond the mapping; from the page after the position's
+     * again after a new region or a move back, and from the position's page after a sync, which write-protects pages.
+     * The distance is the requester's {@linkplain ProgressRate rate} times the lead time, between the min and max
+     * distance, at most a chunk per round if limited, so that no single call keeps the requester's pages busy for long.
+     * Stops once {@code madvise} cannot be used, so that regions mapped ahead are touched whole instead.
+     * <p>
+     * The region is not held while touched yet, as {@code madvise} on an address no longer mapped fails rather than
+     * crashes; an address mapped again meanwhile is populated in vain. State and statistics are plain, runtime thread
+     * only, read for describing after the runner stopped.
+     */
+    private static final class AheadToucher {
+        private static final int PAGE_SIZE = UnsafeAccess.pageSize();
+        private static final int MIN_DISTANCE = 16 * 1024;
+        final TouchAheadCursor cursor = new TouchAheadCursor();
+        private final ProgressRate rate = new ProgressRate(NanoClock.SYSTEM, 8L * PAGE_SIZE);
+        private final int minDistance;
+        private final int maxDistance;
+        private final long leadNanos;
+        /** The most bytes populated per round, 0 for no limit */
+        private final int chunk;
+        private final int regionMask;
+        private final int mappingSize;
+        private final boolean writable;
+        private final boolean withoutNativeAccess;
+        private boolean unsupported;
+        private int distance;
+        private long touchedAddress = NULL_ADDRESS;
+        private long touchedFrom;
+        private long touchedEnd;
+        private long syncCount;
+        private int maxDistanceUsed;
+        private long distanceSum;
+        private long adaptations;
+
+        private AheadToucher(final int maxDistance, final long leadNanos, final int chunk,
+                             final RegionMetrics regionMetrics, final boolean writable,
+                             final boolean withoutNativeAccess) {
+            this.mappingSize = regionMetrics.mappingSize();
+            this.minDistance = pages(MIN_DISTANCE, mappingSize);
+            this.maxDistance = Math.max(minDistance, pages(maxDistance == 0 ? mappingSize : maxDistance, mappingSize));
+            this.leadNanos = leadNanos;
+            this.chunk = chunk == 0 ? 0 : pages(chunk, mappingSize);
+            this.regionMask = regionMetrics.regionSize() - 1;
+            this.writable = writable;
+            this.withoutNativeAccess = withoutNativeAccess;
+            this.distance = minDistance;
+            this.maxDistanceUsed = minDistance;
+        }
+
+        /**
+         * Returns a toucher with the lead time, max distance and chunk of the system properties
+         *
+         * @param withoutNativeAccess whether to populate also if native access is not enabled, as for
+         *                            {@link PreTouchMode#MADVISE}
+         */
+        static AheadToucher create(final RegionMetrics regionMetrics, final boolean writable,
+                                   final boolean withoutNativeAccess) {
+            return new AheadToucher(MappingConfigurations.defaultTouchAheadMax(),
+                    MappingConfigurations.defaultTouchAheadLeadMicros() * 1000L,
+                    MappingConfigurations.defaultTouchAheadChunk(), regionMetrics, writable, withoutNativeAccess);
+        }
+
+        /** The distance in whole pages, at least one page, at most the mapping size */
+        private static int pages(final long distance, final int mappingSize) {
+            final long pages = Math.max(1, (distance + PAGE_SIZE - 1) / PAGE_SIZE);
+            return (int) Math.min(pages * PAGE_SIZE, mappingSize);
+        }
+
+        /** Whether {@code madvise} cannot be used, so that regions mapped ahead are touched whole instead */
+        boolean unsupported() {
+            return unsupported;
+        }
+
+        /** Populates the head of a region mapped ahead, which no requester uses yet */
+        void touchHead(final long address) {
+            if (!unsupported) {
+                populate(address, distance);
+            }
+        }
+
+        /** Returns 1 if pages were touched, else 0 */
+        int touch() {
+            final long address = cursor.regionAddress();
+            if (address == NULL_ADDRESS || unsupported) {
+                return 0;
+            }
+            final long position = cursor.position();
+            if (position < 0) {
+                return 0;
+            }
+            if (rate.sample(position)) {
+                //NOTE: the cast saturates, useDistance caps at the max distance
+                useDistance((long) (rate.upperRate() * leadNanos));
+            }
+            //NOTE: a position of a later region (racing) still gives a window within this region's mapping
+            final long page = (position & regionMask) & -PAGE_SIZE;
+            final long sync = FileChannels.syncCount();
+            final boolean synced = sync != syncCount;
+            //NOTE: the requester faulted its own page in already, unless a sync write-protected it since
+            final long from = address + (synced ? page : page + PAGE_SIZE);
+            final long to = address + Math.min(page + distance, mappingSize);
+            if (address != touchedAddress || from < touchedFrom || synced) {
+                touchedAddress = address;
+                touchedEnd = from;
+                syncCount = sync;
+            }
+            touchedFrom = from;
+            final long start = Math.max(from, touchedEnd);
+            if (start >= to) {
+                return 0;
+            }
+            final long end = chunk == 0 ? to : Math.min(to, start + chunk);
+            if (!populate(start, end - start)) {
+                return 0;
+            }
+            touchedEnd = end;
+            return 1;
+        }
+
+        /** Populates the pages, returning false if {@code madvise} cannot be used, from then on */
+        private boolean populate(final long address, final long length) {
+            final PageAdviceResult result = Pages.populate(address, length, writable, withoutNativeAccess);
+            if (result.unsupported()) {
+                unsupported = true;
+                return false;
+            }
+            return true;
+        }
+
+        private void useDistance(final long bytes) {
+            distance = Math.max(minDistance, pages(Math.min(bytes, maxDistance), mappingSize));
+            maxDistanceUsed = Math.max(maxDistanceUsed, distance);
+            distanceSum += distance;
+            adaptations++;
+        }
+
+        StringBuilder describeTo(final StringBuilder sb) {
+            return sb.append("(leadNanos=").append(leadNanos)
+                    .append("|min=").append(minDistance)
+                    .append("|max=").append(maxDistance)
+                    .append("|chunk=").append(chunk)
+                    .append("|maxUsed=").append(maxDistanceUsed)
+                    .append("|avgUsed=").append(adaptations == 0 ? distance : distanceSum / adaptations)
+                    .append(')');
+        }
+    }
+
+    /**
+     * The progress rate of the requester in bytes per nanosecond, estimated high: its average plus four times its mean
+     * deviation (Jacobson's estimator of TCP's retransmission timeout), moving with a half-life and half of it, so
+     * that both adapt in time rather than per sample. Each sample spans at least a minimum progress, as the position
+     * is published once per page; the window restarts after a pause or a move back. Plain state, one thread only.
+     */
+    private static final class ProgressRate {
+        private static final long HALF_LIFE_NANOS = 1_000_000;
+        /** A requester not advancing for longer is pausing, its next progress is no rate sample */
+        private static final long IDLE_NANOS = 10_000_000;
+        private static final double LN_2 = Math.log(2);
+        private final NanoClock clock;
+        private final long sampleBytes;
+        private long previousPosition = NULL_POSITION;
+        private long previousNanos;
+        private long windowPosition;
+        private long windowNanos;
+        private double rate;
+        private double deviation;
+
+        ProgressRate(final NanoClock clock, final long sampleBytes) {
+            this.clock = requireNonNull(clock);
+            this.sampleBytes = sampleBytes;
+        }
+
+        /** Returns true if the position completed a sample, changing the {@linkplain #upperRate() upper rate} */
+        boolean sample(final long position) {
+            if (position == previousPosition) {
+                return false;
+            }
+            final long now = clock.nanoTime();
+            final long previous = previousPosition;
+            final long sinceMove = now - previousNanos;
+            previousPosition = position;
+            previousNanos = now;
+            if (previous < 0 || position < previous || sinceMove > IDLE_NANOS) {
+                windowPosition = position;
+                windowNanos = now;
+                return false;
+            }
+            final long advance = position - windowPosition;
+            final long elapsed = now - windowNanos;
+            if (advance < sampleBytes || elapsed <= 0) {
+                return false;
+            }
+            windowPosition = position;
+            windowNanos = now;
+            final double error = (double) advance / elapsed - rate;
+            rate += error * (1 - Math.exp(-LN_2 * elapsed / HALF_LIFE_NANOS));
+            deviation += (Math.abs(error) - deviation) * (1 - Math.exp(-2 * LN_2 * elapsed / HALF_LIFE_NANOS));
+            return true;
+        }
+
+        /** The average rate plus four mean deviations, in bytes per nanosecond */
+        double upperRate() {
+            return rate + 4 * deviation;
         }
     }
 
@@ -384,12 +645,14 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         final int indexMask;
         final RegionMetrics regionMetrics;
         final int regionSizeShift;
+        final TouchAheadMode touchAheadMode;
 
-        SharedState(final int aheadCache, final RegionMetrics regionMetrics) {
+        SharedState(final int aheadCache, final RegionMetrics regionMetrics, final TouchAheadMode touchAheadMode) {
             final int regionSize = regionMetrics.regionSize();
             validatePowerOfTwo("Ahead cache size", aheadCache);
             validatePowerOfTwo("Region size", regionSize);
             this.regionMetrics = regionMetrics;
+            this.touchAheadMode = touchAheadMode;
             entries = MemoryBuffers.allocateDirect(aheadCache * ENTRY_LENGTH, PADDING_LENGTH);
             slots = aheadCache;
             indexMask = aheadCache - 1;
@@ -485,10 +748,10 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             return true;
         }
 
-        int mapNext(final FileMapper fileMapper) {
+        int mapNext(final FileMapper fileMapper, final AheadToucher toucher) {
             final int index = indexOfMinRequestSequence();
             if (index >= 0) {
-                map(fileMapper, index);
+                map(fileMapper, toucher, index);
                 return 1;
             }
             return 0;
@@ -507,7 +770,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             return index;
         }
 
-        private void map(final FileMapper fileMapper, final int index) {
+        private void map(final FileMapper fileMapper, final AheadToucher toucher, final int index) {
             final long req = get(index, REQ_POSITION_OFFSET);
             final long pos = get(index, MAP_POSITION_OFFSET);
             if (pos != req) {
@@ -523,8 +786,13 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                 if (req != NULL_POSITION) {
                     long mappedAddr;
                     try {
-                        //NOTE: touched, mapped ahead on the mapping thread before the requester uses it
-                        mappedAddr = fileMapper.map(req, regionMetrics.mappingSize(), MappingMode.MAP_AND_TOUCH);
+                        //NOTE: touched, mapped ahead on the mapping thread before the requester uses it: whole, or
+                        //      with touch-ahead only its head, the rest ahead of the requester's position, or not
+                        mappedAddr = fileMapper.map(req, regionMetrics.mappingSize(), touchesRegions(touchAheadMode,
+                                toucher) ? MappingMode.MAP_AND_TOUCH : MappingMode.MAP_OR_CREATE);
+                        if (toucher != null && mappedAddr > NULL_ADDRESS) {
+                            toucher.touchHead(mappedAddr);
+                        }
                     } catch (final RuntimeException e) {
                         //NOTE: mapping ahead is speculative, the requester maps synchronously when needed and gets
                         //      the error then; the slot must be handed back to the requester in any case

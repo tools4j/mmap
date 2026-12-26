@@ -58,6 +58,11 @@ record SyncRegionMapper(FileMapper fileMapper, RegionMetrics regionMetrics) impl
     }
 
     @Override
+    public TouchAheadCursor touchAheadCursor() {
+        return DirectRegionMapper.super.touchAheadCursor();
+    }
+
+    @Override
     public boolean isMappedInCache(final long position) {
         return DirectRegionMapper.super.isMappedInCache(position);
     }

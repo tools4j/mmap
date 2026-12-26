@@ -286,6 +286,31 @@ public enum MappingConfigurations {
     public static final String PRE_TOUCH_PROPERTY = "mmap.mapping.preTouch";
     /** The default pre-touch mode, used if the pre-touch property is not set. */
     public static final PreTouchMode PRE_TOUCH_DEFAULT = PreTouchMode.AUTO;
+    /**
+     * Name of the system property selecting how mapping ahead touches pages, with the name of a
+     * {@link TouchAheadMode}: {@code AUTO}, {@code ADAPTIVE}, {@code REGION} or {@code OFF}.
+     */
+    public static final String TOUCH_AHEAD_PROPERTY = "mmap.mapping.touchAhead";
+    /** The default touch-ahead mode, used if the touch-ahead property is not set. */
+    public static final TouchAheadMode TOUCH_AHEAD_DEFAULT = TouchAheadMode.AUTO;
+    /** Name of the system property with the lead time in microseconds of adaptive touch-ahead. */
+    public static final String TOUCH_AHEAD_LEAD_MICROS_PROPERTY = "mmap.mapping.touchAheadLeadMicros";
+    /** The default lead time of adaptive touch-ahead, 1 ms. */
+    public static final int TOUCH_AHEAD_LEAD_MICROS_DEFAULT = 1000;
+    /**
+     * Name of the system property with the max distance in bytes of adaptive touch-ahead, 0 for the mapping size, as on
+     * disk, pages touched far ahead are written back and touched again in vain.
+     */
+    public static final String TOUCH_AHEAD_MAX_PROPERTY = "mmap.mapping.touchAheadMax";
+    /** The default max distance of adaptive touch-ahead, 256 KB. */
+    public static final int TOUCH_AHEAD_MAX_DEFAULT = 256 * 1024;
+    /**
+     * Name of the system property with the most bytes adaptive touch-ahead touches at a time, 0 for no limit, so that
+     * no single touch keeps the mapping's pages busy for long.
+     */
+    public static final String TOUCH_AHEAD_CHUNK_PROPERTY = "mmap.mapping.touchAheadChunk";
+    /** The default most bytes adaptive touch-ahead touches at a time, 32 KB. */
+    public static final int TOUCH_AHEAD_CHUNK_DEFAULT = 32 * 1024;
 
     private static final AtomicReference<PropertyInstance> LIFECYCLE_LISTENER_INSTANCE = new AtomicReference<>();
     private static final LifecycleListener LOG_INFO = LifecycleListener.conditional(MappingResources.INTERNAL,
@@ -407,6 +432,56 @@ public enum MappingConfigurations {
      */
     public static PreTouchMode defaultPreTouchMode() {
         return enumProperty(PRE_TOUCH_PROPERTY, PreTouchMode.class, PRE_TOUCH_DEFAULT);
+    }
+
+    /**
+     * Returns the default touch-ahead mode: how mapping ahead touches pages.
+     *
+     * @return the touch-ahead mode named by system property {@value #TOUCH_AHEAD_PROPERTY} if set, and
+     *         {@link #TOUCH_AHEAD_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a {@link TouchAheadMode} constant name
+     * @see AsyncMappingConfig#touchAheadMode()
+     */
+    public static TouchAheadMode defaultTouchAheadMode() {
+        return enumProperty(TOUCH_AHEAD_PROPERTY, TouchAheadMode.class, TOUCH_AHEAD_DEFAULT);
+    }
+
+    /**
+     * Returns the lead time in microseconds of adaptive touch-ahead, read when a run-ahead region mapper is created.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_LEAD_MICROS_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_LEAD_MICROS_DEFAULT}
+     * @throws IllegalArgumentException if the system property value is invalid
+     */
+    public static int defaultTouchAheadLeadMicros() {
+        return intProperty(TOUCH_AHEAD_LEAD_MICROS_PROPERTY, MappingValidations::validateTouchAheadLeadMicros,
+                TOUCH_AHEAD_LEAD_MICROS_DEFAULT);
+    }
+
+    /**
+     * Returns the max distance in bytes of adaptive touch-ahead, 0 for the mapping size, read when a run-ahead region
+     * mapper is created.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_MAX_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_MAX_DEFAULT}
+     * @throws IllegalArgumentException if the system property value is invalid
+     */
+    public static int defaultTouchAheadMax() {
+        return intProperty(TOUCH_AHEAD_MAX_PROPERTY, MappingValidations::validateTouchAheadMax,
+                TOUCH_AHEAD_MAX_DEFAULT);
+    }
+
+    /**
+     * Returns the most bytes adaptive touch-ahead touches at a time, 0 for no limit, read when a run-ahead region
+     * mapper is created.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_CHUNK_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_CHUNK_DEFAULT}
+     * @throws IllegalArgumentException if the system property value is invalid
+     */
+    public static int defaultTouchAheadChunk() {
+        return intProperty(TOUCH_AHEAD_CHUNK_PROPERTY, MappingValidations::validateTouchAheadChunk,
+                TOUCH_AHEAD_CHUNK_DEFAULT);
     }
 
     /**

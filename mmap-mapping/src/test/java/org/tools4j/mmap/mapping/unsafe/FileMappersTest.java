@@ -35,8 +35,6 @@ import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 
 import java.io.File;
-import java.io.UncheckedIOException;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -169,15 +167,13 @@ class FileMappersTest {
     }
 
     @Test
-    void autoOverlapSizeOfAFileInAMissingDirectoryIsRejected() {
-        final File file = tempDir.resolve("missing/file.mmap").toFile();
-        final MappingConfig auto = MappingConfig.configure();
-        final UncheckedIOException e = assertThrows(UncheckedIOException.class,
-                () -> Mappings.dynamicMapping(file, OpenMode.READ_ONLY_LAZY, auto));
-        assertInstanceOf(NoSuchFileException.class, e.getCause());
-        try (DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY_LAZY,
-                MappingConfig.configure().overlapSize(0))) {
-            assertFalse(mapping.moveTo(0), "explicit overlap: waits for the file");
+    void autoOverlapSizeOfAFileInMissingDirectoriesIsChosenForTheNearestExistingAncestor() {
+        final File file = tempDir.resolve("missing/also-missing/file.mmap").toFile();
+        final MappingConfig auto = MappingConfig.configure().regionSize(2 * MappingConfigurations.OVERLAP_SIZE_DEFAULT);
+        assertEquals(MappingConfigurations.OVERLAP_SIZE_DEFAULT,
+                FileMappers.resolveOverlapSize(file, auto).overlapSize(), "not on hugetlbfs");
+        try (DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY_LAZY, auto)) {
+            assertFalse(mapping.moveTo(0), "waits for the file");
         }
     }
 

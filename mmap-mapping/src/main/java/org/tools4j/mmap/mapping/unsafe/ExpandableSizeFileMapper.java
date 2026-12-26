@@ -150,6 +150,11 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
     }
 
     @Override
+    public File file() {
+        return file;
+    }
+
+    @Override
     public long map(final long position, final int length, final MappingMode mode) {
         assert position >= 0;
         assert length >= 0;

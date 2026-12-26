@@ -27,6 +27,7 @@ import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 
+import java.io.File;
 import java.io.UncheckedIOException;
 
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
@@ -44,6 +45,14 @@ public interface FileMapper extends Closeable {
      * @return the file access mode used by this file mapper
      */
     AccessMode accessMode();
+
+    /**
+     * Returns the file mapped, or the base file of rolling files, all of which are in its directory. The file may not
+     * exist yet, nor its directory.
+     *
+     * @return the file, or the base file of rolling files
+     */
+    File file();
 
     /**
      * Map memory region at absolute position with given length to memory address.

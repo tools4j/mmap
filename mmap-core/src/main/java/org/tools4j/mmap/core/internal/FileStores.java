@@ -34,6 +34,9 @@ import java.nio.file.Files;
  * The types of file systems, as reported by {@link java.nio.file.FileStore#type()}, telling file systems in memory and
  * network file systems apart. On Windows, a network drive reports the file system of the server, for instance
  * {@code NTFS}, so that it cannot be told apart.
+ * <p>
+ * A file that does not exist yet is looked up through its nearest existing ancestor directory, assuming that the file
+ * is created on the file system of that directory, which holds unless a file system is mounted in between first.
  */
 public enum FileStores {
     ;
@@ -41,12 +44,12 @@ public enum FileStores {
     public static final String HUGETLBFS = "hugetlbfs";
 
     /**
-     * Returns the type of the file system of the given file or directory. A file that does not exist yet is looked up
-     * through its directory.
+     * Returns the type of the file system of the given file or directory, of its nearest existing ancestor if it does
+     * not exist yet.
      *
-     * @param file a file or directory, or a file not created yet in an existing directory
+     * @param file a file or directory, which may not exist yet
      * @return the file system type, for instance {@code ext4}, {@code apfs} or {@code nfs4}
-     * @throws UncheckedIOException if neither the file nor its directory exists, with a
+     * @throws UncheckedIOException if no ancestor exists, for instance on a missing Windows drive, with a
      *                              {@link NoSuchFileException} as cause, or the file system cannot be determined
      */
     public static String type(final File file) {
@@ -55,11 +58,11 @@ public enum FileStores {
 
     /**
      * Returns the size of the huge pages of the file system of the given file or directory if it is {@code hugetlbfs},
-     * and 0 otherwise. A file that does not exist yet is looked up through its directory.
+     * and 0 otherwise, of its nearest existing ancestor if it does not exist yet.
      *
-     * @param file a file or directory, or a file not created yet in an existing directory
+     * @param file a file or directory, which may not exist yet
      * @return the huge page size in bytes, for instance 2097152, or 0 if the file system is not {@code hugetlbfs}
-     * @throws UncheckedIOException if neither the file nor its directory exists, with a
+     * @throws UncheckedIOException if no ancestor exists, for instance on a missing Windows drive, with a
      *                              {@link NoSuchFileException} as cause, or the file system cannot be determined
      */
     public static long hugePageSize(final File file) {
@@ -80,17 +83,16 @@ public enum FileStores {
         }
     }
 
-    /** Returns the file if it exists, else its directory if that exists */
+    /** Returns the file if it exists, else its nearest existing ancestor */
     private static File existing(final File file) throws NoSuchFileException {
         final File absolute = file.getAbsoluteFile();
-        if (absolute.exists()) {
-            return absolute;
+        //NOTE: the parent of a missing root, a Windows drive, is null
+        for (File ancestor = absolute; ancestor != null; ancestor = ancestor.getParentFile()) {
+            if (ancestor.exists()) {
+                return ancestor;
+            }
         }
-        final File directory = absolute.getParentFile();//null for a missing root, a Windows drive
-        if (directory != null && directory.exists()) {
-            return directory;
-        }
-        throw new NoSuchFileException(absolute.getPath(), null, "neither the file nor its directory exists");
+        throw new NoSuchFileException(absolute.getPath(), null, "no ancestor of the file exists");
     }
 
     /**
