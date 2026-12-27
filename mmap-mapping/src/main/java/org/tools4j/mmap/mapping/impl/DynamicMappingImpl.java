@@ -253,10 +253,10 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         }
     }
 
-    /** Maps the region, or reuses it if deferred while touched ahead */
+    /** Maps the region, or reuses it if left while touched ahead and still mapped */
     private long map(final long regionPosition, final MappingMode mode) {
-        final long deferred = touchAheadCell != null ? touchAheadCell.deferredAddress(regionPosition) : NULL_ADDRESS;
-        final long addr = deferred != NULL_ADDRESS ? deferred : regionMapper.map(regionPosition, mode);
+        final long reused = touchAheadCell != null ? touchAheadCell.reuse(regionPosition) : NULL_ADDRESS;
+        final long addr = reused != NULL_ADDRESS ? reused : regionMapper.map(regionPosition, mode);
         if (addr > NULL_ADDRESS) {
             mappedRegionPosition = regionPosition;
             mappedRegionAddress = addr;

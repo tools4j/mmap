@@ -39,46 +39,50 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
  * and is unmapped by the mapping at a later region change, or on close, which waits for the release. One mapping
  * per cell.
  * <p>
- * The toucher holds the region by setting {@link #HELD} in the address with an atomic or, and releases it with a CAS
- * clearing the bit, which fails if the mapping exchanged the address meanwhile; it then counts the release instead,
- * a count rather than the released address, which would be ambiguous after the mapping moved back to the region. The
- * mapping numbers the regions it leaves while held, and unmaps such a deferred region once the count reaches its
- * number. One deferred region at a time suffices: the toucher holds one region at a time, and counts the release of
- * a deferred region before it holds the next one, which the mapping sees with the {@code HELD} bit it exchanges. The
- * mapping moving back to the deferred region reuses it, so that it is never mapped twice.
+ * Two words hold a region address each, with two flag bits in its page offset: {@link #LEFT}, set and cleared by the
+ * mapping, for a region it left that is still mapped, and {@link #HELD}, set and cleared by the toucher. A word
+ * without flags is live, the mapping's region; at most one word is live, except while the mapping moves back to the
+ * region it left, and at most one is held, as the toucher holds one region at a time. So a word is always free for
+ * the next region once left regions not held are unmapped. The toucher holds only a live word, by a CAS from the
+ * address it read, and the mapping leaves a region by a CAS to zero, or marks it left if held.
  * <p>
- * Address, position and release count are on 128-byte pairs of their own: the toucher writes the address once per
- * round with something to touch, and the count rarely, the mapping writes the position once per page, and the address
- * once per region.
+ * The words share a 128-byte pair, written by both threads once per region or touching round, the position is on a
+ * pair of its own, written by the mapping once per page.
  */
 @Unsafe
 public final class TouchAheadCell {
-    /** The bit of the address set while the toucher holds the region, never set in an address */
-    private static final long HELD = Long.MIN_VALUE;
+    /** The bit of a word set while the mapping left the region, never set in an address */
+    private static final long LEFT = 1;
+    /** The bit of a word set while the toucher holds the region, never set in an address */
+    private static final long HELD = 2;
+    private static final long FLAGS = LEFT | HELD;
     private static final int PAGE_SHIFT = Integer.numberOfTrailingZeros(Pages.PAGE_SIZE);
-    private static final int ADDRESS_OFFSET = PADDING_LENGTH;
+    private static final int WORDS = 2;
+    private static final int WORD_OFFSET = PADDING_LENGTH;
     private static final int POSITION_OFFSET = 2 * PADDING_LENGTH;
-    private static final int RELEASES_OFFSET = 3 * PADDING_LENGTH;
-    private static final int LENGTH = 5 * PADDING_LENGTH;
+    private static final int LENGTH = 4 * PADDING_LENGTH;
 
     //NOTE: allocated once on creation, padded on both sides
     private final MutableMemoryBuffer cells = MemoryBuffers.allocateDirect(LENGTH, PADDING_LENGTH);
     //NOTE: mapping thread only from here
+    /** The region positions of the words, for unmapping left regions; allocated once on creation */
+    private final long[] regionPositions = new long[WORDS];
     /** The page of the position published last */
     private long publishedPage = -1;
-    /** The number of regions left while held so far, the last one's the number of the deferred region */
-    private long deferrals;
-    /** The number of the deferred region, zero if there is none */
-    private long deferral;
-    private long deferredPosition;
-    private long deferredAddress;
-    /** Whether the deferred region is the mapping's region again, so that its release only ends the deferral */
-    private boolean deferredReused;
+    /** The live word of the mapping's region, -1 if none */
+    private int live = -1;
+    //NOTE: toucher thread only
+    /** The offset of the word held */
+    private int heldOffset;
 
     TouchAheadCell() {
         cells.putLong(POSITION_OFFSET, NULL_POSITION);
-        cells.putLong(RELEASES_OFFSET, 0);
-        cells.putLongRelease(ADDRESS_OFFSET, NULL_ADDRESS);
+        cells.putLong(wordOffset(0), NULL_ADDRESS);
+        cells.putLongRelease(wordOffset(1), NULL_ADDRESS);
+    }
+
+    private static int wordOffset(final int word) {
+        return WORD_OFFSET + word * Long.BYTES;
     }
 
     /**
@@ -95,24 +99,32 @@ public final class TouchAheadCell {
     }
 
     /**
-     * Returns the address of the region if it is deferred, so that the mapping moving back to it reuses it rather than
-     * mapping it again.
+     * Reuses the region the mapping left if it is still mapped, so that the mapping moving back to it doesn't map it
+     * again; the mapping then moves to it with {@link #regionChanged(long, long, long, long, long, RegionMapper)
+     * regionChanged(..)}.
      *
      * @param regionPosition the position of the region
-     * @return the address of the deferred region at the position, or {@code NULL_ADDRESS} if not deferred
+     * @return the address of the region left at the position, or {@code NULL_ADDRESS} if none
      */
-    public long deferredAddress(final long regionPosition) {
-        return deferral != 0 && deferredPosition == regionPosition ? deferredAddress : NULL_ADDRESS;
+    public long reuse(final long regionPosition) {
+        for (int word = 0; word < WORDS; word++) {
+            final int offset = wordOffset(word);
+            //NOTE: LEFT and the address are the mapping's own writes, HELD is masked
+            final long value = cells.getLongOpaque(offset);
+            if ((value & LEFT) != 0 && regionPositions[word] == regionPosition) {
+                return cells.getAndBitwiseAndLong(offset, ~LEFT) & ~FLAGS;
+            }
+        }
+        return NULL_ADDRESS;
     }
 
     /**
-     * Publishes the region and position after moving to another region, and leaves the old region: unmaps it unless
-     * held, deferring it then; unmaps a deferred region released meanwhile.
+     * Publishes the region and position after moving to another region, mapped or {@linkplain #reuse(long) reused},
+     * and leaves the old region: unmaps it unless held, marking it left then; unmaps left regions released meanwhile.
      *
      * @param position          the mapping's position
      * @param regionPosition    the position of the region moved to
-     * @param regionAddress     the address of the region moved to, mapped or the {@linkplain #deferredAddress(long)
-     *                          deferred one}
+     * @param regionAddress     the address of the region moved to
      * @param oldRegionPosition the position of the region left, or {@code NULL_POSITION} if none
      * @param oldRegionAddress  the address of the region left, or {@code NULL_ADDRESS} if none
      * @param regionMapper      the region mapper to unmap through
@@ -120,14 +132,16 @@ public final class TouchAheadCell {
     public void regionChanged(final long position, final long regionPosition, final long regionAddress,
                               final long oldRegionPosition, final long oldRegionAddress,
                               final RegionMapper regionMapper) {
+        assert (regionAddress & FLAGS) == 0 : "region address must be page aligned";
         publishedPage = position >>> PAGE_SHIFT;
         cells.putLongOpaque(POSITION_OFFSET, position);
-        //NOTE: before leaving, as a release processed by leave must not unmap the region reused
-        if (deferral != 0 && deferredPosition == regionPosition) {
-            assert deferredAddress == regionAddress : "deferred region must be reused";
-            deferredReused = true;
+        leave(oldRegionPosition, oldRegionAddress, regionMapper);
+        unmapReleased(regionMapper);
+        live = reusedOrFreeWord(regionAddress);
+        if (cells.getLongOpaque(wordOffset(live)) == NULL_ADDRESS) {
+            regionPositions[live] = regionPosition;
+            cells.putLongRelease(wordOffset(live), regionAddress);
         }
-        leave(cells.getAndSetLong(ADDRESS_OFFSET, regionAddress), oldRegionPosition, oldRegionAddress, regionMapper);
     }
 
     /**
@@ -139,49 +153,73 @@ public final class TouchAheadCell {
      */
     public void close(final long regionPosition, final long regionAddress, final RegionMapper regionMapper) {
         cells.putLongOpaque(POSITION_OFFSET, NULL_POSITION);
-        leave(cells.getAndSetLong(ADDRESS_OFFSET, NULL_ADDRESS), regionPosition, regionAddress, regionMapper);
+        leave(regionPosition, regionAddress, regionMapper);
         //NOTE: the toucher releases after touching at most a chunk
-        while (deferral != 0) {
+        while (unmapReleased(regionMapper)) {
             Thread.onSpinWait();
-            unmapIfReleased(regionMapper);
         }
     }
 
-    /** Leaves the region whose address was exchanged, the HELD bit included */
-    private void leave(final long exchanged, final long regionPosition, final long regionAddress,
-                       final RegionMapper regionMapper) {
-        unmapIfReleased(regionMapper);
-        if (deferral != 0 && deferredReused && deferredPosition == regionPosition) {
-            //NOTE: still held from before it was deferred, unmapped once released
-            assert (exchanged & HELD) == 0 : "deferred region held again before released";
-            deferredReused = false;
-        } else if ((exchanged & HELD) != 0) {
-            assert deferral == 0 : "deferred region not released before holding the next one";
-            deferral = ++deferrals;
-            deferredPosition = regionPosition;
-            deferredAddress = regionAddress;
-            deferredReused = false;
-        } else if (regionPosition != NULL_POSITION) {
-            regionMapper.unmap(regionPosition, regionAddress);
-        }
-    }
-
-    /** Ends the deferral if the deferred region was released, unmapping it unless reused */
-    private void unmapIfReleased(final RegionMapper regionMapper) {
-        if (deferral == 0 || cells.getLongAcquire(RELEASES_OFFSET) < deferral) {
+    /** Leaves the live region: unmaps it unless held, marking it left then */
+    private void leave(final long regionPosition, final long regionAddress, final RegionMapper regionMapper) {
+        if (live < 0) {
             return;
         }
-        deferral = 0;
-        if (!deferredReused && deferredPosition != NULL_POSITION) {
-            regionMapper.unmap(deferredPosition, deferredAddress);
+        final int offset = wordOffset(live);
+        live = -1;
+        if (cells.compareAndSetLong(offset, regionAddress, NULL_ADDRESS)) {
+            regionMapper.unmap(regionPosition, regionAddress);
+        } else {
+            final long left = cells.getAndBitwiseOrLong(offset, LEFT);
+            assert (left & ~FLAGS) == regionAddress : "live word must hold the region left";
         }
+    }
+
+    /** Unmaps the left regions released, returning true if one is still held */
+    private boolean unmapReleased(final RegionMapper regionMapper) {
+        boolean held = false;
+        for (int word = 0; word < WORDS; word++) {
+            final int offset = wordOffset(word);
+            final long value = cells.getLongAcquire(offset);
+            if ((value & FLAGS) == LEFT) {
+                //NOTE: the toucher never changes a left word it doesn't hold
+                cells.putLongRelease(offset, NULL_ADDRESS);
+                regionMapper.unmap(regionPositions[word], value & ~FLAGS);
+            } else if ((value & HELD) != 0) {
+                held = true;
+            }
+        }
+        return held;
+    }
+
+    /** The live word of the region reused, else a free one */
+    private int reusedOrFreeWord(final long regionAddress) {
+        int free = -1;
+        for (int word = 0; word < WORDS; word++) {
+            //NOTE: LEFT and the address are the mapping's own writes, HELD is masked
+            final long value = cells.getLongOpaque(wordOffset(word));
+            if ((value & ~HELD) == regionAddress) {
+                return word;
+            }
+            if (value == NULL_ADDRESS && free < 0) {
+                free = word;
+            }
+        }
+        assert free >= 0 : "a word must be free, as the toucher holds one region at a time";
+        return free;
     }
 
     //NOTE: toucher thread only from here
 
-    /** The region address, read before {@link #position()}, {@code NULL_ADDRESS} if the mapping has no region */
+    /** The live region's address, read before {@link #position()}, {@code NULL_ADDRESS} if there is none */
     long regionAddress() {
-        return cells.getLongAcquire(ADDRESS_OFFSET);
+        for (int word = 0; word < WORDS; word++) {
+            final long value = cells.getLongAcquire(wordOffset(word));
+            if ((value & FLAGS) == 0 && value != NULL_ADDRESS) {
+                return value;
+            }
+        }
+        return NULL_ADDRESS;
     }
 
     /** The position, in the region of {@link #regionAddress()} or a later one */
@@ -190,25 +228,24 @@ public final class TouchAheadCell {
     }
 
     /**
-     * Holds the region, returning true if it is the mapping's region still, false after releasing the region found
-     * otherwise.
+     * Holds the region if it is still live.
      *
      * @param regionAddress the region address read before
-     * @return true if held, to be {@linkplain #release(long) released}
+     * @return true if held, to be {@linkplain #release() released}
      */
     boolean hold(final long regionAddress) {
-        final long held = cells.getAndBitwiseOrLong(ADDRESS_OFFSET, HELD);
-        if (held == regionAddress) {
-            return true;
+        for (int word = 0; word < WORDS; word++) {
+            final int offset = wordOffset(word);
+            if (cells.compareAndSetLong(offset, regionAddress, regionAddress | HELD)) {
+                heldOffset = offset;
+                return true;
+            }
         }
-        release(held);
         return false;
     }
 
-    /** Releases the held region, counting the release if the mapping left it meanwhile */
-    void release(final long regionAddress) {
-        if (!cells.compareAndSetLong(ADDRESS_OFFSET, regionAddress | HELD, regionAddress)) {
-            cells.putLongRelease(RELEASES_OFFSET, cells.getLong(RELEASES_OFFSET) + 1);
-        }
+    /** Releases the region held */
+    void release() {
+        cells.getAndBitwiseAndLong(heldOffset, ~HELD);
     }
 }

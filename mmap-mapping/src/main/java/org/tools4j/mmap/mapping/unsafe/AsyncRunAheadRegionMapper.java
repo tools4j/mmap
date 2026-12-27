@@ -527,7 +527,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             try {
                 touchPages(start, end - start);
             } finally {
-                cell.release(address);
+                cell.release();
             }
             touchedEnd = end;
             return 1;
