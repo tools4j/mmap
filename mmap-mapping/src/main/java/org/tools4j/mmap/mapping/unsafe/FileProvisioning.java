@@ -29,7 +29,7 @@ import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.api.PreAccessHook;
-import org.tools4j.mmap.mapping.config.ZeroFillMode;
+import org.tools4j.mmap.mapping.config.ZeroFillMethod;
 
 import java.io.File;
 
@@ -43,7 +43,7 @@ final class FileProvisioning {
     private final Describable owner;
     private final FileInitialiser fileInitialiser;
     private final long minFileSize;
-    private final ZeroFillMode zeroFillMode;
+    private final ZeroFillMethod zeroFillMethod;
     private final ErrorListener errorListener;
 
     /**
@@ -53,19 +53,19 @@ final class FileProvisioning {
      * @param fileInitialiser the initialiser providing the hook invoked when the file is opened or extended
      * @param minFileSize     the min size to set for a writable file and to expect for a read-only file, or zero for
      *                        none
-     * @param zeroFillMode    how new space is filled if the initialiser is {@link FileInitialiser#ZERO}
+     * @param zeroFillMethod    how new space is filled if the initialiser is {@link FileInitialiser#ZERO}
      * @param errorListener   the listener warned when new space is filled with zeros, not allocated natively as the
-     *                        zero fill mode asks for
+     *                        zero fill method asks for
      */
     FileProvisioning(final Describable owner,
                      final FileInitialiser fileInitialiser,
                      final long minFileSize,
-                     final ZeroFillMode zeroFillMode,
+                     final ZeroFillMethod zeroFillMethod,
                      final ErrorListener errorListener) {
         this.owner = requireNonNull(owner);
         this.fileInitialiser = requireNonNull(fileInitialiser);
         this.minFileSize = minFileSize;
-        this.zeroFillMode = requireNonNull(zeroFillMode);
+        this.zeroFillMethod = requireNonNull(zeroFillMethod);
         this.errorListener = requireNonNull(errorListener);
     }
 
@@ -91,7 +91,7 @@ final class FileProvisioning {
         }
         if (hugePageSize == 0) {
             final ZeroFillAllocator zeroFillAllocator = new ZeroFillAllocator(owner, accessMode, file, fileInitialiser,
-                    zeroFillMode, errorListener);
+                    zeroFillMethod, errorListener);
             return new InitialisingFileProvisioner(file, minFileSize, hook, zeroFillAllocator);
         }
         if (fileInitialiser == FileInitialiser.MINUS_ONE) {
@@ -99,12 +99,12 @@ final class FileProvisioning {
                     "does not support: " + file);
         }
         final boolean zeroFill = fileInitialiser == FileInitialiser.ZERO;
-        if (zeroFill && zeroFillMode == ZeroFillMode.WRITE) {
-            throw new IllegalArgumentException("Zero fill mode WRITE writes zeros to the file, which hugetlbfs " +
+        if (zeroFill && zeroFillMethod == ZeroFillMethod.WRITE) {
+            throw new IllegalArgumentException("Zero fill method WRITE writes zeros to the file, which hugetlbfs " +
                     "does not support, and its kernel zeroes new pages itself; set " + ZERO_FILL_PROPERTY +
                     " to AUTO or FALLOCATE: " + file);
         }
         return new HugePageFileProvisioner(file, minFileSize, hugePageSize, hook, zeroFill,
-                zeroFillMode == ZeroFillMode.FALLOCATE);
+                zeroFillMethod == ZeroFillMethod.FALLOCATE);
     }
 }

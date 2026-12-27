@@ -56,7 +56,7 @@ final class HugePageFileProvisioner implements FileProvisioner {
      * @param hugePageSize        the huge page size of hugetlbfs
      * @param hook                the hook of the initialiser, invoked unless zero filling
      * @param zeroFill            true if the initialiser is zero filling, allocating natively where possible
-     * @param withoutNativeAccess true to allocate natively also without native access, as zero fill mode FALLOCATE
+     * @param withoutNativeAccess true to allocate natively also without native access, as zero fill method FALLOCATE
      * @throws IllegalArgumentException if the min file size is not a multiple of the huge page size
      */
     HugePageFileProvisioner(final File file,

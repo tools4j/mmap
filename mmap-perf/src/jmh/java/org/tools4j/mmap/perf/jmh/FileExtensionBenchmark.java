@@ -74,19 +74,19 @@ public class FileExtensionBenchmark {
 
     /** How new file space is initialised. */
     public enum Fill {
-        /** {@code ZERO} allocating with {@code fallocate}, zero fill mode {@code FALLOCATE} */
+        /** {@code ZERO} allocating with {@code fallocate}, zero fill method {@code FALLOCATE} */
         ZERO_FALLOCATE(FileInitialiser.ZERO, "FALLOCATE"),
-        /** {@code ZERO} writing zeros, zero fill mode {@code WRITE} */
+        /** {@code ZERO} writing zeros, zero fill method {@code WRITE} */
         ZERO_WRITE(FileInitialiser.ZERO, "WRITE"),
         /** {@code LAZY}, sparse space, for reference */
         LAZY(FileInitialiser.LAZY, "WRITE");
 
         final FileInitialiser initialiser;
-        final String zeroFillMode;
+        final String zeroFillMethod;
 
-        Fill(final FileInitialiser initialiser, final String zeroFillMode) {
+        Fill(final FileInitialiser initialiser, final String zeroFillMethod) {
             this.initialiser = initialiser;
-            this.zeroFillMode = zeroFillMode;
+            this.zeroFillMethod = zeroFillMethod;
         }
     }
 
@@ -100,7 +100,7 @@ public class FileExtensionBenchmark {
 
     @Setup(Level.Iteration)
     public void createFile() throws IOException {
-        System.setProperty(MappingConfigurations.ZERO_FILL_PROPERTY, fill.zeroFillMode);
+        System.setProperty(MappingConfigurations.ZERO_FILL_PROPERTY, fill.zeroFillMethod);
         file = Files.createTempFile("file-extension", ".map").toFile();
         fileMapper = new ExpandableSizeFileMapper(file, REGION_SIZE, (long) REGION_SIZE * BATCH, REGION_SIZE, 0,
                 fill.initialiser);

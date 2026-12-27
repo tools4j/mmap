@@ -34,7 +34,7 @@ import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.core.internal.PageAdviceResult;
-import org.tools4j.mmap.mapping.config.PreTouchMode;
+import org.tools4j.mmap.mapping.config.PreTouchMethod;
 
 import java.io.File;
 import java.io.IOException;
@@ -107,9 +107,9 @@ class PreToucherTest {
     }
 
     @ParameterizedTest(name = "preTouch={0}")
-    @EnumSource(PreTouchMode.class)
-    void preTouchOfFileMappingsLeavesDataUnchanged(final PreTouchMode preTouchMode) throws IOException {
-        final File fileName = tempDir.resolve(preTouchMode + ".map").toFile();
+    @EnumSource(PreTouchMethod.class)
+    void preTouchOfFileMappingsLeavesDataUnchanged(final PreTouchMethod preTouchMethod) throws IOException {
+        final File fileName = tempDir.resolve(preTouchMethod + ".map").toFile();
         try (final RandomAccessFile file = new RandomAccessFile(fileName, "rw")) {
             file.setLength(LENGTH);
             final long writable = FileChannels.map(file.getChannel(), MapMode.READ_WRITE, 0, LENGTH);
@@ -120,9 +120,9 @@ class PreToucherTest {
                 for (int offset = 0; offset < LENGTH; offset += PAGE_SIZE) {
                     mapping.putLong(offset, offset + 1);
                 }
-                new PreToucher(OWNER, FILE, true, preTouchMode, ErrorListener.NO_OP).preTouch(0, LENGTH, writable);
+                new PreToucher(OWNER, FILE, true, preTouchMethod, ErrorListener.NO_OP).preTouch(0, LENGTH, writable);
                 //touching a read-only mapping would crash the JVM
-                new PreToucher(OWNER, FILE, false, preTouchMode, ErrorListener.NO_OP).preTouch(0, LENGTH, readOnly);
+                new PreToucher(OWNER, FILE, false, preTouchMethod, ErrorListener.NO_OP).preTouch(0, LENGTH, readOnly);
                 mapping.wrap(readOnly, LENGTH);
                 for (int offset = 0; offset < LENGTH; offset += PAGE_SIZE) {
                     assertEquals(offset + 1, mapping.getLong(offset), "offset=" + offset);
@@ -135,17 +135,17 @@ class PreToucherTest {
     }
 
     @Test
-    void preTouchModesWarnAboutNotUsingMadviseAsDocumented() {
+    void preTouchMethodsWarnAboutNotUsingMadviseAsDocumented() {
         for (final PageAdviceResult population : PageAdviceResult.values()) {
-            assertFalse(PreToucher.warns(PreTouchMode.TOUCH, population), "TOUCH, " + population);
+            assertFalse(PreToucher.warns(PreTouchMethod.TOUCH, population), "TOUCH, " + population);
             assertEquals(population == PageAdviceResult.NATIVE_ACCESS_DISABLED,
-                    PreToucher.warns(PreTouchMode.AUTO, population), "AUTO, " + population);
-            assertEquals(population.unsupported(), PreToucher.warns(PreTouchMode.MADVISE, population),
+                    PreToucher.warns(PreTouchMethod.AUTO, population), "AUTO, " + population);
+            assertEquals(population.unsupported(), PreToucher.warns(PreTouchMethod.MADVISE, population),
                     "MADVISE, " + population);
         }
     }
 
     private static PreToucher touchingPreToucher() {
-        return new PreToucher(OWNER, FILE, true, PreTouchMode.TOUCH, ErrorListener.NO_OP);
+        return new PreToucher(OWNER, FILE, true, PreTouchMethod.TOUCH, ErrorListener.NO_OP);
     }
 }

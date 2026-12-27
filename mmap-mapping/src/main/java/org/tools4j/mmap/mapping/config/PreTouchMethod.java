@@ -30,12 +30,12 @@ package org.tools4j.mmap.mapping.config;
  * writes and therefore works for writable mappings only. {@code madvise} needs 64-bit Linux 5.14 or later, Java 22 or
  * later, and native access, enabled with {@code --enable-native-access=ALL-UNNAMED}; writable pages are touched where
  * it cannot be used, read-only ones left alone. Selected by the system property
- * {@value MappingConfigurations#PRE_TOUCH_PROPERTY}, see {@link MappingConfigurations#defaultPreTouchMode()}.
+ * {@value MappingConfigurations#PRE_TOUCH_PROPERTY}, see {@link MappingConfigurations#defaultPreTouchMethod()}.
  * <p>
  * Pre-touching happens only on the thread mapping ahead, that is, with a mapping strategy that maps ahead
  * asynchronously. Warnings go to the error listener once per JVM.
  */
-public enum PreTouchMode {
+public enum PreTouchMethod {
     /**
      * Populates through {@code madvise} if possible with native access enabled, and touches otherwise, warning only
      * if native access is not enabled on Java 22 or later; the default.

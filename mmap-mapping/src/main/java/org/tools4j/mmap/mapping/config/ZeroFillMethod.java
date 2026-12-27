@@ -30,11 +30,12 @@ import org.tools4j.mmap.mapping.api.FileInitialiser;
  * with {@code fallocate}, so that it reads as zero without writing, or by writing zeros. Native allocation needs
  * 64-bit Linux, Java 22 or later, a file system supporting {@code fallocate}, and native access, enabled with
  * {@code --enable-native-access=ALL-UNNAMED}; zeros are written where it cannot be used. Selected by the system
- * property {@value MappingConfigurations#ZERO_FILL_PROPERTY}, see {@link MappingConfigurations#defaultZeroFillMode()}.
+ * property {@value MappingConfigurations#ZERO_FILL_PROPERTY}, see
+ * {@link MappingConfigurations#defaultZeroFillMethod()}.
  * <p>
  * Warnings go to the error listener once per JVM, the one about the file system once per file.
  */
-public enum ZeroFillMode {
+public enum ZeroFillMethod {
     /**
      * Allocates natively if possible with native access enabled, and writes zeros otherwise, warning only if native
      * access is not enabled on Java 22 or later; the default.

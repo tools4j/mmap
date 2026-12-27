@@ -36,7 +36,7 @@ import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
-import org.tools4j.mmap.mapping.config.PreTouchMode;
+import org.tools4j.mmap.mapping.config.PreTouchMethod;
 import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.mapping.impl.RecurringRunner;
 import org.tools4j.mmap.mapping.impl.RecurringRunner.StoppableRecurring;
@@ -395,7 +395,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
 
     /**
      * Touches the pages ahead of the requester's position on the runtime thread, in the requester's own mapping of its
-     * current region, not beyond the mapping: populating them through {@code madvise} as the {@link PreTouchMode} and
+     * current region, not beyond the mapping: populating them through {@code madvise} as the {@link PreTouchMethod} and
      * platform allow, else touching them. Adaptively, from the page after the position's again after a new region or a
      * move back, and from the position's page after a sync of the file, which write-protects pages; the distance is
      * the requester's {@linkplain ProgressRate rate} times the lead time, between the min and max distance. For whole
@@ -421,7 +421,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         private final int regionMask;
         private final int mappingSize;
         private final boolean writable;
-        private final PreTouchMode preTouchMode;
+        private final PreTouchMethod preTouchMethod;
         private final Describable source;
         private final File file;
         private final ErrorListener errorListener;
@@ -438,7 +438,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
 
         private AheadToucher(final boolean adaptive, final int maxDistance, final long leadNanos, final int chunk,
                              final RegionMetrics regionMetrics, final boolean writable,
-                             final PreTouchMode preTouchMode, final Describable source, final File file,
+                             final PreTouchMethod preTouchMethod, final Describable source, final File file,
                              final ErrorListener errorListener) {
             this.adaptive = adaptive;
             this.mappingSize = regionMetrics.mappingSize();
@@ -448,11 +448,11 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             this.chunk = chunk == 0 ? 0 : pages(chunk, mappingSize);
             this.regionMask = regionMetrics.regionSize() - 1;
             this.writable = writable;
-            this.preTouchMode = requireNonNull(preTouchMode);
+            this.preTouchMethod = requireNonNull(preTouchMethod);
             this.source = requireNonNull(source);
             this.file = requireNonNull(file);
             this.errorListener = requireNonNull(errorListener);
-            this.populates = preTouchMode != PreTouchMode.TOUCH;
+            this.populates = preTouchMethod != PreTouchMethod.TOUCH;
             this.distance = minDistance;
             this.maxDistanceUsed = minDistance;
         }
@@ -474,7 +474,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             return new AheadToucher(adaptive, MappingConfigurations.defaultTouchAheadMax(),
                     MappingConfigurations.defaultTouchAheadLeadMicros() * 1000L,
                     MappingConfigurations.defaultTouchAheadChunk(), regionMetrics, writable,
-                    MappingConfigurations.defaultPreTouchMode(), source, file, errorListener);
+                    MappingConfigurations.defaultPreTouchMethod(), source, file, errorListener);
         }
 
         /** The distance in whole pages, at least one page, at most the mapping size */
@@ -535,7 +535,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
 
         /** Populates the pages, or touches them once {@code madvise} cannot be used */
         private void touchPages(final long address, final long length) {
-            if (populates && PreToucher.populatedOrFailed(address, length, writable, preTouchMode, source, file,
+            if (populates && PreToucher.populatedOrFailed(address, length, writable, preTouchMethod, source, file,
                     errorListener)) {
                 return;
             }

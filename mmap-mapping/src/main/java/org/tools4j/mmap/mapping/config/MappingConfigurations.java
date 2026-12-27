@@ -274,18 +274,18 @@ public enum MappingConfigurations {
     public static final String FILE_INITIALISER_DEFAULT = StandardFileInitialiser.LAZY.name();
     /**
      * Name of the system property selecting how the file initialiser {@link FileInitialiser#ZERO} fills new file
-     * space, with the name of a {@link ZeroFillMode}: {@code AUTO}, {@code FALLOCATE} or {@code WRITE}.
+     * space, with the name of a {@link ZeroFillMethod}: {@code AUTO}, {@code FALLOCATE} or {@code WRITE}.
      */
     public static final String ZERO_FILL_PROPERTY = "mmap.mapping.zeroFill";
-    /** The default zero fill mode, used if the zero fill property is not set. */
-    public static final ZeroFillMode ZERO_FILL_DEFAULT = ZeroFillMode.AUTO;
+    /** The default zero fill method, used if the zero fill property is not set. */
+    public static final ZeroFillMethod ZERO_FILL_DEFAULT = ZeroFillMethod.AUTO;
     /**
      * Name of the system property selecting how mapping ahead pre-touches the pages of a region, with the name of a
-     * {@link PreTouchMode}: {@code AUTO}, {@code MADVISE} or {@code TOUCH}.
+     * {@link PreTouchMethod}: {@code AUTO}, {@code MADVISE} or {@code TOUCH}.
      */
     public static final String PRE_TOUCH_PROPERTY = "mmap.mapping.preTouch";
-    /** The default pre-touch mode, used if the pre-touch property is not set. */
-    public static final PreTouchMode PRE_TOUCH_DEFAULT = PreTouchMode.AUTO;
+    /** The default pre-touch method, used if the pre-touch property is not set. */
+    public static final PreTouchMethod PRE_TOUCH_DEFAULT = PreTouchMethod.AUTO;
     /**
      * Name of the system property selecting how mapping ahead touches pages, with the name of a
      * {@link TouchAheadMode}: {@code AUTO}, {@code ADAPTIVE}, {@code REGION} or {@code OFF}.
@@ -415,23 +415,23 @@ public enum MappingConfigurations {
      * Returns how the file initialiser {@link FileInitialiser#ZERO} fills new file space, read when a file mapper is
      * created.
      *
-     * @return the zero fill mode named by system property {@value #ZERO_FILL_PROPERTY} if set, and
+     * @return the zero fill method named by system property {@value #ZERO_FILL_PROPERTY} if set, and
      *         {@link #ZERO_FILL_DEFAULT} otherwise
-     * @throws IllegalArgumentException if the system property value is not a {@link ZeroFillMode} constant name
+     * @throws IllegalArgumentException if the system property value is not a {@link ZeroFillMethod} constant name
      */
-    public static ZeroFillMode defaultZeroFillMode() {
-        return enumProperty(ZERO_FILL_PROPERTY, ZeroFillMode.class, ZERO_FILL_DEFAULT);
+    public static ZeroFillMethod defaultZeroFillMethod() {
+        return enumProperty(ZERO_FILL_PROPERTY, ZeroFillMethod.class, ZERO_FILL_DEFAULT);
     }
 
     /**
      * Returns how mapping ahead pre-touches the pages of a region, read when a file mapper is created.
      *
-     * @return the pre-touch mode named by system property {@value #PRE_TOUCH_PROPERTY} if set, and
+     * @return the pre-touch method named by system property {@value #PRE_TOUCH_PROPERTY} if set, and
      *         {@link #PRE_TOUCH_DEFAULT} otherwise
-     * @throws IllegalArgumentException if the system property value is not a {@link PreTouchMode} constant name
+     * @throws IllegalArgumentException if the system property value is not a {@link PreTouchMethod} constant name
      */
-    public static PreTouchMode defaultPreTouchMode() {
-        return enumProperty(PRE_TOUCH_PROPERTY, PreTouchMode.class, PRE_TOUCH_DEFAULT);
+    public static PreTouchMethod defaultPreTouchMethod() {
+        return enumProperty(PRE_TOUCH_PROPERTY, PreTouchMethod.class, PRE_TOUCH_DEFAULT);
     }
 
     /**
