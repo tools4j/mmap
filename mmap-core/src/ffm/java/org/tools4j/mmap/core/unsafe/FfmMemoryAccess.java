@@ -57,12 +57,12 @@ import static java.lang.foreign.ValueLayout.JAVA_SHORT_UNALIGNED;
  * Byte buffers are accessed through their fields, the address of a direct one and the array of a heap one, if
  * {@code java.nio} is open to this class ({@code --add-opens java.base/java.nio=ALL-UNNAMED}); otherwise through a
  * segment created per call, allocating unless the JIT compiler eliminates it, which it doesn't reliably do, warning
- * once through the default error listener when this class is initialised, i.e. when the first buffer is created, so
- * that a missing flag shows at startup. A heap byte buffer over a segment of an array other than
- * a {@code byte[]} has no array and is always represented by its segment.
+ * once through the default error listener when this class is initialised, i.e. when the first buffer is created or
+ * memory is otherwise accessed first, so that a missing flag shows at startup. A heap byte buffer over a segment of an
+ * array other than a {@code byte[]} has no array and is always represented by its segment.
  */
 @Unsafe
-public enum FfmMemoryAccess implements MemoryAccess, Describable {
+enum FfmMemoryAccess implements MemoryAccess, Describable {
     /** The only instance. */
     INSTANCE;
 

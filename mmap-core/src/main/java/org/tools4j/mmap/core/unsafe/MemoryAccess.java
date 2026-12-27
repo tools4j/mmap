@@ -27,7 +27,7 @@ import java.nio.ByteBuffer;
 
 /**
  * Raw memory access to direct and heap memory behind the memory buffers, one implementation per access mechanism,
- * chosen once per JVM.
+ * chosen once per JVM; the one in use is {@link SystemMemoryAccess#instance()}.
  * <p>
  * Direct memory is addressed by its address, heap memory by a base and an offset as returned by
  * {@link #heapBase(byte[])} and {@link #heapOffset(byte[], int)}, or their {@code long[]} and {@code ByteBuffer}

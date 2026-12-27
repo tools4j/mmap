@@ -38,7 +38,6 @@ import org.openjdk.jmh.annotations.Warmup;
 import org.tools4j.mmap.core.buffer.MemoryAccessMode;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
-import org.tools4j.mmap.core.buffer.impl.MemoryBufferImpl;
 import org.tools4j.mmap.core.config.CoreConfigurations;
 
 import java.util.concurrent.TimeUnit;
@@ -77,8 +76,8 @@ public class BufferAccessBenchmark {
 
         /** Checks that the buffers access memory as selected, i.e. that no buffer was created before selecting it */
         void check() {
-            if (!MemoryBufferImpl.memoryAccessMode().name().equals(name())) {
-                throw new IllegalStateException("Memory access mode " + MemoryBufferImpl.memoryAccessMode() +
+            if (!MemoryAccessMode.inUse().name().equals(name())) {
+                throw new IllegalStateException("Memory access mode " + MemoryAccessMode.inUse() +
                         " instead of " + this);
             }
         }

@@ -43,7 +43,7 @@ import static org.tools4j.mmap.core.unsafe.UnsafeAccess.UNSAFE;
  */
 @SuppressWarnings("RedundantCast")
 @Unsafe
-public enum UnsafeMemoryAccess implements MemoryAccess {
+enum UnsafeMemoryAccess implements MemoryAccess {
     /** The only instance. */
     INSTANCE;
 
