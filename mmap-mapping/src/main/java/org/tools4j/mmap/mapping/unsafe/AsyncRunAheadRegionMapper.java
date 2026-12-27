@@ -30,7 +30,6 @@ import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.config.CoreConfigurations;
-import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.core.internal.PageAdviceResult;
 import org.tools4j.mmap.core.internal.Pages;
 import org.tools4j.mmap.core.unsafe.Unsafe;
@@ -75,7 +74,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     private final LifecycleListener lifecycleListener;
     private final SharedState sharedState;
     private final TouchAheadMode touchAheadMode;
-    private final TouchAheadCursor touchAheadCursor;
+    private final TouchAheadCell touchAheadCell;
     private final AsyncMapper asyncMapper;
     private final RecurringRunner asyncMapperRunner;
     private final int mapAhead;
@@ -147,7 +146,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                 : AheadToucher.create(regionMetrics, writable,
                         MappingConfigurations.defaultPreTouchMode() == PreTouchMode.MADVISE);
         this.touchAheadMode = resolvedTouchAheadMode;
-        this.touchAheadCursor = toucher == null ? null : toucher.cursor;
+        this.touchAheadCell = toucher == null ? null : toucher.cell;
         this.asyncMapper = new AsyncMapper(FileMappers.forThread(baseMapper.fileMapper()), sharedState, toucher);
         this.mapAhead = mapAhead;
         this.lastPositionMapped = NULL_POSITION;
@@ -225,8 +224,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     }
 
     @Override
-    public TouchAheadCursor touchAheadCursor() {
-        return touchAheadCursor;
+    public TouchAheadCell touchAheadCell() {
+        return touchAheadCell;
     }
 
     private void mapAhead(final long position) {
@@ -361,8 +360,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         }
 
         @Override
-        public TouchAheadCursor touchAheadCursor() {
-            return RegionMapper.super.touchAheadCursor();
+        public TouchAheadCell touchAheadCell() {
+            return null;
         }
 
         @Override
@@ -404,7 +403,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         @Override
         public int execute() {
             final int mapped = sharedState.mapNext(fileMapper, toucher);
-            return toucher == null ? mapped : mapped + toucher.touch();
+            return toucher == null ? mapped : mapped + toucher.touch(fileMapper);
         }
 
         /** Maps nothing ahead any more, its mappings are unmapped by the closing thread */
@@ -417,19 +416,20 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     /**
      * Touches the pages ahead of the requester's position through {@code madvise} on the runtime thread, in the
      * requester's own mapping of its current region, not beyond the mapping; from the page after the position's
-     * again after a new region or a move back, and from the position's page after a sync, which write-protects pages.
+     * again after a new region or a move back, and from the position's page after a sync of the file, which
+     * write-protects pages.
      * The distance is the requester's {@linkplain ProgressRate rate} times the lead time, between the min and max
      * distance, at most a chunk per round if limited, so that no single call keeps the requester's pages busy for long.
      * Stops once {@code madvise} cannot be used, so that regions mapped ahead are touched whole instead.
      * <p>
-     * The region is not held while touched yet, as {@code madvise} on an address no longer mapped fails rather than
-     * crashes; an address mapped again meanwhile is populated in vain. State and statistics are plain, runtime thread
-     * only, read for describing after the runner stopped.
+     * The region is {@linkplain TouchAheadCell#hold(long) held} while touched, so that the requester leaving it
+     * meanwhile unmaps it only once released. State and statistics are plain, runtime thread only, read for describing
+     * after the runner stopped.
      */
     private static final class AheadToucher {
         private static final int PAGE_SIZE = UnsafeAccess.pageSize();
         private static final int MIN_DISTANCE = 16 * 1024;
-        final TouchAheadCursor cursor = new TouchAheadCursor();
+        final TouchAheadCell cell = new TouchAheadCell();
         private final ProgressRate rate = new ProgressRate(NanoClock.SYSTEM, 8L * PAGE_SIZE);
         private final int minDistance;
         private final int maxDistance;
@@ -496,13 +496,13 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             }
         }
 
-        /** Returns 1 if pages were touched, else 0 */
-        int touch() {
-            final long address = cursor.regionAddress();
+        /** Returns 1 if pages were touched, else 0, re-touching after a sync counted by the file mapper */
+        int touch(final FileMapper fileMapper) {
+            final long address = cell.regionAddress();
             if (address == NULL_ADDRESS || unsupported) {
                 return 0;
             }
-            final long position = cursor.position();
+            final long position = cell.position();
             if (position < 0) {
                 return 0;
             }
@@ -512,7 +512,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             }
             //NOTE: a position of a later region (racing) still gives a window within this region's mapping
             final long page = (position & regionMask) & -PAGE_SIZE;
-            final long sync = FileChannels.syncCount();
+            final long sync = fileMapper.syncCount();
             final boolean synced = sync != syncCount;
             //NOTE: the requester faulted its own page in already, unless a sync write-protected it since
             final long from = address + (synced ? page : page + PAGE_SIZE);
@@ -528,8 +528,15 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                 return 0;
             }
             final long end = chunk == 0 ? to : Math.min(to, start + chunk);
-            if (!populate(start, end - start)) {
+            if (!cell.hold(address)) {
                 return 0;
+            }
+            try {
+                if (!populate(start, end - start)) {
+                    return 0;
+                }
+            } finally {
+                cell.release(address);
             }
             touchedEnd = end;
             return 1;

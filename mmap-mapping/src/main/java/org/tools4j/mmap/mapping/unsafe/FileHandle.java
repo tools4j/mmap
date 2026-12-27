@@ -27,6 +27,7 @@ import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
@@ -181,6 +182,34 @@ final class FileHandle implements Closeable {
             return open.channel;
         }
         return file.exists() ? channel() : null;
+    }
+
+    /**
+     * Syncs a range of a mapping of the file through {@link FileChannels#force(LockFile, FileChannel, long, long)},
+     * opening the file unless open already, counted in the sync count of its lock file if it has one.
+     *
+     * @param address the address of the range
+     * @param length  the length of the range
+     * @throws IllegalStateException if this handle is closed, or the file cannot be opened
+     * @throws UncheckedIOException if syncing fails with an I/O error
+     */
+    public void sync(final long address, final long length) {
+        final OpenFile open = openFile();
+        if (open == null) {
+            throw new IllegalStateException("Failed to open file channel for file " + file);
+        }
+        FileChannels.force(open.lock, open.channel, address, length);
+    }
+
+    /**
+     * Returns the {@linkplain LockFile#syncCount() sync count} of the lock file of the open file, zero if the file is
+     * not open or has no lock file. Thread-safe.
+     *
+     * @return the sync count
+     */
+    public long syncCount() {
+        final OpenFile open = openFile.getAcquire();
+        return open != null && open.lock != null ? open.lock.syncCount() : 0;
     }
 
     /**

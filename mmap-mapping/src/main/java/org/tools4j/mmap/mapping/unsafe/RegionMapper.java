@@ -149,14 +149,12 @@ public interface RegionMapper extends Closeable {
     boolean isMappedInCache(long position);
 
     /**
-     * Returns the cursor through which the mapping using this mapper publishes its region and position for touching
-     * ahead of it, or null if this mapper does not touch ahead.
+     * Returns the cell through which the one mapping using this mapper shares its region and position for touching
+     * ahead of it, leaving regions through it, or null if this mapper does not touch ahead.
      *
-     * @return the touch-ahead cursor, or null
+     * @return the touch-ahead cell, or null
      */
-    default TouchAheadCursor touchAheadCursor() {
-        return null;
-    }
+    TouchAheadCell touchAheadCell();
 
     /**
      * Returns whether this mapper is closed.

@@ -264,6 +264,18 @@ public final class LockFile implements Closeable {
     }
 
     /**
+     * Returns the number of syncs of the files guarded by the lock file completed so far in this JVM, through
+     * {@link FileChannels#force(LockFile, FileChannel, long, long)} with any handle of the file, for instance to touch
+     * pages again, which syncing write-protects. Counted as long as a handle of the file is open, from zero again
+     * after all were closed.
+     *
+     * @return the number of syncs completed
+     */
+    public long syncCount() {
+        return guard.syncCount();
+    }
+
+    /**
      * Returns true once {@link #close()} was invoked.
      *
      * @return true if closed

@@ -58,8 +58,8 @@ record SyncRegionMapper(FileMapper fileMapper, RegionMetrics regionMetrics) impl
     }
 
     @Override
-    public TouchAheadCursor touchAheadCursor() {
-        return DirectRegionMapper.super.touchAheadCursor();
+    public TouchAheadCell touchAheadCell() {
+        return null;
     }
 
     @Override

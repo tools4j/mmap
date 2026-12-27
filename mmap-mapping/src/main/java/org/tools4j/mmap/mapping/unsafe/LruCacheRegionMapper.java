@@ -156,8 +156,8 @@ final class LruCacheRegionMapper implements RegionMapper {
     }
 
     @Override
-    public TouchAheadCursor touchAheadCursor() {
-        return RegionMapper.super.touchAheadCursor();
+    public TouchAheadCell touchAheadCell() {
+        return baseMapper.touchAheadCell();
     }
 
     @Override

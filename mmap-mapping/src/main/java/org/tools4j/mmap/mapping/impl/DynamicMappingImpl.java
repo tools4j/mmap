@@ -32,7 +32,7 @@ import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.unsafe.MappingMode;
 import org.tools4j.mmap.mapping.unsafe.RegionMapper;
-import org.tools4j.mmap.mapping.unsafe.TouchAheadCursor;
+import org.tools4j.mmap.mapping.unsafe.TouchAheadCell;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
@@ -50,8 +50,8 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
     private final RegionMetrics regionMetrics;
     private final MemoryBufferFlyweight buffer = MemoryBuffers.flyweight();
     private final boolean readOnly;
-    /** Where the position is published for touching ahead, null if the region mapper does not touch ahead */
-    private final TouchAheadCursor touchAheadCursor;
+    /** The region shared for touching ahead, null if the region mapper does not touch ahead */
+    private final TouchAheadCell touchAheadCell;
     private long mappedRegionPosition;
     private long mappedRegionAddress;
     private int offset;
@@ -76,7 +76,7 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         this.readOnly = regionMapper.accessMode() == AccessMode.READ_ONLY;
         this.closeRegionMapperOnClose = closeRegionMapperOnClose;
         this.regionMetrics = regionMapper.regionMetrics();
-        this.touchAheadCursor = regionMapper.touchAheadCursor();
+        this.touchAheadCell = regionMapper.touchAheadCell();
         this.mappedRegionPosition = NULL_POSITION;
         this.mappedRegionAddress = NULL_ADDRESS;
         this.offset = 0;
@@ -190,8 +190,8 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
                 initBufferAndOffset(mappedRegionAddress, newOffset, newLength);
             }
             requestedLength = length;
-            if (touchAheadCursor != null) {
-                touchAheadCursor.moved(position);
+            if (touchAheadCell != null) {
+                touchAheadCell.moved(position);
             }
             return true;
         }
@@ -200,10 +200,12 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         if (newRegionAddress > NULL_ADDRESS) {
             initBufferAndOffset(newRegionAddress, newOffset, newLength);
             requestedLength = length;
-            if (touchAheadCursor != null) {
-                touchAheadCursor.regionChanged(position, newRegionAddress);
+            if (touchAheadCell != null) {
+                touchAheadCell.regionChanged(position, newRegionPosition, newRegionAddress, oldRegionPosition,
+                        oldRegionAddress, regionMapper);
+            } else {
+                unmap(oldRegionPosition, oldRegionAddress);
             }
-            unmap(oldRegionPosition, oldRegionAddress, false);
             return true;
         }
         return false;
@@ -251,8 +253,10 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         }
     }
 
+    /** Maps the region, or reuses it if deferred while touched ahead */
     private long map(final long regionPosition, final MappingMode mode) {
-        final long addr = regionMapper.map(regionPosition, mode);
+        final long deferred = touchAheadCell != null ? touchAheadCell.deferredAddress(regionPosition) : NULL_ADDRESS;
+        final long addr = deferred != NULL_ADDRESS ? deferred : regionMapper.map(regionPosition, mode);
         if (addr > NULL_ADDRESS) {
             mappedRegionPosition = regionPosition;
             mappedRegionAddress = addr;
@@ -260,18 +264,12 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         return addr;
     }
 
-    private void unmap(final long mappedPos, final long mappedAddr, final boolean clearState) {
+    private void unmap(final long mappedPos, final long mappedAddr) {
         if (mappedPos == NULL_POSITION) {
             assert mappedAddr == NULL_ADDRESS : "address cannot be mapped";
             return;
         }
         assert mappedAddr != NULL_ADDRESS : "address cannot be unmapped";
-        if (clearState) {
-            buffer.unwrap();
-            mappedRegionPosition = NULL_POSITION;
-            mappedRegionAddress = NULL_ADDRESS;
-            offset = 0;
-        }
         regionMapper.unmap(mappedPos, mappedAddr);
     }
 
@@ -342,10 +340,17 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         if (closed) {
             return;
         }
-        if (touchAheadCursor != null) {
-            touchAheadCursor.regionChanged(NULL_POSITION, NULL_ADDRESS);
+        final long regionPosition = mappedRegionPosition;
+        final long regionAddress = mappedRegionAddress;
+        buffer.unwrap();
+        mappedRegionPosition = NULL_POSITION;
+        mappedRegionAddress = NULL_ADDRESS;
+        offset = 0;
+        if (touchAheadCell != null) {
+            touchAheadCell.close(regionPosition, regionAddress, regionMapper);
+        } else {
+            unmap(regionPosition, regionAddress);
         }
-        unmap(mappedRegionPosition, mappedRegionAddress, true);
         closed = true;
         if (closeRegionMapperOnClose) {
             regionMapper.close();

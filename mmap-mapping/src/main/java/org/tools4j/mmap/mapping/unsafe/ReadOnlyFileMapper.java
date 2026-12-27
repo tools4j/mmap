@@ -139,6 +139,11 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
     }
 
     @Override
+    public long syncCount() {
+        return 0;
+    }
+
+    @Override
     public boolean isClosed() {
         return fileHandle.isClosed();
     }

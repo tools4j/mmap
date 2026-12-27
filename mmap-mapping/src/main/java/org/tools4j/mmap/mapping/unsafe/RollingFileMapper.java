@@ -78,6 +78,7 @@ public class RollingFileMapper implements FileMapper, Describable {
     private final int filesToCreateAhead;
     private final int maxOpenFiles;
     private final AccessMode accessMode;
+    private final StreamSyncCount streamSyncCount;
     private final LifecycleListener lifecycleListener;
     private final long positionInFileMask;
     private final int positionToFileIndexShift;
@@ -99,7 +100,9 @@ public class RollingFileMapper implements FileMapper, Describable {
                               final int filesToCreateAhead,
                               final int maxOpenFiles,
                               final AccessMode accessMode,
-                              final LifecycleListener lifecycleListener) {
+                              final File lockFile,
+                              final LifecycleListener lifecycleListener,
+                              final ErrorListener errorListener) {
         requireNonNull(baseFile);
         requireNonNull(fileMapperFactory);
         validateMaxFileSize(maxFileSize);
@@ -124,6 +127,7 @@ public class RollingFileMapper implements FileMapper, Describable {
         this.filesToCreateAhead = filesToCreateAhead;
         this.maxOpenFiles = maxOpenFiles;
         this.accessMode = accessMode;
+        this.streamSyncCount = new StreamSyncCount(this, lockFile, errorListener);
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.positionInFileMask = maxFileSize - 1;
         this.positionToFileIndexShift = Long.SIZE - Long.numberOfLeadingZeros(maxFileSize - 1);
@@ -159,7 +163,8 @@ public class RollingFileMapper implements FileMapper, Describable {
         requireNonNull(errorListener);
         return new RollingFileMapper(baseFile,
                 file -> new ReadOnlyFileMapper(file, fileInitialiser, lifecycleListener, errorListener),
-                maxFileSize, regionSize, overlapSize, 0, maxOpenFiles, AccessMode.READ_ONLY, lifecycleListener);
+                maxFileSize, regionSize, overlapSize, 0, maxOpenFiles, AccessMode.READ_ONLY, null, lifecycleListener,
+                errorListener);
     }
 
     public static FileMapper forReadWrite(final File baseFile,
@@ -209,7 +214,7 @@ public class RollingFileMapper implements FileMapper, Describable {
                 file -> new FixedSizeFileMapper(file, lockFile, maxFileSize + overlapSize, accessMode,
                         fileInitialiser, lifecycleListener, errorListener);
         return new RollingFileMapper(baseFile, fileMapperFactory, maxFileSize, regionSize, overlapSize,
-                filesToCreateAhead, maxOpenFiles, accessMode, lifecycleListener);
+                filesToCreateAhead, maxOpenFiles, accessMode, lockFile, lifecycleListener, errorListener);
     }
 
     private File getOrCreateFile(final int fileIndex) {
@@ -234,6 +239,7 @@ public class RollingFileMapper implements FileMapper, Describable {
     }
 
     private FileMapper createFileMapper(final int fileIndex, final File fileForIndex) {
+        streamSyncCount.open();
         final FileMapper fileMapper = fileMapperFactory.apply(fileForIndex);
         for (int i = fileMappers.size(); i <= fileIndex; i++) {
             fileMappers.add(null);
@@ -386,6 +392,11 @@ public class RollingFileMapper implements FileMapper, Describable {
     }
 
     @Override
+    public long syncCount() {
+        return streamSyncCount.get();
+    }
+
+    @Override
     public long nextFilePosition(final long position) {
         assert position >= 0;
         validateNotClosed(this);
@@ -426,6 +437,7 @@ public class RollingFileMapper implements FileMapper, Describable {
                 for (int fileIndex = 0; fileIndex < fileMappers.size(); fileIndex++) {
                     close(fileIndex);
                 }
+                streamSyncCount.close();
             } finally {
                 lifecycleListener.onClosed(this);
             }

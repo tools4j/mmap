@@ -97,8 +97,9 @@ public interface FileMapper extends Closeable {
 
     /**
      * Writes the modified pages in the given range of a mapping of this mapper to the storage device, and waits until
-     * they are written, through {@link org.tools4j.mmap.core.internal.FileChannels#force(java.nio.channels.FileChannel,
-     * long, long) FileChannels.force(..)}; does nothing for read-only mappers, whose mappings have no modified pages.
+     * they are written, through {@link org.tools4j.mmap.core.internal.FileChannels#force(
+     * org.tools4j.mmap.core.internal.LockFile, java.nio.channels.FileChannel, long, long) FileChannels.force(..)};
+     * does nothing for read-only mappers, whose mappings have no modified pages.
      * The same thread safety applies as to {@link #map(long, int, MappingMode) map}.
      *
      * @param position the position of the mapping, as passed to {@link #map(long, int, MappingMode) map}, identifying
@@ -110,6 +111,16 @@ public interface FileMapper extends Closeable {
      * @throws UncheckedIOException if writing fails with an I/O error
      */
     void sync(long position, long address, int offset, int length);
+
+    /**
+     * Returns the number of syncs of the mapped files completed so far in this JVM, through any mapper of the files,
+     * for instance to touch pages again, which syncing write-protects; only meaningful as a change. Counted through
+     * the {@linkplain org.tools4j.mmap.core.internal.LockFile#syncCount() lock file}, so zero for files without one and
+     * in read-only mode, and syncs of other processes are not seen. Thread-safe.
+     *
+     * @return the number of syncs completed
+     */
+    long syncCount();
 
     /**
      * Returns the position to continue syncing at after a region at the given position that does not exist: the start
