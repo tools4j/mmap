@@ -508,7 +508,7 @@ final class DurabilityImpl implements Durability, Describable {
         /** Runs a round, returning 1 if it was capped, so that the next follows right away, and 0 otherwise */
         private int round() {
             lastRoundNanos = clock.nanoTime();
-            capped = syncer().sync();
+            capped = syncer().sync(requestedIndex());
             if (!capped) {
                 lowerRequestBeyondCommitted();
             }
