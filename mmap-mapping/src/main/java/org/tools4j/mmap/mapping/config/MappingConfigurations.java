@@ -302,8 +302,8 @@ public enum MappingConfigurations {
      * disk, pages touched far ahead are written back and touched again in vain.
      */
     public static final String TOUCH_AHEAD_MAX_PROPERTY = "mmap.mapping.touchAheadMax";
-    /** The default max distance of adaptive touch-ahead, 256 KB. */
-    public static final int TOUCH_AHEAD_MAX_DEFAULT = 256 * 1024;
+    /** The default max distance of adaptive touch-ahead, 1 MB. */
+    public static final int TOUCH_AHEAD_MAX_DEFAULT = 1024 * 1024;
     /**
      * Name of the system property with the most bytes adaptive touch-ahead touches at a time, 0 for no limit, so that
      * no single touch keeps the mapping's pages busy for long.
