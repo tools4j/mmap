@@ -51,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
 /**
@@ -128,10 +129,10 @@ class QueueSyncerTest {
     void syncsNothingBeforeFirstEntry() {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final QueueSyncer syncer = syncer(QueueSyncer.ROUND_LIMIT)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             assertEquals(Index.NULL, syncer.durableIndex());
             try (final Appender ignored = queue.createAppender()) {
-                assertFalse(syncer.sync());
+                assertFalse(syncer.sync(Long.MAX_VALUE));
                 assertEquals(Index.NULL, syncer.durableIndex(), "header file, but no entry");
             }
             assertEquals(Index.NULL, syncer.durableIndex());
@@ -151,16 +152,16 @@ class QueueSyncerTest {
             for (int i = 0; i < 100; i++) {
                 (i % 3 == 0 ? second : first).append(data);
             }
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             assertEquals(99, syncer.durableIndex());
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             assertEquals(99, syncer.durableIndex(), "nothing new");
             for (int i = 0; i < rollingEntries; i++) {
                 (i % 2 == 0 ? second : first).append(data);
             }
             assertTrue(new File(dir(), "queue_data_0_1.mmq").exists());
             assertTrue(new File(dir(), "queue_data_1_1.mmq").exists());
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             assertEquals(99 + rollingEntries, syncer.durableIndex());
         }
         assertEquals(99 + rollingEntries, persistedIndex());
@@ -175,10 +176,10 @@ class QueueSyncerTest {
                 appender.append(new byte[8]);
             }
             for (int round = 0; round < 6; round++) {
-                assertTrue(syncer.sync());
+                assertTrue(syncer.sync(Long.MAX_VALUE));
                 assertEquals(round * ENTRIES_PER_ROUND + 2, syncer.durableIndex());
             }
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             assertEquals(19, syncer.durableIndex());
             assertEquals(List.of(), warnings, "busy, but not appending faster than syncing");
         }
@@ -189,7 +190,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             //the first round of the busy period starts measuring the rates
             busy(appender, syncer, 1 + STEPS_BEHIND, ENTRIES_PER_ROUND + 1);
             assertEquals(List.of(), warnings, "just under " + QueueSyncer.BEHIND_NANOS + " ns");
@@ -211,7 +212,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             append(appender, 10);
             busy(appender, syncer, 4 * STEPS_BEHIND, ENTRIES_PER_ROUND);
             assertEquals(List.of(), warnings);
@@ -223,7 +224,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             for (int burst = 0; burst < 3; burst++) {
                 busy(appender, syncer, STEPS_BEHIND / 2, 2 * ENTRIES_PER_ROUND);
                 busy(appender, syncer, STEPS_BEHIND / 2, ENTRIES_PER_ROUND - 1);
@@ -237,7 +238,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             append(appender, 50);
             //3 s, 2 s before the backlog appended before would have counted as appending faster for 5 s
             busy(appender, syncer, 30, ENTRIES_PER_ROUND - 1);
@@ -252,7 +253,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             fallBehindAndCatchUp(appender, syncer);
             assertEquals(List.of(FALLS_BEHIND, CAUGHT_UP), kinds());
             fallBehindAndCatchUp(appender, syncer);
@@ -273,7 +274,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = syncer(ROUND_LIMIT)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             fallBehindAndCatchUp(appender, syncer);
             busy(appender, syncer, STEPS_BEHIND + 1, ENTRIES_PER_ROUND + 1);
             assertEquals(2, warnings.size(), "within the quiet period");
@@ -290,7 +291,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = laggingSyncer(MAX_SYNC_LAG_NANOS)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             append(appender, 3 * ENTRIES_PER_SECOND);
             busy(appender, syncer, STEPS_TO_MAX_LAG + 1, 0);
             assertEquals(List.of(), warnings, "not longer than the max sync lag");
@@ -311,7 +312,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = laggingSyncer(MAX_SYNC_LAG_NANOS)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             append(appender, 2 * ENTRIES_PER_SECOND + ENTRIES_PER_ROUND);
             catchUp(syncer);
             assertEquals(List.of(), warnings, "synced in the round at the max sync lag");
@@ -323,7 +324,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = laggingSyncer(MAX_SYNC_LAG_NANOS)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             append(appender, 2 * ENTRIES_PER_SECOND + 2 * ENTRIES_PER_ROUND);
             catchUp(syncer);
             assertEquals(List.of(LAGS_BEHIND, CAUGHT_UP), kinds(), "checked in the round ending the busy period");
@@ -335,7 +336,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = laggingSyncer(MAX_SYNC_LAG_NANOS)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             append(appender, 50);
             busy(appender, syncer, 2 * STEPS_TO_MAX_LAG, ENTRIES_PER_ROUND - 1);
             assertEquals(List.of(), warnings, "busy, but each batch synced within the max sync lag");
@@ -350,7 +351,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = laggingSyncer(MAX_SYNC_LAG_NANOS)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             lagBehindAndCatchUp(appender, syncer);
             lagBehindAndCatchUp(appender, syncer);
             assertEquals(List.of(LAGS_BEHIND, CAUGHT_UP), kinds(), "within the quiet period");
@@ -367,7 +368,7 @@ class QueueSyncerTest {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = laggingSyncer(0)) {
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             lagBehindAndCatchUp(appender, syncer);
             assertEquals(List.of(), warnings);
         }
@@ -398,7 +399,7 @@ class QueueSyncerTest {
             for (int i = 0; i < entriesPerStep; i++) {
                 appender.append(new byte[8]);
             }
-            assertTrue(syncer.sync(), "capped");
+            assertTrue(syncer.sync(Long.MAX_VALUE), "capped");
         }
     }
 
@@ -406,7 +407,7 @@ class QueueSyncerTest {
     private void catchUp(final QueueSyncer syncer) {
         do {
             nanos += STEP_NANOS;
-        } while (syncer.sync());
+        } while (syncer.sync(Long.MAX_VALUE));
     }
 
     /** Returns the warnings without the details of falling behind */
@@ -423,18 +424,18 @@ class QueueSyncerTest {
              final QueueSyncer syncer = stallingSyncer(MAX_SYNC_ROUND_TIME_NANOS)) {
             append(appender, 2);
             tickNanos = MAX_SYNC_ROUND_TIME_NANOS;
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             assertEquals(List.of(), warnings, "not longer than the max sync round time");
             append(appender, 2);
             tickNanos = TimeUnit.MILLISECONDS.toNanos(300);
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             //2 entries of 16 bytes
             assertEquals(List.of("Syncing stalled: a sync round of 2 entries (about 32 bytes) took 300 ms, longer " +
                     "than the max sync round time of 200 ms; the disk or file system stalled or syncs slowly"),
                     warnings);
             append(appender, 1);
             tickNanos = 0;
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             assertEquals(List.of(STALLED, CAUGHT_UP), kinds());
         }
     }
@@ -470,10 +471,10 @@ class QueueSyncerTest {
     private void stallAndRecover(final Appender appender, final QueueSyncer syncer) {
         append(appender, 1);
         tickNanos = TimeUnit.SECONDS.toNanos(1);
-        assertFalse(syncer.sync());
+        assertFalse(syncer.sync(Long.MAX_VALUE));
         append(appender, 1);
         tickNanos = 0;
-        assertFalse(syncer.sync());
+        assertFalse(syncer.sync(Long.MAX_VALUE));
     }
 
     @Test
@@ -483,10 +484,84 @@ class QueueSyncerTest {
              final QueueSyncer syncer = syncer(0)) {
             appender.append(new byte[8]);
             appender.append(new byte[8]);
-            assertTrue(syncer.sync());
+            assertTrue(syncer.sync(Long.MAX_VALUE));
             assertEquals(0, syncer.durableIndex());
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             assertEquals(1, syncer.durableIndex());
+        }
+    }
+
+    @Test
+    void defersPagesActiveInThePreviousRoundInEverySecondRound() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = syncer(QueueSyncer.ROUND_LIMIT)) {
+            append(appender, 3);
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(Index.NULL, syncer.durableIndex(), "payload page and header block deferred");
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(2, syncer.durableIndex(), "active in the previous round");
+            append(appender, 1);
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(2, syncer.durableIndex(), "deferred again");
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(3, syncer.durableIndex());
+        }
+        assertEquals(3, persistedIndex());
+    }
+
+    @Test
+    void syncsActivePagesOfARequestedEntry() {
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = syncer(QueueSyncer.ROUND_LIMIT)) {
+            append(appender, 3);
+            assertFalse(syncer.sync(1));
+            assertEquals(2, syncer.durableIndex());
+        }
+    }
+
+    @Test
+    void durableIndexStopsBeforeTheEntryReachingIntoTheActivePage() {
+        //entries of half a page and 8 bytes, the second and fourth reaching into the next page
+        final byte[] data = new byte[PAGE_SIZE / 2];
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender appender = queue.createAppender();
+             final QueueSyncer syncer = syncer(QueueSyncer.ROUND_LIMIT)) {
+            for (int i = 0; i < 3; i++) {
+                appender.append(data);
+            }
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(Index.NULL, syncer.durableIndex(), "payload page and header block deferred");
+            appender.append(data);
+            appender.append(data);
+            assertFalse(syncer.sync(2));
+            assertEquals(2, syncer.durableIndex(), "header block synced, new page deferred, as is no requested entry");
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(2, syncer.durableIndex(), "pages active in the previous round deferred");
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(4, syncer.durableIndex());
+        }
+    }
+
+    @Test
+    void defersTheActivePageOfEachAppender() {
+        final byte[] data = new byte[PAGE_SIZE / 2];
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
+             final Appender first = queue.createAppender();
+             final Appender second = queue.createAppender();
+             final QueueSyncer syncer = syncer(QueueSyncer.ROUND_LIMIT)) {
+            first.append(data);
+            second.append(new byte[8]);
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(Index.NULL, syncer.durableIndex());
+            first.append(data);
+            first.append(data);
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(1, syncer.durableIndex(), "the second appender's page synced, the first's new one deferred");
+            assertFalse(syncer.sync(Index.NULL));
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(3, syncer.durableIndex());
         }
     }
 
@@ -499,13 +574,13 @@ class QueueSyncerTest {
             for (int i = 0; i < 10; i++) {
                 appender.append(new byte[8]);
             }
-            assertFalse(first.sync());
+            assertFalse(first.sync(Long.MAX_VALUE));
             assertEquals(9, first.durableIndex());
             appender.append(new byte[8]);
-            assertFalse(second.sync());
+            assertFalse(second.sync(Long.MAX_VALUE));
             assertEquals(10, second.durableIndex(), "starts at the persisted index of the first");
             assertEquals(10, first.durableIndex(), "visible to the first");
-            assertFalse(first.sync());
+            assertFalse(first.sync(Long.MAX_VALUE));
             assertTrue(first.toString().endsWith("|durableIndex=10"), "adopts the persisted index of the second");
         }
     }
@@ -516,7 +591,7 @@ class QueueSyncerTest {
              final Appender appender = queue.createAppender();
              final QueueSyncer syncer = syncer(QueueSyncer.ROUND_LIMIT)) {
             appender.append(new byte[8]);
-            assertFalse(syncer.sync());
+            assertFalse(syncer.sync(Long.MAX_VALUE));
             assertEquals(0, syncer.durableIndex());
             try (final QueueSyncFile syncFile = QueueSyncFile.open(new QueueFiles(dir()).syncFile(),
                     AccessMode.READ_WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
@@ -524,9 +599,9 @@ class QueueSyncerTest {
                 assertTrue(syncFile.failed());
             }
             appender.append(new byte[8]);
-            assertThrows(UncheckedIOException.class, syncer::sync);
+            assertThrows(UncheckedIOException.class, () -> syncer.sync(Long.MAX_VALUE));
             try (final QueueSyncer other = syncer(QueueSyncer.ROUND_LIMIT)) {
-                assertThrows(UncheckedIOException.class, other::sync, "sticky");
+                assertThrows(UncheckedIOException.class, () -> other.sync(Long.MAX_VALUE), "sticky");
             }
             assertEquals(0, syncer.durableIndex());
         }
@@ -547,7 +622,7 @@ class QueueSyncerTest {
         final QueueSyncer syncer = syncer(QueueSyncer.ROUND_LIMIT);
         syncer.close();
         assertTrue(syncer.isClosed());
-        assertThrows(IllegalStateException.class, syncer::sync);
+        assertThrows(IllegalStateException.class, () -> syncer.sync(Long.MAX_VALUE));
     }
 
     @Test
@@ -570,7 +645,7 @@ class QueueSyncerTest {
                     (i % 2 == 0 ? first : second).append(data);
                 }
                 final long before = threads.getCurrentThreadAllocatedBytes();
-                syncer.sync();
+                syncer.sync(Long.MAX_VALUE);
                 if (round >= 0) {
                     allocated[round] = threads.getCurrentThreadAllocatedBytes() - before;
                 }

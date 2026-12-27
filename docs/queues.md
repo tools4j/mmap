@@ -209,6 +209,12 @@ on request only). Requests are served right away also with an interval. Syncing 
 when the queue is opened if it syncs at an interval; `Durability.startSyncing()` starts it up front, as starting
 allocates once.
 
+Syncing at an interval leaves out the pages the appenders are likely still writing: each appender's last payload page
+and the header block of the next entry, unless a requested entry is in them. Syncing them would make the appender's
+next write to them take a page fault, and write them again once more is appended. Pages still being written a round
+later are synced in every second round, so entries are durable within three intervals; the pages before them are
+written to disk all the same, which keeps the operating system from throttling the appenders for dirty memory.
+
 An appender requests or waits for the entries appended through it: `Appender.requestSync()` and `sync(maxWait, unit)`
 sync up to `Appender.lastAppendedIndex()`, the last entry appended through this appender, and `isSynced()` tells whether
 it is durable, for instance to spin on after `requestSync()`. Closing an appender requests its entries to be synced,

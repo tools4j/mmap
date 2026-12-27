@@ -44,6 +44,7 @@ import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
 import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
 import static org.tools4j.mmap.queue.impl.Headers.NULL_HEADER;
 import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.headerMappingConfig;
@@ -56,10 +57,17 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConf
  * <p>
  * A round syncs the entries after the durable index towards the last committed entry, as long as the payload bytes of
  * the round stay below the round limit, so that a round is bounded and publishes its progress, and a requester of a
- * small index does not wait for a long backlog; the caller runs the next round right away if {@link #sync()} returns
- * that the round was capped. It syncs the payload of each appender as one range, its entries being contiguous, then
- * the header blocks of the entries, the directory if the round reached a file not synced before, and finally publishes
- * the new durable index: persisted, the sync file synced, then visible.
+ * small index does not wait for a long backlog; the caller runs the next round right away if {@link #sync(long)}
+ * returns that the round was capped. It syncs the payload of each appender as one range, its entries being contiguous,
+ * then the header blocks of the entries, the directory if the round reached a file not synced before, and finally
+ * publishes the new durable index: persisted, the sync file synced, then visible.
+ * <p>
+ * Unless an entry in them is requested, a round defers the active pages, which the appenders are likely still
+ * writing: of each appender the payload page of its last entry, and the header block after the last entry; syncing
+ * them would write-protect them under the appender and write them again later. A page active in the previous round as
+ * well is deferred in every second round only, all of them in the same rounds, so that entries are durable after three
+ * rounds at the latest. The durable index stops before the first deferred entry, while the pages before the deferred
+ * ones are synced all the same, writing them behind.
  * <p>
  * A sync failing with an I/O error sets the failed flag in the sync file, which stops all syncers of the queue, in any
  * process, until the queue is repaired: after a failed sync, the operating system may report later syncs as successful
@@ -93,6 +101,7 @@ final class QueueSyncer implements Closeable, Describable {
     private final QueueSyncFile syncFile;
     private final SyncMappings mappings;
     private final Round round;
+    private final ActivePages activePages = new ActivePages();
     private final Backlog backlog;
     private long durableIndex;
     private boolean closed;
@@ -138,7 +147,7 @@ final class QueueSyncer implements Closeable, Describable {
 
     /**
      * Returns the last index this syncer synced or found durable; after a round that was not capped, the last entry
-     * that was committed when the round scanned the headers.
+     * that was committed when the round scanned the headers, or the entry before the first deferred one.
      *
      * @return the last synced index, {@link Index#NULL} if none
      */
@@ -160,15 +169,17 @@ final class QueueSyncer implements Closeable, Describable {
     }
 
     /**
-     * Runs a sync round towards the last committed entry, as far as the round limit allows, and publishes the new
-     * {@linkplain #durableIndex() durable index}.
+     * Runs a sync round towards the last committed entry, as far as the round limit allows, deferring the active pages
+     * unless the requested index is in them, and publishes the new {@linkplain #durableIndex() durable index}.
      *
+     * @param requestedIndex the index up to which entries are synced in full, active pages included,
+     *                       {@link Long#MAX_VALUE} to defer no page
      * @return true if the round was capped by the round limit before the last committed entry, so that the next round
      *         should follow right away
      * @throws UncheckedIOException if this or an earlier sync of the queue failed
      * @throws IllegalStateException if this syncer is closed
      */
-    boolean sync() {
+    boolean sync(final long requestedIndex) {
         validateNotClosed(this);
         if (syncFile.failed()) {
             throw new UncheckedIOException(new IOException("A sync of queue '" + files.queueName() + "' failed: " +
@@ -184,27 +195,35 @@ final class QueueSyncer implements Closeable, Describable {
         if (scanned.isEmpty()) {
             return false;
         }
+        final Round deferred = activePages.defer(scanned, requestedIndex);
+        final long durable = deferred.durableLastIndex();
         try {
             boolean newFile = false;
-            for (int i = 0; i < scanned.appenders(); i++) {
-                final int appenderId = scanned.appenderId(i);
-                newFile |= mappings.syncPayload(appenderId, scanned.firstPosition(appenderId),
-                        scanned.lastPosition(appenderId));
+            for (int i = 0; i < deferred.appenders(); i++) {
+                final int appenderId = deferred.appenderId(i);
+                newFile |= mappings.syncPayload(appenderId, deferred.firstPosition(appenderId),
+                        deferred.lastPosition(appenderId), deferred.payloadSyncEnd(appenderId));
             }
-            newFile |= mappings.syncHeaders(scanned.firstIndex(), scanned.lastIndex());
+            if (deferred.headerSyncLastIndex() >= deferred.firstIndex()) {
+                newFile |= mappings.syncHeaders(deferred.firstIndex(), deferred.headerSyncLastIndex());
+            }
             if (newFile) {
                 FileChannels.forceDirectory(files.headerFile().getAbsoluteFile().getParentFile());
             }
-            syncFile.persist(scanned.lastIndex());
-            syncFile.sync();
+            if (durable >= deferred.firstIndex()) {
+                syncFile.persist(durable);
+                syncFile.sync();
+            }
         } catch (final UncheckedIOException e) {
             fail(e);
             throw e;
         }
-        syncFile.publish(scanned.lastIndex());
-        durableIndex = scanned.lastIndex();
-        backlog.roundSynced(scanned);
-        return scanned.capped();
+        if (durable >= deferred.firstIndex()) {
+            syncFile.publish(durable);
+            durableIndex = durable;
+        }
+        backlog.roundSynced(deferred);
+        return deferred.capped();
     }
 
     /**
@@ -262,20 +281,28 @@ final class QueueSyncer implements Closeable, Describable {
     }
 
     /**
-     * The indices of a round, and its appenders with the first and last payload position of their entries in it; one
-     * instance reused for every round
+     * The indices of a round, and its appenders with the first and last payload position of their entries in it, the
+     * first of their entries reaching into the page of their last one, and what of it is synced once
+     * {@linkplain ActivePages#defer(Round, long) deferred}; one instance reused for every round
      */
     private static final class Round {
+        /** The payload sync end of an appender whose payload is synced to the end of its last entry */
+        static final long LAST_ENTRY_END = -1;
         private final int[] appenderIds = new int[Headers.MAX_APPENDERS];
         private final boolean[] inRound = new boolean[Headers.MAX_APPENDERS];
         private final long[] firstPositions = new long[Headers.MAX_APPENDERS];
         private final long[] lastPositions = new long[Headers.MAX_APPENDERS];
+        private final long[] lastIndices = new long[Headers.MAX_APPENDERS];
+        private final long[] activeFirstIndices = new long[Headers.MAX_APPENDERS];
+        private final long[] payloadSyncEnds = new long[Headers.MAX_APPENDERS];
         private final long limit;
         private int appenders;
         private long bytes;
         private long firstIndex;
         private long lastIndex;
         private long lastCommittedIndex;
+        private long headerSyncLastIndex;
+        private long durableLastIndex;
 
         Round(final long limit) {
             this.limit = limit;
@@ -297,6 +324,8 @@ final class QueueSyncer implements Closeable, Describable {
         /** Ends the round, capped by the round limit if the given last committed entry is after its last entry */
         Round end(final long lastCommitted) {
             lastCommittedIndex = lastCommitted;
+            headerSyncLastIndex = lastIndex;
+            durableLastIndex = lastIndex;
             return this;
         }
 
@@ -314,15 +343,68 @@ final class QueueSyncer implements Closeable, Describable {
          * payload is mapped
          */
         void add(final int appenderId, final long position) {
+            final long index = lastIndex + 1;
             if (inRound[appenderId]) {
                 bytes += position - lastPositions[appenderId];
+                if (page(position) != page(lastPositions[appenderId])) {
+                    //NOTE: the previous entry may reach into the page, unless this one starts it
+                    activeFirstIndices[appenderId] = position == page(position) ? index : lastIndices[appenderId];
+                }
             } else {
                 inRound[appenderId] = true;
                 appenderIds[appenders++] = appenderId;
                 firstPositions[appenderId] = position;
+                activeFirstIndices[appenderId] = index;
+                payloadSyncEnds[appenderId] = LAST_ENTRY_END;
             }
             lastPositions[appenderId] = position;
-            lastIndex++;
+            lastIndices[appenderId] = index;
+            lastIndex = index;
+        }
+
+        private static long page(final long position) {
+            return position & -PAGE_SIZE;
+        }
+
+        /** Returns the payload page of the last entry of the appender */
+        long activePage(final int appenderId) {
+            return page(lastPositions[appenderId]);
+        }
+
+        /** Returns the first index of the header block of the entry after the last one */
+        long activeHeaderBlock() {
+            return (lastIndex + 1) & -Headers.BIJECTION_BLOCK_SIZE;
+        }
+
+        /** Returns the last index before the active payload page of the appender */
+        long lastIndexBeforeActivePage(final int appenderId) {
+            return activeFirstIndices[appenderId] - 1;
+        }
+
+        /** Syncs the payload of the appender up to its active page, the durable index stopping before it */
+        void deferPayload(final int appenderId) {
+            payloadSyncEnds[appenderId] = activePage(appenderId);
+            durableLastIndex = Math.min(durableLastIndex, lastIndexBeforeActivePage(appenderId));
+        }
+
+        /** Syncs the header blocks up to the active one, the durable index stopping before it */
+        void deferHeaders() {
+            headerSyncLastIndex = Math.min(headerSyncLastIndex, activeHeaderBlock() - 1);
+            durableLastIndex = Math.min(durableLastIndex, headerSyncLastIndex);
+        }
+
+        /** Returns the payload position to sync the appender to, or {@link #LAST_ENTRY_END} */
+        long payloadSyncEnd(final int appenderId) {
+            return payloadSyncEnds[appenderId];
+        }
+
+        long headerSyncLastIndex() {
+            return headerSyncLastIndex;
+        }
+
+        /** Returns the last index the round makes durable, before the first deferred entry */
+        long durableLastIndex() {
+            return durableLastIndex;
         }
 
         int appenders() {
@@ -373,6 +455,55 @@ final class QueueSyncer implements Closeable, Describable {
     }
 
     /**
+     * The active pages of the last round, the payload page of each appender and the header block, so that a page
+     * active in the previous round as well is deferred in every second round only, all of them in the same rounds
+     */
+    private static final class ActivePages {
+        private static final long NONE = -1;
+        private final long[] payloadPages = new long[Headers.MAX_APPENDERS];
+        private long headerBlock = NONE;
+        private long rounds;
+
+        ActivePages() {
+            Arrays.fill(payloadPages, NONE);
+        }
+
+        /**
+         * Defers the active pages of the round, those active in the previous round as well in every second round only,
+         * unless the requested index is in them, then deferring none; returns the round
+         */
+        Round defer(final Round round, final long requestedIndex) {
+            final boolean deferLasting = (rounds++ & 1) == 0;
+            final long block = round.activeHeaderBlock();
+            final boolean deferHeaders = deferLasting || block != headerBlock;
+            long durable = deferHeaders ? block - 1 : round.lastIndex();
+            for (int i = 0; i < round.appenders(); i++) {
+                final int appenderId = round.appenderId(i);
+                if (deferPayload(round, appenderId, deferLasting)) {
+                    durable = Math.min(durable, round.lastIndexBeforeActivePage(appenderId));
+                }
+            }
+            final boolean defer = requestedIndex <= durable;
+            for (int i = 0; i < round.appenders(); i++) {
+                final int appenderId = round.appenderId(i);
+                if (defer && deferPayload(round, appenderId, deferLasting)) {
+                    round.deferPayload(appenderId);
+                }
+                payloadPages[appenderId] = round.activePage(appenderId);
+            }
+            if (defer && deferHeaders) {
+                round.deferHeaders();
+            }
+            headerBlock = block;
+            return round;
+        }
+
+        private boolean deferPayload(final Round round, final int appenderId, final boolean deferLasting) {
+            return deferLasting || round.activePage(appenderId) != payloadPages[appenderId];
+        }
+    }
+
+    /**
      * The header and payload mappings syncing the queue files, created when first needed, tracking the last file of
      * each that was synced, so that the directory is synced when a round reaches a new file
      */
@@ -408,17 +539,15 @@ final class QueueSyncer implements Closeable, Describable {
         }
 
         /**
-         * Syncs the payload of an appender from the first position to the end of the entry at the last; returns true if
-         * it reached a file not synced before
+         * Syncs the payload of an appender from the first position to the given end, or to the end of the entry at the
+         * last if {@link Round#LAST_ENTRY_END}; returns true if it reached a file not synced before
          */
-        boolean syncPayload(final int appenderId, final long first, final long last) {
+        boolean syncPayload(final int appenderId, final long first, final long last, final long syncEnd) {
             final DynamicMutableMapping payload = payload(appenderId);
-            if (!payload.moveToExisting(last, EntryHeader.HEADER_LENGTH)) {
-                throw new IllegalStateException("Payload of entry at position " + last + " of appender " +
-                        appenderId + " does not exist in queue '" + files.queueName() + "'");
+            final long end = syncEnd == Round.LAST_ENTRY_END ? entryEnd(payload, appenderId, last) : syncEnd;
+            if (end <= first) {
+                return false;
             }
-            final int length = Math.max(0, payload.buffer().getInt(EntryHeaderFlyweight.OFFSET_LENGTH));
-            final long end = Headers.nextPayloadPosition(last, EntryHeader.HEADER_LENGTH + length);
             payload.sync(first, end - first);
             final long file = (end - 1) / maxPayloadFileSize;
             if (file > lastPayloadFiles[appenderId]) {
@@ -426,6 +555,15 @@ final class QueueSyncer implements Closeable, Describable {
                 return true;
             }
             return false;
+        }
+
+        private long entryEnd(final DynamicMutableMapping payload, final int appenderId, final long position) {
+            if (!payload.moveToExisting(position, EntryHeader.HEADER_LENGTH)) {
+                throw new IllegalStateException("Payload of entry at position " + position + " of appender " +
+                        appenderId + " does not exist in queue '" + files.queueName() + "'");
+            }
+            final int length = Math.max(0, payload.buffer().getInt(EntryHeaderFlyweight.OFFSET_LENGTH));
+            return Headers.nextPayloadPosition(position, EntryHeader.HEADER_LENGTH + length);
         }
 
         /** Syncs the header blocks of the given indices; returns true if they reached a file not synced before */

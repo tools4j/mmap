@@ -39,7 +39,8 @@ import java.util.function.Supplier;
 public interface DurabilityConfig {
     /**
      * Returns the interval in nanoseconds at which the entries appended so far are synced in the background, or zero
-     * to sync only when requested. Requests are served right away also with an interval.
+     * to sync only when requested. Requests are served right away also with an interval. The pages the appenders are
+     * still writing are left out unless requested, so that entries are durable within three intervals.
      *
      * @return the sync interval in nanoseconds, zero to sync only on request
      */
