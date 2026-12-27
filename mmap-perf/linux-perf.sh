@@ -52,10 +52,10 @@ Topics:
   zerofill       FileExtensionBenchmark on disk and on /dev/shm (2 x 3 min)
   checksums      LongChecksumBenchmark and RangeChecksumBenchmark (6 min)
   touch-ahead    perf-baseline.sh runs of latency, throughput, length-1000 and length-10000 at 30k msg/s on disk
-                 touching ahead adaptively (the default there), whole regions through madvise and by touching (as
-                 without madvise), and nothing, and of length-10000 at 100k msg/s instead on /dev/shm touching whole
-                 regions (the default there) through madvise and by touching, and adaptively, with the distances
-                 chosen (7 runs of 8 min)
+                 touching ahead adaptively (the default there) and whole regions, each through madvise and by
+                 touching (as without madvise), and nothing, both modes syncing every 1 ms, and of length-10000 at
+                 100k msg/s instead on /dev/shm touching whole regions (the default there) through madvise and by
+                 touching, and adaptively, with the distances chosen (10 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -93,8 +93,8 @@ runs_of() {
             sync-latency) echo sync-matrix sync-latency-perf synced-page-touch ;;
             zerofill) echo zerofill-disk zerofill-shm ;;
             checksums) echo long-checksum range-checksum ;;
-            touch-ahead) echo ta-adaptive ta-region ta-region-touch ta-off \
-                ta-region-shm ta-region-touch-shm ta-adaptive-shm ;;
+            touch-ahead) echo ta-adaptive ta-region ta-region-touch ta-adaptive-touch ta-off \
+                ta-adaptive-sync ta-region-sync ta-region-shm ta-region-touch-shm ta-adaptive-shm ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) echo "Unknown topic: $topic, must be one of: ${ALL_TOPICS[*]}" >&2; return 1 ;;
@@ -106,12 +106,19 @@ runs_of() {
 baseline() {
     local shm="latency throughput length-1000 length-10000" mode="-Dmmap.mapping.touchAhead"
     local disk="latency throughput length-1000 length-10000-30k" touch="-Dmmap.mapping.preTouch=TOUCH"
+    local sync="--sync on --sync-interval 1ms"
     case "$1" in
         ta-adaptive) echo "disk|$TOUCH_LOG||local disk, touching ahead adaptively, the default|$disk" ;;
         ta-region) echo "disk|$mode=REGION $TOUCH_LOG||local disk, touching whole regions|$disk" ;;
         ta-region-touch) echo "disk|$mode=REGION $touch $TOUCH_LOG||local disk, touching whole regions $(
             )by touching, not madvise|$disk" ;;
+        ta-adaptive-touch) echo "disk|$touch $TOUCH_LOG||local disk, touching ahead adaptively by touching, $(
+            )not madvise|$disk" ;;
         ta-off) echo "disk|$mode=OFF $TOUCH_LOG||local disk, touching nothing|$disk" ;;
+        ta-adaptive-sync) echo "disk|$TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing every 1 ms|$(
+            )$disk" ;;
+        ta-region-sync) echo "disk|$mode=REGION $TOUCH_LOG|$sync|local disk, touching whole regions and again $(
+            )after syncs, syncing every 1 ms|$disk" ;;
         ta-region-shm) echo "shm|$TOUCH_LOG||/dev/shm, touching whole regions, the default|$shm" ;;
         ta-region-touch-shm) echo "shm|$touch $TOUCH_LOG||/dev/shm, touching whole regions by touching, $(
             )not madvise|$shm" ;;
@@ -573,7 +580,10 @@ COMPARISONS=(
     "ta-region|ta-adaptive|Touch-ahead: whole regions (before) and adaptively (after), on disk"
     "ta-region|ta-region-touch|Touch-ahead whole regions: madvise (before) and touching (after), on disk"
     "ta-region-touch|ta-adaptive|Touch-ahead: whole regions by touching (before) and adaptively (after), on disk"
+    "ta-adaptive|ta-adaptive-touch|Touch-ahead adaptively: madvise (before) and touching (after), on disk"
     "ta-off|ta-adaptive|Touch-ahead: nothing (before) and adaptively (after), on disk"
+    "ta-region-sync|ta-adaptive-sync|Touch-ahead syncing every 1 ms: whole regions (before) and adaptively $(
+        )(after), on disk"
     "ta-region-shm|ta-adaptive-shm|Touch-ahead: whole regions (before) and adaptively (after), on /dev/shm"
     "ta-region-shm|ta-region-touch-shm|Touch-ahead whole regions: madvise (before) and touching (after), $(
         )on /dev/shm"
