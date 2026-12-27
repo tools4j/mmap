@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-distance jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -56,6 +56,9 @@ Topics:
                  touching (as without madvise), and nothing, both modes syncing every 1 ms, and of length-10000 at
                  100k msg/s instead on /dev/shm touching whole regions (the default there) through madvise and by
                  touching, and adaptively, with the distances chosen (10 runs of 8 min)
+  touch-distance the runs on disk of touch-ahead touching ahead adaptively, with a max distance of 512 KB and 1 MB
+                 instead of 256 KB, a lead time of 2 ms instead of 1 ms, both 1 MB and 2 ms, and syncing every 1 ms
+                 with 1 MB, compared with the default (7 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -95,6 +98,8 @@ runs_of() {
             checksums) echo long-checksum range-checksum ;;
             touch-ahead) echo ta-adaptive ta-region ta-region-touch ta-adaptive-touch ta-off \
                 ta-adaptive-sync ta-region-sync ta-region-shm ta-region-touch-shm ta-adaptive-shm ;;
+            touch-distance) echo ta-adaptive ta-max-512k ta-max-1m ta-lead-2ms ta-max-1m-lead-2ms \
+                ta-adaptive-sync ta-sync-max-1m ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) echo "Unknown topic: $topic, must be one of: ${ALL_TOPICS[*]}" >&2; return 1 ;;
@@ -107,6 +112,7 @@ baseline() {
     local shm="latency throughput length-1000 length-10000" mode="-Dmmap.mapping.touchAhead"
     local disk="latency throughput length-1000 length-10000-30k" touch="-Dmmap.mapping.preTouch=TOUCH"
     local sync="--sync on --sync-interval 1ms"
+    local max="-Dmmap.mapping.touchAheadMax" lead="-Dmmap.mapping.touchAheadLeadMicros"
     case "$1" in
         ta-adaptive) echo "disk|$TOUCH_LOG||local disk, touching ahead adaptively, the default|$disk" ;;
         ta-region) echo "disk|$mode=REGION $TOUCH_LOG||local disk, touching whole regions|$disk" ;;
@@ -119,6 +125,13 @@ baseline() {
             )$disk" ;;
         ta-region-sync) echo "disk|$mode=REGION $TOUCH_LOG|$sync|local disk, touching whole regions and again $(
             )after syncs, syncing every 1 ms|$disk" ;;
+        ta-max-512k) echo "disk|$max=524288 $TOUCH_LOG||local disk, touching ahead adaptively up to 512 KB|$disk" ;;
+        ta-max-1m) echo "disk|$max=1048576 $TOUCH_LOG||local disk, touching ahead adaptively up to 1 MB|$disk" ;;
+        ta-lead-2ms) echo "disk|$lead=2000 $TOUCH_LOG||local disk, touching ahead adaptively 2 ms ahead|$disk" ;;
+        ta-max-1m-lead-2ms) echo "disk|$max=1048576 $lead=2000 $TOUCH_LOG||local disk, touching ahead adaptively $(
+            )2 ms ahead up to 1 MB|$disk" ;;
+        ta-sync-max-1m) echo "disk|$max=1048576 $TOUCH_LOG|$sync|local disk, touching ahead adaptively up to 1 MB, $(
+            )syncing every 1 ms|$disk" ;;
         ta-region-shm) echo "shm|$TOUCH_LOG||/dev/shm, touching whole regions, the default|$shm" ;;
         ta-region-touch-shm) echo "shm|$touch $TOUCH_LOG||/dev/shm, touching whole regions by touching, $(
             )not madvise|$shm" ;;
@@ -584,6 +597,13 @@ COMPARISONS=(
     "ta-off|ta-adaptive|Touch-ahead: nothing (before) and adaptively (after), on disk"
     "ta-region-sync|ta-adaptive-sync|Touch-ahead syncing every 1 ms: whole regions (before) and adaptively $(
         )(after), on disk"
+    "ta-adaptive|ta-max-512k|Touch-ahead adaptively: max distance 256 KB (before) and 512 KB (after), on disk"
+    "ta-adaptive|ta-max-1m|Touch-ahead adaptively: max distance 256 KB (before) and 1 MB (after), on disk"
+    "ta-adaptive|ta-lead-2ms|Touch-ahead adaptively: lead time 1 ms (before) and 2 ms (after), on disk"
+    "ta-max-1m|ta-max-1m-lead-2ms|Touch-ahead adaptively up to 1 MB: lead time 1 ms (before) and 2 ms (after), $(
+        )on disk"
+    "ta-adaptive-sync|ta-sync-max-1m|Touch-ahead adaptively syncing every 1 ms: max distance 256 KB (before) and $(
+        )1 MB (after), on disk"
     "ta-region-shm|ta-adaptive-shm|Touch-ahead: whole regions (before) and adaptively (after), on /dev/shm"
     "ta-region-shm|ta-region-touch-shm|Touch-ahead whole regions: madvise (before) and touching (after), $(
         )on /dev/shm"
