@@ -124,6 +124,20 @@ class TouchAheadCellTest {
     }
 
     @Test
+    void reusesDeferredRegionReleasedJustBeforeMovingBack() {
+        move(0);
+        final long held = cell.regionAddress();
+        assertTrue(cell.hold(held));
+        move(1);
+        cell.release(held);
+        assertEquals(List.of("unmap:1"), move(0), "reused, not unmapped");
+        assertEquals(held, regionAddress);
+        assertEquals(List.of("map:1", "unmap:0"), move(1));
+        close();
+        assertEquals(0, regionMapper.mapped());
+    }
+
+    @Test
     void unmapsReusedRegionLeftAgainOnceReleased() {
         move(0);
         final long held = cell.regionAddress();
