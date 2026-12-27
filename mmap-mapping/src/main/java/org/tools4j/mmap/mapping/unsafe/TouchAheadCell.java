@@ -122,11 +122,12 @@ public final class TouchAheadCell {
                               final RegionMapper regionMapper) {
         publishedPage = position >>> PAGE_SHIFT;
         cells.putLongOpaque(POSITION_OFFSET, position);
-        leave(cells.getAndSetLong(ADDRESS_OFFSET, regionAddress), oldRegionPosition, oldRegionAddress, regionMapper);
+        //NOTE: before leaving, as a release processed by leave must not unmap the region reused
         if (deferral != 0 && deferredPosition == regionPosition) {
             assert deferredAddress == regionAddress : "deferred region must be reused";
             deferredReused = true;
         }
+        leave(cells.getAndSetLong(ADDRESS_OFFSET, regionAddress), oldRegionPosition, oldRegionAddress, regionMapper);
     }
 
     /**
