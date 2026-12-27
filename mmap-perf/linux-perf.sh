@@ -27,8 +27,8 @@ TOUCH_LOG="-Dorg.slf4j.simpleLogger.log.org.tools4j.mmap.mapping.unsafe.AsyncRun
 usage() {
     cat <<EOF
 Usage:
-  $0 run [--quick] [--dry-run] [--out <dir>] [<topic>...]
-      runs the topics, by default:
+  $0 run [--quick] [--dry-run] [--out <dir>] [<topic or run>...]
+      runs the topics, or single runs of them such as ta-adaptive, by default:
         ${DEFAULT_TOPICS[*]}
       prints first what runs, what is skipped and why, and the estimated time; writes the results, summary.md and
       an archive of both to the output directory (default mmap-perf/results/linux-perf/<timestamp>); given an
@@ -102,7 +102,11 @@ runs_of() {
                 ta-adaptive-sync ta-sync-max-1m ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
-            *) echo "Unknown topic: $topic, must be one of: ${ALL_TOPICS[*]}" >&2; return 1 ;;
+            *) if baseline "$topic" > /dev/null || other "$topic" > /dev/null; then
+                   echo "$topic"
+               else
+                   echo "Unknown topic or run: $topic, topics: ${ALL_TOPICS[*]}" >&2; return 1
+               fi ;;
         esac
     done | tr ' ' '\n' | awk '!seen[$0]++'
 }
