@@ -32,7 +32,7 @@ import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
-import org.tools4j.mmap.mapping.config.ZeroFillMode;
+import org.tools4j.mmap.mapping.config.ZeroFillMethod;
 
 import java.io.File;
 import java.io.IOException;
@@ -69,9 +69,9 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
                               final ErrorListener errorListener) {
         this.file = requireNonNull(file);
         this.fileHandle = new FileHandle(this, AccessMode.READ_ONLY, file, null, fileInitialiser, 0,
-                ZeroFillMode.WRITE,
+                ZeroFillMethod.WRITE,
                 lifecycleListener, errorListener);
-        this.preToucher = new PreToucher(this, file, false, MappingConfigurations.defaultPreTouchMode(),
+        this.preToucher = new PreToucher(this, file, false, MappingConfigurations.defaultPreTouchMethod(),
                 errorListener);
     }
 

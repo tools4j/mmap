@@ -147,8 +147,8 @@ Mappings use huge pages where the file system provides them, on Linux:
 * on `hugetlbfs`, every page is a huge page, typically 2 MB or 1 GB. The region size, the overlap size and the min and
   max file sizes of a writable file must be multiples of the huge page size, which creating the file mapper checks; the
   overlap size is 0 unless set. As `hugetlbfs` cannot write to files, new file space is never written: the file
-  initialiser `ZERO` allocates it through `fallocate` (zero fill mode `AUTO` or `FALLOCATE`), or extends the file, whose
-  new pages the kernel zeroes itself, while `MINUS_ONE` and zero fill mode `WRITE` are rejected.
+  initialiser `ZERO` allocates it through `fallocate` (zero fill method `AUTO` or `FALLOCATE`), or extends the file, whose
+  new pages the kernel zeroes itself, while `MINUS_ONE` and zero fill method `WRITE` are rejected.
 * on `tmpfs` mounted with `huge=always`, the kernel allocates transparent huge pages where it can. Files growing by
   their min file size plus the overlap currently get mostly pages smaller than 2 MB.
 

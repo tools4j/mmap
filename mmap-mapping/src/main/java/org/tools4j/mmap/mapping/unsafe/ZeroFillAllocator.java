@@ -30,7 +30,7 @@ import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
-import org.tools4j.mmap.mapping.config.ZeroFillMode;
+import org.tools4j.mmap.mapping.config.ZeroFillMethod;
 
 import java.io.File;
 import java.io.IOException;
@@ -42,8 +42,8 @@ import static org.tools4j.mmap.mapping.config.MappingConfigurations.ZERO_FILL_PR
 
 /**
  * Allocates new space of a writable file natively instead of writing zeros, if the file is initialised by
- * {@link FileInitialiser#ZERO} and the {@link ZeroFillMode} and platform allow it, warning as the mode asks for when
- * zeros are written instead; used by a {@link FileHandle} for its file.
+ * {@link FileInitialiser#ZERO} and the {@link ZeroFillMethod} and platform allow it, warning as the method asks for
+ * when zeros are written instead; used by a {@link FileHandle} for its file.
  */
 final class ZeroFillAllocator {
     /** The results of native allocation reported once per JVM, as bits by ordinal */
@@ -52,7 +52,7 @@ final class ZeroFillAllocator {
     private final Describable owner;
     private final File file;
     private final boolean allocates;
-    private final ZeroFillMode zeroFillMode;
+    private final ZeroFillMethod zeroFillMethod;
     private final ErrorListener errorListener;
 
     /**
@@ -62,26 +62,26 @@ final class ZeroFillAllocator {
      * @param accessMode      the access mode of the file, allocating natively for writable files only
      * @param file            the file, for reference in warnings
      * @param fileInitialiser the initialiser of the file, allocating natively for {@link FileInitialiser#ZERO} only
-     * @param zeroFillMode    whether and when to allocate natively
+     * @param zeroFillMethod    whether and when to allocate natively
      * @param errorListener   the listener warned when zeros are written instead of allocating natively
      */
     ZeroFillAllocator(final Describable owner,
                       final AccessMode accessMode,
                       final File file,
                       final FileInitialiser fileInitialiser,
-                      final ZeroFillMode zeroFillMode,
+                      final ZeroFillMethod zeroFillMethod,
                       final ErrorListener errorListener) {
         this.owner = requireNonNull(owner);
         this.file = requireNonNull(file);
-        this.zeroFillMode = requireNonNull(zeroFillMode);
+        this.zeroFillMethod = requireNonNull(zeroFillMethod);
         this.allocates = accessMode == AccessMode.READ_WRITE && fileInitialiser == FileInitialiser.ZERO &&
-                zeroFillMode != ZeroFillMode.WRITE;
+                zeroFillMethod != ZeroFillMethod.WRITE;
         this.errorListener = requireNonNull(errorListener);
     }
 
     /**
      * Allocates the new space natively while holding the exclusive lock, if the file is writable, initialised by
-     * {@link FileInitialiser#ZERO}, and the zero fill mode and platform allow it.
+     * {@link FileInitialiser#ZERO}, and the zero fill method and platform allow it.
      *
      * @param lock        the lock of the file's lock file, held exclusively
      * @param channel     the channel of the file
@@ -96,11 +96,11 @@ final class ZeroFillAllocator {
             return false;
         }
         final FileAllocation allocation = FileChannels.allocate(lock, channel, currentSize, size - currentSize,
-                zeroFillMode == ZeroFillMode.FALLOCATE);
+                zeroFillMethod == ZeroFillMethod.FALLOCATE);
         if (allocation == FileAllocation.ALLOCATED) {
             return true;
         }
-        if (warns(zeroFillMode, allocation) &&
+        if (warns(zeroFillMethod, allocation) &&
                 (allocation == FileAllocation.FILE_SYSTEM_UNSUPPORTED || firstReport(allocation))) {
             errorListener.onWarning(owner, "Zero fill writes zeros instead of allocating file space, as " +
                     allocation.description() + ", for file " + file + "; set " + ZERO_FILL_PROPERTY +
@@ -110,15 +110,15 @@ final class ZeroFillAllocator {
     }
 
     /**
-     * Returns true if the zero fill mode warns about the allocation result: AUTO only about native access not being
+     * Returns true if the zero fill method warns about the allocation result: AUTO only about native access not being
      * enabled, FALLOCATE about any reason for writing zeros; the file system is detected once per lock file
      */
-    static boolean warns(final ZeroFillMode zeroFillMode, final FileAllocation allocation) {
+    static boolean warns(final ZeroFillMethod zeroFillMethod, final FileAllocation allocation) {
         return switch (allocation) {
             case ALLOCATED, SKIPPED -> false;
-            case NATIVE_ACCESS_DISABLED -> zeroFillMode != ZeroFillMode.WRITE;
+            case NATIVE_ACCESS_DISABLED -> zeroFillMethod != ZeroFillMethod.WRITE;
             case JDK_UNSUPPORTED, PLATFORM_UNSUPPORTED, NATIVE_ACCESS_DENIED, FILE_SYSTEM_UNSUPPORTED ->
-                    zeroFillMode == ZeroFillMode.FALLOCATE;
+                    zeroFillMethod == ZeroFillMethod.FALLOCATE;
         };
     }
 

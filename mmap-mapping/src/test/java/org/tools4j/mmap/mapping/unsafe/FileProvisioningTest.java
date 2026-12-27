@@ -30,7 +30,7 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.api.PreAccessHook;
-import org.tools4j.mmap.mapping.config.ZeroFillMode;
+import org.tools4j.mmap.mapping.config.ZeroFillMethod;
 
 import java.io.File;
 import java.io.IOException;
@@ -57,20 +57,20 @@ class FileProvisioningTest {
 
     private static FileProvisioning provisioning(final FileInitialiser initialiser,
                                                  final long minFileSize,
-                                                 final ZeroFillMode zeroFillMode) {
-        return new FileProvisioning(OWNER, initialiser, minFileSize, zeroFillMode, ErrorListener.NO_OP);
+                                                 final ZeroFillMethod zeroFillMethod) {
+        return new FileProvisioning(OWNER, initialiser, minFileSize, zeroFillMethod, ErrorListener.NO_OP);
     }
 
     @Test
     void initialisersWritingToTheFileAreRejectedOnHugetlbfs() {
         final File file = tempDir.resolve("huge.map").toFile();
         assertThrows(IllegalArgumentException.class, () -> provisioning(FileInitialiser.MINUS_ONE, HUGE_PAGE_SIZE,
-                ZeroFillMode.AUTO).forFile(file, READ_WRITE, HUGE_PAGE_SIZE));
+                ZeroFillMethod.AUTO).forFile(file, READ_WRITE, HUGE_PAGE_SIZE));
         assertThrows(IllegalArgumentException.class, () -> provisioning(FileInitialiser.ZERO, HUGE_PAGE_SIZE,
-                ZeroFillMode.WRITE).forFile(file, READ_WRITE, HUGE_PAGE_SIZE));
+                ZeroFillMethod.WRITE).forFile(file, READ_WRITE, HUGE_PAGE_SIZE));
         assertThrows(IllegalArgumentException.class, () -> provisioning(FileInitialiser.ZERO, HUGE_PAGE_SIZE / 2,
-                ZeroFillMode.AUTO).forFile(file, READ_WRITE, HUGE_PAGE_SIZE), "min file size");
-        provisioning(FileInitialiser.MINUS_ONE, HUGE_PAGE_SIZE / 2, ZeroFillMode.WRITE)
+                ZeroFillMethod.AUTO).forFile(file, READ_WRITE, HUGE_PAGE_SIZE), "min file size");
+        provisioning(FileInitialiser.MINUS_ONE, HUGE_PAGE_SIZE / 2, ZeroFillMethod.WRITE)
                 .forFile(file, READ_ONLY, HUGE_PAGE_SIZE);//only checked, never written
     }
 
@@ -78,7 +78,7 @@ class FileProvisioningTest {
     void hugePageFilesAreExtendedInHugePageMultiplesOnly() throws IOException {
         for (final FileInitialiser initialiser : new FileInitialiser[] {FileInitialiser.LAZY, FileInitialiser.ZERO}) {
             final File file = tempDir.resolve("huge_" + initialiser + ".map").toFile();
-            final FileProvisioner provisioner = provisioning(initialiser, HUGE_PAGE_SIZE, ZeroFillMode.AUTO)
+            final FileProvisioner provisioner = provisioning(initialiser, HUGE_PAGE_SIZE, ZeroFillMethod.AUTO)
                     .forFile(file, READ_WRITE, HUGE_PAGE_SIZE);
             try (final RandomAccessFile raf = new RandomAccessFile(file, "rw");
                  final LockFile lock = LockFile.openReadWrite(LockFile.fileFor(file))) {
@@ -108,7 +108,7 @@ class FileProvisioningTest {
             }
         };
         final File file = tempDir.resolve("custom.map").toFile();
-        final FileProvisioner provisioner = provisioning(accessMode -> hook, HUGE_PAGE_SIZE, ZeroFillMode.AUTO)
+        final FileProvisioner provisioner = provisioning(accessMode -> hook, HUGE_PAGE_SIZE, ZeroFillMethod.AUTO)
                 .forFile(file, READ_WRITE, HUGE_PAGE_SIZE);
         try (final RandomAccessFile raf = new RandomAccessFile(file, "rw");
              final LockFile lock = LockFile.openReadWrite(LockFile.fileFor(file))) {
@@ -127,7 +127,7 @@ class FileProvisioningTest {
     @Test
     void fileOpenedWithoutLockFileIsCheckedOnly() throws IOException {
         final File file = tempDir.resolve("checked.map").toFile();
-        final FileProvisioner provisioner = provisioning(FileInitialiser.ZERO, 2 * HUGE_PAGE_SIZE, ZeroFillMode.AUTO)
+        final FileProvisioner provisioner = provisioning(FileInitialiser.ZERO, 2 * HUGE_PAGE_SIZE, ZeroFillMethod.AUTO)
                 .forFile(file, READ_ONLY, 0);
         try (final RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
             raf.setLength(HUGE_PAGE_SIZE);

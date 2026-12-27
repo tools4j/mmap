@@ -31,7 +31,7 @@ import java.io.UncheckedIOException;
 /**
  * How mapping ahead touches pages, faulting them in before the thread using a mapping gets there, part of the
  * {@link AsyncMappingConfig}: ahead of the mapping's position at a distance adapting to its progress, or whole regions
- * as they are mapped ahead. Pages are touched as the {@link PreTouchMode} defines, through {@code madvise} or by
+ * as they are mapped ahead. Pages are touched as the {@link PreTouchMethod} defines, through {@code madvise} or by
  * touching them. A sync write-protects pages, so pages ahead are touched again after a sync of the file.
  * <p>
  * {@link #AUTO} is {@linkplain #resolve(File) resolved} per file when a region mapper is created.

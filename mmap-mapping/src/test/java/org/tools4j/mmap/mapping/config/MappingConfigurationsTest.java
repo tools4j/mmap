@@ -93,14 +93,14 @@ class MappingConfigurationsTest {
 
     @Test
     void zeroFillPropertyDefaultsToAuto() {
-        assertSame(ZeroFillMode.AUTO, MappingConfigurations.ZERO_FILL_DEFAULT);
-        assertSame(ZeroFillMode.AUTO, MappingConfigurations.defaultZeroFillMode());
-        for (final ZeroFillMode mode : ZeroFillMode.values()) {
-            System.setProperty(MappingConfigurations.ZERO_FILL_PROPERTY, mode.name());
-            assertSame(mode, MappingConfigurations.defaultZeroFillMode());
+        assertSame(ZeroFillMethod.AUTO, MappingConfigurations.ZERO_FILL_DEFAULT);
+        assertSame(ZeroFillMethod.AUTO, MappingConfigurations.defaultZeroFillMethod());
+        for (final ZeroFillMethod method : ZeroFillMethod.values()) {
+            System.setProperty(MappingConfigurations.ZERO_FILL_PROPERTY, method.name());
+            assertSame(method, MappingConfigurations.defaultZeroFillMethod());
         }
         System.setProperty(MappingConfigurations.ZERO_FILL_PROPERTY, "ON");
-        assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultZeroFillMode);
+        assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultZeroFillMethod);
     }
 
     @Test

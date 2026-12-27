@@ -31,7 +31,7 @@ import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
-import org.tools4j.mmap.mapping.config.ZeroFillMode;
+import org.tools4j.mmap.mapping.config.ZeroFillMethod;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -79,10 +79,10 @@ final class FileHandle implements Closeable {
      * @param fileInitialiser   the initialiser providing the hook invoked when the file is opened or extended
      * @param minFileSize       the min size to set for a writable file and to expect for a read-only file, or zero
      *                          for none
-     * @param zeroFillMode      how new space is filled if the initialiser is {@link FileInitialiser#ZERO}
+     * @param zeroFillMethod      how new space is filled if the initialiser is {@link FileInitialiser#ZERO}
      * @param lifecycleListener the listener notified when the file is created and when it is opened and closed
      * @param errorListener     the listener notified about errors when closing the file, and warned when new space
-     *                          is filled with zeros, not allocated natively as the zero fill mode asks for
+     *                          is filled with zeros, not allocated natively as the zero fill method asks for
      */
     FileHandle(final Describable owner,
                final AccessMode accessMode,
@@ -90,14 +90,14 @@ final class FileHandle implements Closeable {
                final File lockFile,
                final FileInitialiser fileInitialiser,
                final long minFileSize,
-               final ZeroFillMode zeroFillMode,
+               final ZeroFillMethod zeroFillMethod,
                final LifecycleListener lifecycleListener,
                final ErrorListener errorListener) {
         this.owner = requireNonNull(owner);
         this.file = requireNonNull(file);
         this.accessMode = requireNonNull(accessMode);
         this.lockFile = accessMode == AccessMode.READ_ONLY ? null : lockFile;
-        this.provisioning = new FileProvisioning(owner, fileInitialiser, minFileSize, zeroFillMode, errorListener);
+        this.provisioning = new FileProvisioning(owner, fileInitialiser, minFileSize, zeroFillMethod, errorListener);
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.errorListener = requireNonNull(errorListener);
     }

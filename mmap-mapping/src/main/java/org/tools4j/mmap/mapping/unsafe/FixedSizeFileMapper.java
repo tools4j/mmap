@@ -97,9 +97,9 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
         this.fileSize = fileSize;
         this.accessMode = requireNonNull(accessMode);
         this.preToucher = new PreToucher(this, file, accessMode != AccessMode.READ_ONLY,
-                MappingConfigurations.defaultPreTouchMode(), errorListener);
+                MappingConfigurations.defaultPreTouchMethod(), errorListener);
         this.fileHandle = new FileHandle(this, accessMode, file, lockFile, fileInitialiser, fileSize,
-                MappingConfigurations.defaultZeroFillMode(),
+                MappingConfigurations.defaultZeroFillMethod(),
                 lifecycleListener, errorListener);
         fileHandle.ensureOpen();
     }

@@ -34,7 +34,7 @@ import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.api.PreAccessHook;
-import org.tools4j.mmap.mapping.config.ZeroFillMode;
+import org.tools4j.mmap.mapping.config.ZeroFillMethod;
 
 import java.io.File;
 import java.io.IOException;
@@ -68,14 +68,14 @@ class FileHandleTest {
     private Path path;
 
     private FileHandle fileHandle(final AccessMode accessMode, final FileInitialiser initialiser, final long minSize) {
-        return fileHandle(accessMode, initialiser, minSize, ZeroFillMode.WRITE, ErrorListener.NO_OP);
+        return fileHandle(accessMode, initialiser, minSize, ZeroFillMethod.WRITE, ErrorListener.NO_OP);
     }
 
     private FileHandle fileHandle(final AccessMode accessMode, final FileInitialiser initialiser, final long minSize,
-                                  final ZeroFillMode zeroFillMode, final ErrorListener errorListener) {
+                                  final ZeroFillMethod zeroFillMethod, final ErrorListener errorListener) {
         path = tempDir.resolve("handle.map");
         return new FileHandle(OWNER, accessMode, path.toFile(), FileHandle.lockFileFor(accessMode, path.toFile()),
-                initialiser, minSize, zeroFillMode,
+                initialiser, minSize, zeroFillMethod,
                 LifecycleListener.NO_OP, errorListener);
     }
 
@@ -95,7 +95,7 @@ class FileHandleTest {
         };
         path = tempDir.resolve("handle.map");
         try (final FileHandle handle = new FileHandle(OWNER, AccessMode.READ_WRITE, path.toFile(), null, initialiser,
-                SIZE, ZeroFillMode.WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
+                SIZE, ZeroFillMethod.WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
             assertEquals(SIZE, fileSize(handle));
             assertEquals(List.of(AccessMode.READ_ONLY), hooksInvoked, "validated, not initialised");
             final IllegalStateException exception = assertThrows(IllegalStateException.class,
@@ -104,7 +104,7 @@ class FileHandleTest {
         }
         assertEquals(SIZE, Files.size(path), "not extended");
         try (final FileHandle handle = new FileHandle(OWNER, AccessMode.READ_WRITE, path.toFile(), null, initialiser,
-                2L * SIZE, ZeroFillMode.WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
+                2L * SIZE, ZeroFillMethod.WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
             assertThrows(IllegalArgumentException.class, handle::channel, "shorter than min size");
         }
     }
@@ -129,9 +129,9 @@ class FileHandleTest {
     }
 
     @ParameterizedTest(name = "zeroFill={0}")
-    @EnumSource(ZeroFillMode.class)
+    @EnumSource(ZeroFillMethod.class)
     @DisabledOnOs(value = WINDOWS, disabledReason = "allocated size measured with du")
-    void zeroAllocatesNewFileSpace(final ZeroFillMode zeroFillMode) throws Exception {
+    void zeroAllocatesNewFileSpace(final ZeroFillMethod zeroFillMethod) throws Exception {
         final List<String> warnings = new ArrayList<>();
         final ErrorListener errorListener = new ErrorListener() {
             @Override
@@ -139,14 +139,14 @@ class FileHandleTest {
                 warnings.add(message.toString());
             }
         };
-        try (final FileHandle handle = fileHandle(AccessMode.READ_WRITE, FileInitialiser.ZERO, SIZE, zeroFillMode,
+        try (final FileHandle handle = fileHandle(AccessMode.READ_WRITE, FileInitialiser.ZERO, SIZE, zeroFillMethod,
                 errorListener)) {
             handle.extendTo(2L * SIZE);
         }
         assertEquals(2L * SIZE, Files.size(path));
         assertTrue(allocatedBytes(path) >= 2L * SIZE, "allocated bytes: " + allocatedBytes(path));
         assertFilled(Files.readAllBytes(path), 0, (byte) 0);
-        if (zeroFillMode != ZeroFillMode.FALLOCATE) {//warns once per JVM if unsupported, so maybe in another test
+        if (zeroFillMethod != ZeroFillMethod.FALLOCATE) {//warns once per JVM if unsupported, so maybe in another test
             assertEquals(List.of(), warnings);
         }
     }

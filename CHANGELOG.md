@@ -145,18 +145,18 @@ Notable changes per release. Entries are curated from the commits since the prev
 - The file initialiser `ZERO` allocates new file space with `fallocate` on 64-bit Linux with Java 22 or later instead
   of writing zeros, holding the file lock for microseconds rather than about a millisecond per 2 MB and writing no
   zeros to disk before the data; it needs native access, enabled with `--enable-native-access=ALL-UNNAMED`. The system
-  property `mmap.mapping.zeroFill` selects the mode: `AUTO` (the default, allocating if native access is enabled),
+  property `mmap.mapping.zeroFill` selects the method: `AUTO` (the default, allocating if native access is enabled),
   `FALLOCATE` (allocating whenever the JVM allows it, warning when writing zeros instead) or `WRITE` (always writing
   zeros), see [Zero fill](docs/jvm-options.md#zero-fill). A file system without `fallocate` is detected once per file.
 - Mapping ahead pre-touches pages with one `madvise` call on 64-bit Linux 5.14 or later with Java 22 or later instead
   of touching every page: `MADV_POPULATE_WRITE` for writable mappings, about three times as fast on a disk, and
   `MADV_POPULATE_READ` for read-only ones, which were not pre-touched before; it needs native access, enabled with
-  `--enable-native-access=ALL-UNNAMED`. The system property `mmap.mapping.preTouch` selects the mode: `AUTO` (the
+  `--enable-native-access=ALL-UNNAMED`. The system property `mmap.mapping.preTouch` selects the method: `AUTO` (the
   default, through `madvise` if native access is enabled), `MADVISE` (whenever the JVM allows it, warning when
   touching instead) or `TOUCH` (always touching), see [Pre-touching](docs/jvm-options.md#pre-touching).
 - Writable files and queues on `hugetlbfs`, mapped with huge pages: region, overlap and file sizes must be multiples of
   the huge page size, new file space is allocated through `fallocate` or by extending the file, never written
-  (`MINUS_ONE` and zero fill mode `WRITE` are rejected there), and queues there don't sync (sync mode `ON` is rejected)
+  (`MINUS_ONE` and zero fill method `WRITE` are rejected there), and queues there don't sync (sync mode `ON` is rejected)
   and have a meta file of one huge page; a queue's stored layout is checked when it is opened, see
   [Huge pages](docs/mappings.md#huge-pages) and [Huge pages](docs/queues.md#huge-pages) of queues.
 - `ErrorLogThrottle` (`org.tools4j.mmap.core.logging`), which the logging error listener uses to suppress

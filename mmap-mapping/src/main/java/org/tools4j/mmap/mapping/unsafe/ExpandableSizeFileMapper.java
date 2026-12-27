@@ -138,9 +138,9 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
         }
         this.overlapSize = overlapSize;
         this.fileHandle = new FileHandle(this, AccessMode.READ_WRITE, file, lockFile, fileInitialiser,
-                minFileSize == 0 ? 0 : minFileSize + overlapSize, MappingConfigurations.defaultZeroFillMode(),
+                minFileSize == 0 ? 0 : minFileSize + overlapSize, MappingConfigurations.defaultZeroFillMethod(),
                 lifecycleListener, errorListener);
-        this.preToucher = new PreToucher(this, file, true, MappingConfigurations.defaultPreTouchMode(),
+        this.preToucher = new PreToucher(this, file, true, MappingConfigurations.defaultPreTouchMethod(),
                 errorListener);
     }
 

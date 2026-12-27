@@ -76,7 +76,7 @@ The file initialiser `ZERO` fills new file space with zeros when a file is creat
 file's lock. On Linux with Java 22 or later it allocates the space with `fallocate` through FFM instead of writing
 zeros: the space reads as zero, a full disk is still reported when the file is extended, the lock is held for
 microseconds rather than about a millisecond per 2 MB, and the zeros are not written to disk before the data. Where
-`fallocate` cannot be used, zeros are written as before. The system property `mmap.mapping.zeroFill` selects the mode:
+`fallocate` cannot be used, zeros are written as before. The system property `mmap.mapping.zeroFill` selects the method:
 
 | Situation | `AUTO` (default) | `FALLOCATE` | `WRITE` |
 |---|---|---|---|
@@ -94,7 +94,7 @@ A mapping strategy mapping ahead asynchronously pre-touches the pages of each re
 using the region later takes no page faults. On Linux 5.14 or later with Java 22 or later, it populates the pages
 with one `madvise` call through FFM: `MADV_POPULATE_WRITE` for writable mappings, `MADV_POPULATE_READ` for read-only
 ones. Otherwise it touches every page, writing to writable ones and reading read-only ones. On a disk, populating
-64 MB took about a third of the time of touching it. The system property `mmap.mapping.preTouch` selects the mode:
+64 MB took about a third of the time of touching it. The system property `mmap.mapping.preTouch` selects the method:
 
 | Situation | `AUTO` (default) | `MADVISE` | `TOUCH` |
 |---|---|---|---|

@@ -34,7 +34,7 @@ import org.tools4j.mmap.core.internal.LockFile;
 import org.tools4j.mmap.core.internal.OS;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
-import org.tools4j.mmap.mapping.config.ZeroFillMode;
+import org.tools4j.mmap.mapping.config.ZeroFillMethod;
 
 import java.io.File;
 import java.io.IOException;
@@ -59,14 +59,14 @@ class ZeroFillAllocatorTest {
     Path tempDir;
 
     @ParameterizedTest(name = "zeroFill={0}")
-    @EnumSource(ZeroFillMode.class)
-    void allocatesForZeroOnlyWhereSupported(final ZeroFillMode zeroFillMode) throws IOException {
+    @EnumSource(ZeroFillMethod.class)
+    void allocatesForZeroOnlyWhereSupported(final ZeroFillMethod zeroFillMethod) throws IOException {
         final FileInitialiser[] initialisers = {FileInitialiser.LAZY, FileInitialiser.ZERO, FileInitialiser.MINUS_ONE};
         for (final FileInitialiser initialiser : initialisers) {
-            final File file = tempDir.resolve(initialiser + "_" + zeroFillMode + ".map").toFile();
+            final File file = tempDir.resolve(initialiser + "_" + zeroFillMethod + ".map").toFile();
             final ZeroFillAllocator allocator = new ZeroFillAllocator(OWNER, AccessMode.READ_WRITE, file, initialiser,
-                    zeroFillMode, ErrorListener.NO_OP);
-            final boolean allocates = initialiser == FileInitialiser.ZERO && zeroFillMode != ZeroFillMode.WRITE &&
+                    zeroFillMethod, ErrorListener.NO_OP);
+            final boolean allocates = initialiser == FileInitialiser.ZERO && zeroFillMethod != ZeroFillMethod.WRITE &&
                     NATIVE_ALLOCATION;
             try (final RandomAccessFile raf = new RandomAccessFile(file, "rw");
                  final LockFile lock = LockFile.openReadWrite(LockFile.fileFor(file))) {
@@ -84,11 +84,11 @@ class ZeroFillAllocatorTest {
     }
 
     @ParameterizedTest(name = "zeroFill={0}")
-    @EnumSource(ZeroFillMode.class)
-    void readOnlyFileIsNeverAllocated(final ZeroFillMode zeroFillMode) throws IOException {
+    @EnumSource(ZeroFillMethod.class)
+    void readOnlyFileIsNeverAllocated(final ZeroFillMethod zeroFillMethod) throws IOException {
         final File file = tempDir.resolve("readOnly.map").toFile();
         final ZeroFillAllocator allocator = new ZeroFillAllocator(OWNER, AccessMode.READ_ONLY, file,
-                FileInitialiser.ZERO, zeroFillMode, ErrorListener.NO_OP);
+                FileInitialiser.ZERO, zeroFillMethod, ErrorListener.NO_OP);
         try (final RandomAccessFile raf = new RandomAccessFile(file, "rw");
              final LockFile lock = LockFile.openReadWrite(LockFile.fileFor(file))) {
             lock.lock();
@@ -102,13 +102,13 @@ class ZeroFillAllocatorTest {
     }
 
     @Test
-    void zeroFillModesWarnAboutWritingZerosAsDocumented() {
+    void zeroFillMethodsWarnAboutWritingZerosAsDocumented() {
         for (final FileAllocation allocation : FileAllocation.values()) {
-            assertFalse(ZeroFillAllocator.warns(ZeroFillMode.WRITE, allocation), "WRITE, " + allocation);
+            assertFalse(ZeroFillAllocator.warns(ZeroFillMethod.WRITE, allocation), "WRITE, " + allocation);
             assertEquals(allocation == FileAllocation.NATIVE_ACCESS_DISABLED,
-                    ZeroFillAllocator.warns(ZeroFillMode.AUTO, allocation), "AUTO, " + allocation);
+                    ZeroFillAllocator.warns(ZeroFillMethod.AUTO, allocation), "AUTO, " + allocation);
             assertEquals(allocation != FileAllocation.ALLOCATED && allocation != FileAllocation.SKIPPED,
-                    ZeroFillAllocator.warns(ZeroFillMode.FALLOCATE, allocation), "FALLOCATE, " + allocation);
+                    ZeroFillAllocator.warns(ZeroFillMethod.FALLOCATE, allocation), "FALLOCATE, " + allocation);
         }
     }
 }
