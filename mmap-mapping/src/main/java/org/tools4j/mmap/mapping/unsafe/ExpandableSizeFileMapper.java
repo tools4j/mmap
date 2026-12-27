@@ -217,11 +217,12 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
     public void sync(final long position, final long address, final int offset, final int length) {
         assert position >= 0;
         validateNotClosed(this);
-        final FileChannel channel = fileHandle.channel();
-        if (channel == null) {
-            throw new IllegalStateException("Failed to open file channel for file " + file);
-        }
-        FileChannels.force(channel, address + offset, length);
+        fileHandle.sync(address + offset, length);
+    }
+
+    @Override
+    public long syncCount() {
+        return fileHandle.syncCount();
     }
 
     private void ensureFileLength(final long minLength) {

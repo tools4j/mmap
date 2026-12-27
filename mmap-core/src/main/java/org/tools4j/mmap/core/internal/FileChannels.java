@@ -75,9 +75,7 @@ public enum FileChannels {
     private static final int COUNTER_PADDING = CACHE_LINE_LENGTH / Long.BYTES;
     private static final int MAPPED_BYTES = COUNTER_PADDING;
     private static final int MAPPING_COUNT = COUNTER_PADDING + 1;
-    //NOTE: on a line of its own, incremented by every sync
-    private static final int SYNC_COUNT = MAPPING_COUNT + 1 + COUNTER_PADDING;
-    private static final AtomicLongArray COUNTERS = new AtomicLongArray(SYNC_COUNT + 1 + COUNTER_PADDING);
+    private static final AtomicLongArray COUNTERS = new AtomicLongArray(MAPPING_COUNT + 1 + COUNTER_PADDING);
 
     /**
      * Returns the number of bytes currently mapped through {@link #map(FileChannel, MapMode, long, long)} and not
@@ -97,16 +95,6 @@ public enum FileChannels {
      */
     public static long mappingCount() {
         return COUNTERS.get(MAPPING_COUNT);
-    }
-
-    /**
-     * Returns the number of syncs through {@link #force(FileChannel, long, long)} completed so far in this JVM, for
-     * instance to touch pages again, which syncing write-protects.
-     *
-     * @return the number of syncs completed
-     */
-    public static long syncCount() {
-        return COUNTERS.getOpaque(SYNC_COUNT);
     }
 
     /**
@@ -167,17 +155,20 @@ public enum FileChannels {
      * drive's write cache, and {@code FlushViewOfFile} followed by {@code FlushFileBuffers} of the channel's file on
      * Windows. The
      * range may start and end anywhere in the mapping, it is extended to whole pages. Allocates nothing if successful.
+     * A completed sync is counted in the {@linkplain LockFile#syncCount() sync count} of the lock file.
      *
+     * @param lock        a handle of the lock file guarding the mapped file, or null if the file has none, which then
+     *                    counts no syncs
      * @param fileChannel the channel of the mapped file, needed on Windows only
      * @param address     the address of the range, in a mapping of the file mapped through
      *                    {@link #map(FileChannel, MapMode, long, long)}
      * @param length      the length of the range, not beyond the end of the mapping
      * @throws UncheckedIOException if writing fails with an I/O error, for instance if the disk is full
      */
-    public static void force(final FileChannel fileChannel, final long address, final long length) {
+    public static void force(final LockFile lock, final FileChannel fileChannel, final long address,
+                             final long length) {
         try {
             Internals.FORCE.invokeExact(fileChannel, address, false, 0L, length);
-            COUNTERS.getAndIncrement(SYNC_COUNT);
         } catch (final UncheckedIOException ex) {
             throw new UncheckedIOException("Failed to sync " + length + " bytes at address " + address,
                     ex.getCause());
@@ -185,6 +176,9 @@ public enum FileChannels {
             throw ex;
         } catch (final Throwable ex) {
             throw new IllegalStateException("Failed to sync " + length + " bytes at address " + address, ex);
+        }
+        if (lock != null) {
+            lock.guard.countSync();
         }
     }
 

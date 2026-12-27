@@ -81,6 +81,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
     private final int filesToCreateAhead;
     private final int maxOpenFiles;
     private final AccessMode accessMode;
+    private final StreamSyncCount streamSyncCount;
     private final LifecycleListener lifecycleListener;
     private final ErrorListener errorListener;
     private final long positionInFileMask;
@@ -101,6 +102,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
                                         final int filesToCreateAhead,
                                         final int maxOpenFiles,
                                         final AccessMode accessMode,
+                                        final File lockFile,
                                         final LifecycleListener lifecycleListener,
                                         final ErrorListener errorListener) {
         requireNonNull(baseFile);
@@ -131,6 +133,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
         this.filesToCreateAhead = filesToCreateAhead;
         this.maxOpenFiles = maxOpenFiles;
         this.accessMode = accessMode;
+        this.streamSyncCount = new StreamSyncCount(this, lockFile, errorListener);
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.errorListener = requireNonNull(errorListener);
         this.positionInFileMask = maxFileSize - 1;
@@ -169,7 +172,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
         requireNonNull(errorListener);
         return new ConcurrentRollingFileMapper(baseFile,
                 file -> new ReadOnlyFileMapper(file, fileInitialiser, lifecycleListener, errorListener),
-                maxFileSize, regionSize, overlapSize, 0, maxOpenFiles, AccessMode.READ_ONLY, lifecycleListener,
+                maxFileSize, regionSize, overlapSize, 0, maxOpenFiles, AccessMode.READ_ONLY, null, lifecycleListener,
                 errorListener).newOwnerMapper();
     }
 
@@ -220,7 +223,8 @@ public final class ConcurrentRollingFileMapper implements Describable {
                 file -> new FixedSizeFileMapper(file, lockFile, maxFileSize + overlapSize, accessMode,
                         fileInitialiser, lifecycleListener, errorListener);
         return new ConcurrentRollingFileMapper(baseFile, fileMapperFactory, maxFileSize, regionSize, overlapSize,
-                filesToCreateAhead, maxOpenFiles, accessMode, lifecycleListener, errorListener).newOwnerMapper();
+                filesToCreateAhead, maxOpenFiles, accessMode, lockFile, lifecycleListener, errorListener)
+                .newOwnerMapper();
     }
 
     private PerThreadFileMapper newOwnerMapper() {
@@ -237,6 +241,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
 
 
     private FileMapper fileMapperForIndex(final int index) {
+        streamSyncCount.open();
         final File file = getOrCreateFile(index);
         return fileMapperFactory.apply(file);
     }
@@ -272,6 +277,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
             for (int i = 0, len = files.length(); i < len; i++) {
                 files.setIfPresent(i, null);
             }
+            streamSyncCount.close();
         } finally {
             lifecycleListener.onClosed(this);
         }
@@ -404,6 +410,11 @@ public final class ConcurrentRollingFileMapper implements Describable {
             } finally {
                 borrower.release();
             }
+        }
+
+        @Override
+        public long syncCount() {
+            return streamSyncCount.get();
         }
 
         @Override

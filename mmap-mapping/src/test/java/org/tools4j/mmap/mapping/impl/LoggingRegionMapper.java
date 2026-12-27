@@ -29,6 +29,7 @@ import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.unsafe.MappingMode;
 import org.tools4j.mmap.mapping.unsafe.RegionMapper;
+import org.tools4j.mmap.mapping.unsafe.TouchAheadCell;
 
 import static java.util.Objects.requireNonNull;
 
@@ -74,6 +75,11 @@ class LoggingRegionMapper implements RegionMapper {
         final long next = mapper.syncRegion(position, offset, length);
         LOGGER.info("syncRegion: {} -> {}+{}, next {}", position, offset, length, next);
         return next;
+    }
+
+    @Override
+    public TouchAheadCell touchAheadCell() {
+        return mapper.touchAheadCell();
     }
 
     @Override

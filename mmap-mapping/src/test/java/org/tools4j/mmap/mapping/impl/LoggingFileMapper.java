@@ -78,6 +78,11 @@ class LoggingFileMapper implements FileMapper {
     }
 
     @Override
+    public long syncCount() {
+        return mapper.syncCount();
+    }
+
+    @Override
     public long nextFilePosition(final long position) {
         final long next = mapper.nextFilePosition(position);
         LOGGER.info("nextFilePosition: {} -> {}", position, next);

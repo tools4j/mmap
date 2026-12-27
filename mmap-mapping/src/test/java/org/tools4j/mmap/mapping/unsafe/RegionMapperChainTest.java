@@ -324,6 +324,11 @@ class RegionMapperChainTest {
         }
 
         @Override
+        public long syncCount() {
+            return fileMapper.syncCount();
+        }
+
+        @Override
         public long nextFilePosition(final long position) {
             return fileMapper.nextFilePosition(position);
         }

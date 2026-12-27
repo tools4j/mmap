@@ -133,6 +133,11 @@ final class RecordingRegionMapper implements RegionMapper {
     }
 
     @Override
+    public TouchAheadCell touchAheadCell() {
+        return null;
+    }
+
+    @Override
     public boolean isClosed() {
         return closed;
     }

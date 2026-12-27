@@ -106,8 +106,9 @@ final class RefCountRegionMapper implements RegionMapper {
     }
 
     @Override
-    public TouchAheadCursor touchAheadCursor() {
-        return RegionMapper.super.touchAheadCursor();
+    public TouchAheadCell touchAheadCell() {
+        //NOTE: a cell serves one mapping, while a pool shares this mapper among many
+        return null;
     }
 
     @Override

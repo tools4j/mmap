@@ -125,9 +125,9 @@ class FileChannelsTest {
                 buffer.putByte(LENGTH - 1, (byte) 3);
                 buffer.putByte(LENGTH, (byte) 4);
                 //unaligned, spanning both pages
-                FileChannels.force(channel, address + LENGTH - 1, 2);
-                FileChannels.force(channel, address, 2L * LENGTH);
-                FileChannels.force(channel, address + 7, 0);
+                FileChannels.force(null, channel, address + LENGTH - 1, 2);
+                FileChannels.force(null, channel, address, 2L * LENGTH);
+                FileChannels.force(null, channel, address + 7, 0);
             } finally {
                 FileChannels.unmap(address, 2L * LENGTH);
             }
@@ -138,13 +138,38 @@ class FileChannelsTest {
     }
 
     @Test
+    void forceCountsSyncsInLockFileWhileHandlesAreOpen() throws IOException {
+        final Path path = file();
+        final File lockFile = LockFile.fileFor(path.toFile());
+        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw");
+             final FileChannel channel = raf.getChannel()) {
+            final long address = FileChannels.map(channel, MapMode.READ_WRITE, 0, LENGTH);
+            try {
+                try (final LockFile lock = LockFile.openReadWrite(lockFile);
+                     final LockFile other = LockFile.openReadWrite(lockFile)) {
+                    assertEquals(0, other.syncCount());
+                    FileChannels.force(lock, channel, address, LENGTH);
+                    FileChannels.force(null, channel, address, LENGTH);
+                    FileChannels.force(lock, channel, address, LENGTH);
+                    assertEquals(2, other.syncCount());
+                }
+                try (final LockFile reopened = LockFile.openReadWrite(lockFile)) {
+                    assertEquals(0, reopened.syncCount());
+                }
+            } finally {
+                FileChannels.unmap(address, LENGTH);
+            }
+        }
+    }
+
+    @Test
     void forceOfReadOnlyMappingSucceeds() throws IOException {
         final Path path = file();
         try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "r");
              final FileChannel channel = raf.getChannel()) {
             final long address = FileChannels.map(channel, MapMode.READ_ONLY, 0, LENGTH);
             try {
-                FileChannels.force(channel, address, LENGTH);
+                FileChannels.force(null, channel, address, LENGTH);
             } finally {
                 FileChannels.unmap(address, LENGTH);
             }
@@ -162,11 +187,11 @@ class FileChannelsTest {
             try {
                 final int cycles = 1000;
                 for (int i = 0; i < cycles; i++) {
-                    FileChannels.force(channel, address, LENGTH);
+                    FileChannels.force(null, channel, address, LENGTH);
                 }
                 final long before = threads.getCurrentThreadAllocatedBytes();
                 for (int i = 0; i < cycles; i++) {
-                    FileChannels.force(channel, address, LENGTH);
+                    FileChannels.force(null, channel, address, LENGTH);
                 }
                 final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
                 //NOTE: tolerate sporadic bytes as in LockFileTest.lockAndUnlockAllocateNothing

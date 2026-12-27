@@ -36,6 +36,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static java.util.Objects.requireNonNull;
@@ -43,7 +44,8 @@ import static java.util.Objects.requireNonNull;
 /**
  * The guard of a lock file and the data files it guards, shared by the open {@link LockFile} handles of the lock file
  * in this JVM: the lock file's channels, opened on first use and closed when the last handle is closed, the
- * {@link LockState lock state}, and the {@link Hints hints} about the guarded files, each managing its own state.
+ * {@link LockState lock state}, the {@link Hints hints} about the guarded files, each managing its own state, and the
+ * number of syncs of the guarded files.
  * {@link #handles} counts the open handles and is zero once closing, when the instance is never used again, but
  * replaced by a new one once removed.
  * <p>
@@ -71,6 +73,8 @@ final class FileGuard {
     private final AtomicBoolean opening = new AtomicBoolean();
     private volatile FileChannel readOnly;
     private volatile FileChannel readWrite;
+    /** The syncs of the guarded files in this JVM, for instance to touch pages again, which syncing write-protects */
+    private final AtomicLong syncCount = new AtomicLong();
 
     final File file;
     final LockState lock;
@@ -137,6 +141,16 @@ final class FileGuard {
             }
         } while (!handles.compareAndSet(count, count + 1));
         return true;
+    }
+
+    /** Counts a sync of a guarded file, after it completed */
+    void countSync() {
+        syncCount.getAndIncrement();
+    }
+
+    /** Returns the number of syncs of the guarded files completed so far */
+    long syncCount() {
+        return syncCount.getOpaque();
     }
 
     /** Returns the channel to use, opening it unless open already */
