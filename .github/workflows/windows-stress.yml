@@ -6,7 +6,7 @@ on:
     inputs:
       runs:
         description: 'Test runs per job'
-        default: '30'
+        default: '40'
   push:
     branches:
       - touch-ahead
@@ -43,7 +43,7 @@ jobs:
       - name: Run the tests repeatedly
         shell: bash
         env:
-          RUNS: ${{ inputs.runs || '30' }}
+          RUNS: ${{ inputs.runs || '40' }}
         # all runs, counting the failed ones, so that a crash doesn't hide later ones
         run: |
           failed=0
