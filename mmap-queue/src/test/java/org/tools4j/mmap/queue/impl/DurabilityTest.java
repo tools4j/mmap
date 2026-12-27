@@ -58,6 +58,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -69,6 +70,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 
 /**
  * Unit test for {@link Durability}, {@link DurabilityStatus} and {@link DurabilityImpl}.
@@ -321,6 +323,41 @@ class DurabilityTest {
             done.set(true);
             requesting.join();
             assertEquals(List.of(), failures);
+        }
+    }
+
+    @Test
+    void requestRaisedWhileARoundEndsIsNotLostWhenTheNextRoundDefers() throws InterruptedException {
+        //NOTE: an appender requests its entry and waits for it, over and over, so that each request may be raised as a
+        //      round ends, while another appends entries of a quarter page without requests, so that the rounds find
+        //      new pages to defer
+        final byte[] large = new byte[PAGE_SIZE / 4];
+        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, SYNCING_ON_REQUEST)) {
+            final AtomicBoolean done = new AtomicBoolean();
+            final Thread appending = new Thread(() -> {
+                try (final Appender other = queue.createAppender()) {
+                    while (!done.get()) {
+                        other.append(large);
+                        LockSupport.parkNanos(5_000);
+                    }
+                }
+            });
+            appending.start();
+            final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            try (final Appender appender = queue.createAppender()) {
+                for (int i = 0; i < 1000 && System.nanoTime() < end; i++) {
+                    appender.append(ENTRY);
+                    appender.requestSync();
+                    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                    while (!appender.isSynced() && System.nanoTime() < deadline) {
+                        Thread.onSpinWait();
+                    }
+                    assertTrue(appender.isSynced(), "request of entry " + appender.lastAppendedIndex());
+                }
+            } finally {
+                done.set(true);
+                appending.join();
+            }
         }
     }
 
