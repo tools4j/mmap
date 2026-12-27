@@ -26,10 +26,14 @@ package org.tools4j.mmap.mapping.unsafe;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
@@ -45,12 +49,11 @@ class TouchAheadCellTest {
     private long regionPosition = NULL_POSITION;
     private long regionAddress = NULL_ADDRESS;
 
-    /** Moves to the region like a mapping, reusing it if deferred */
+    /** Moves to the region like a mapping, reusing it if left and still mapped */
     private List<String> move(final int region) {
         final long position = position(region);
-        final long deferred = cell.deferredAddress(position);
-        final long address = deferred != NULL_ADDRESS ? deferred
-                : regionMapper.map(position, MappingMode.MAP_OR_CREATE);
+        final long reused = cell.reuse(position);
+        final long address = reused != NULL_ADDRESS ? reused : regionMapper.map(position, MappingMode.MAP_OR_CREATE);
         cell.regionChanged(position + 8, position, address, regionPosition, regionAddress, regionMapper);
         regionPosition = position;
         regionAddress = address;
@@ -92,8 +95,8 @@ class TouchAheadCellTest {
         assertTrue(cell.hold(held));
         assertEquals(List.of("map:1"), move(1));
         assertEquals(List.of("map:2", "unmap:1"), move(2));
-        cell.release(held);
-        assertEquals(List.of("map:3", "unmap:0", "unmap:2"), move(3));
+        cell.release();
+        assertEquals(List.of("map:3", "unmap:2", "unmap:0"), move(3));
         assertEquals(List.of("unmap:3"), close());
         assertEquals(0, regionMapper.mapped());
     }
@@ -117,7 +120,7 @@ class TouchAheadCellTest {
         move(1);
         assertEquals(List.of("unmap:1"), move(0), "not mapped again");
         assertEquals(held, regionAddress);
-        cell.release(held);
+        cell.release();
         assertEquals(List.of("map:1", "unmap:0"), move(1), "released and left");
         close();
         assertEquals(0, regionMapper.mapped());
@@ -129,7 +132,7 @@ class TouchAheadCellTest {
         final long held = cell.regionAddress();
         assertTrue(cell.hold(held));
         move(1);
-        cell.release(held);
+        cell.release();
         assertEquals(List.of("unmap:1"), move(0), "reused, not unmapped");
         assertEquals(held, regionAddress);
         assertEquals(List.of("map:1", "unmap:0"), move(1));
@@ -145,8 +148,8 @@ class TouchAheadCellTest {
         move(1);
         move(0);
         assertEquals(List.of("map:2"), move(2), "still held");
-        cell.release(held);
-        assertEquals(List.of("map:3", "unmap:0", "unmap:2"), move(3));
+        cell.release();
+        assertEquals(List.of("map:3", "unmap:2", "unmap:0"), move(3));
         close();
         assertEquals(0, regionMapper.mapped());
     }
@@ -157,12 +160,12 @@ class TouchAheadCellTest {
         final long first = cell.regionAddress();
         assertTrue(cell.hold(first));
         move(1);
-        cell.release(first);
+        cell.release();
         final long second = cell.regionAddress();
         assertTrue(cell.hold(second));
         assertEquals(List.of("map:2", "unmap:0"), move(2));
-        cell.release(second);
-        assertEquals(List.of("map:3", "unmap:1", "unmap:2"), move(3));
+        cell.release();
+        assertEquals(List.of("map:3", "unmap:2", "unmap:1"), move(3));
         close();
         assertEquals(0, regionMapper.mapped());
     }
@@ -176,9 +179,69 @@ class TouchAheadCellTest {
         closer.start();
         closer.join(100);
         assertTrue(closer.isAlive(), "waits for the release");
-        cell.release(held);
+        cell.release();
         closer.join(TimeUnit.SECONDS.toMillis(10));
         assertFalse(closer.isAlive());
         assertEquals(0, regionMapper.mapped());
+    }
+
+    /**
+     * The toucher holds and releases on its own thread while the mapping moves, mostly back to the region it left:
+     * a held region stays mapped until released, and every region is unmapped once
+     */
+    @Test
+    void heldRegionStaysMappedWhileMappingMovesConcurrently() throws InterruptedException {
+        final int regions = 4;
+        final int minCount = 1000;
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        final AtomicLong holds = new AtomicLong();
+        final AtomicReference<String> failure = new AtomicReference<>();
+        final Thread toucher = toucher(holds, failure);
+        toucher.start();
+        long reuses = 0;
+        try {
+            final Random random = new Random(1);
+            int region = 0;
+            int left = 1;
+            move(region);
+            while ((holds.get() < minCount || reuses < minCount) && failure.get() == null &&
+                    System.nanoTime() < deadline) {
+                final int next = random.nextInt(4) == 0 ? random.nextInt(regions) : left;
+                if (next == region) {
+                    continue;
+                }
+                if (!move(next).contains("map:" + next)) {
+                    reuses++;
+                }
+                left = region;
+                region = next;
+            }
+            close();
+        } finally {
+            toucher.interrupt();
+            toucher.join(TimeUnit.SECONDS.toMillis(10));
+        }
+        assertNull(failure.get());
+        assertEquals(0, regionMapper.mapped(), "every region unmapped");
+        assertTrue(holds.get() >= minCount && reuses >= minCount, "holds=" + holds + ", reuses=" + reuses);
+    }
+
+    /** A toucher holding the live region until interrupted, counting holds, failing if a held region is unmapped */
+    private Thread toucher(final AtomicLong holds, final AtomicReference<String> failure) {
+        return new Thread(() -> {
+            while (!Thread.currentThread().isInterrupted()) {
+                final long address = cell.regionAddress();
+                if (address == NULL_ADDRESS || !cell.hold(address)) {
+                    continue;
+                }
+                for (int i = 0; i < 16; i++) {
+                    if (!regionMapper.isMapped(address)) {
+                        failure.compareAndSet(null, "held address unmapped: " + address);
+                    }
+                }
+                cell.release();
+                holds.incrementAndGet();
+            }
+        }, "toucher");
     }
 }

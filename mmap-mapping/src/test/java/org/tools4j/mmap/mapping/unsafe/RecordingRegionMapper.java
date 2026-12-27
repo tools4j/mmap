@@ -28,9 +28,9 @@ import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.impl.RegionMetricsImpl;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
@@ -53,7 +53,8 @@ final class RecordingRegionMapper implements RegionMapper {
     private final RegionMetrics regionMetrics = new RegionMetricsImpl(REGION_SIZE, 0);
     private final long maxPosition;
     private final List<String> calls = new ArrayList<>();
-    private final Set<Long> liveAddresses = new HashSet<>();
+    //NOTE: concurrent, so that another thread can check whether an address is mapped
+    private final Set<Long> liveAddresses = ConcurrentHashMap.newKeySet();
     private boolean closed;
 
     RecordingRegionMapper(final int regions) {
@@ -77,6 +78,11 @@ final class RecordingRegionMapper implements RegionMapper {
         final List<String> result = new ArrayList<>(calls);
         calls.clear();
         return result;
+    }
+
+    /** @return true if the address is mapped through this mapper, also called by other threads */
+    boolean isMapped(final long address) {
+        return liveAddresses.contains(address);
     }
 
     /** @return number of regions currently mapped through this mapper */
