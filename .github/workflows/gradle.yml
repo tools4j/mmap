@@ -66,6 +66,13 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
       - name: Build with Gradle
         run: ./gradlew
+      - name: Upload JVM crash reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: hs-err-java-${{ matrix.java }}-${{ matrix.os }}
+          path: '**/hs_err_pid*.log'
+          if-no-files-found: ignore
       - name: Generate coverage reports
         if: matrix.os == 'ubuntu-latest' && matrix.java == '21'
         run: ./gradlew jacocoTestReport
