@@ -40,44 +40,44 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 import static org.tools4j.mmap.mapping.unsafe.RecordingRegionMapper.position;
 
 /**
- * Unit test for {@link TouchAheadCell}, both sides on the test thread unless waiting for a release.
+ * Unit test for {@link TouchAheadState}, both sides on the test thread unless waiting for a release.
  */
-class TouchAheadCellTest {
+class TouchAheadStateTest {
 
     private final RecordingRegionMapper regionMapper = new RecordingRegionMapper(8);
-    private final TouchAheadCell cell = new TouchAheadCell();
+    private final TouchAheadState state = new TouchAheadState();
     private long regionPosition = NULL_POSITION;
     private long regionAddress = NULL_ADDRESS;
 
     /** Moves to the region like a mapping, reusing it if left and still mapped */
     private List<String> move(final int region) {
         final long position = position(region);
-        final long reused = cell.reuse(position);
+        final long reused = state.reuse(position);
         final long address = reused != NULL_ADDRESS ? reused : regionMapper.map(position, MappingMode.MAP_OR_CREATE);
-        cell.regionChanged(position + 8, position, address, regionPosition, regionAddress, regionMapper);
+        state.regionChanged(position + 8, position, address, regionPosition, regionAddress, regionMapper);
         regionPosition = position;
         regionAddress = address;
         return regionMapper.takeCalls();
     }
 
     private List<String> close() {
-        cell.close(regionPosition, regionAddress, regionMapper);
+        state.close(regionPosition, regionAddress, regionMapper);
         return regionMapper.takeCalls();
     }
 
     @Test
     void publishesRegionAndPosition() {
-        assertEquals(NULL_ADDRESS, cell.regionAddress());
+        assertEquals(NULL_ADDRESS, state.regionAddress());
         move(2);
-        assertEquals(regionAddress, cell.regionAddress());
-        assertEquals(position(2) + 8, cell.position());
-        cell.moved(position(2) + 16);
-        assertEquals(position(2) + 8, cell.position(), "same page");
-        cell.moved(position(3) + 8);
-        assertEquals(position(3) + 8, cell.position(), "next page");
+        assertEquals(regionAddress, state.regionAddress());
+        assertEquals(position(2) + 8, state.position());
+        state.moved(position(2) + 16);
+        assertEquals(position(2) + 8, state.position(), "same page");
+        state.moved(position(3) + 8);
+        assertEquals(position(3) + 8, state.position(), "next page");
         close();
-        assertEquals(NULL_ADDRESS, cell.regionAddress());
-        assertEquals(NULL_POSITION, cell.position());
+        assertEquals(NULL_ADDRESS, state.regionAddress());
+        assertEquals(NULL_POSITION, state.position());
     }
 
     @Test
@@ -91,11 +91,11 @@ class TouchAheadCellTest {
     @Test
     void defersRegionLeftWhileHeldUntilReleased() {
         move(0);
-        final long held = cell.regionAddress();
-        assertTrue(cell.hold(held));
+        final long held = state.regionAddress();
+        assertTrue(state.hold(held));
         assertEquals(List.of("map:1"), move(1));
         assertEquals(List.of("map:2", "unmap:1"), move(2));
-        cell.release();
+        state.release();
         assertEquals(List.of("map:3", "unmap:2", "unmap:0"), move(3));
         assertEquals(List.of("unmap:3"), close());
         assertEquals(0, regionMapper.mapped());
@@ -104,9 +104,9 @@ class TouchAheadCellTest {
     @Test
     void holdFailsAfterRegionChanged() {
         move(0);
-        final long read = cell.regionAddress();
+        final long read = state.regionAddress();
         move(1);
-        assertFalse(cell.hold(read));
+        assertFalse(state.hold(read));
         assertEquals(List.of("map:2", "unmap:1"), move(2), "released, not deferred");
         close();
         assertEquals(0, regionMapper.mapped());
@@ -115,12 +115,12 @@ class TouchAheadCellTest {
     @Test
     void reusesDeferredRegionWhenMovingBack() {
         move(0);
-        final long held = cell.regionAddress();
-        assertTrue(cell.hold(held));
+        final long held = state.regionAddress();
+        assertTrue(state.hold(held));
         move(1);
         assertEquals(List.of("unmap:1"), move(0), "not mapped again");
         assertEquals(held, regionAddress);
-        cell.release();
+        state.release();
         assertEquals(List.of("map:1", "unmap:0"), move(1), "released and left");
         close();
         assertEquals(0, regionMapper.mapped());
@@ -129,10 +129,10 @@ class TouchAheadCellTest {
     @Test
     void reusesDeferredRegionReleasedJustBeforeMovingBack() {
         move(0);
-        final long held = cell.regionAddress();
-        assertTrue(cell.hold(held));
+        final long held = state.regionAddress();
+        assertTrue(state.hold(held));
         move(1);
-        cell.release();
+        state.release();
         assertEquals(List.of("unmap:1"), move(0), "reused, not unmapped");
         assertEquals(held, regionAddress);
         assertEquals(List.of("map:1", "unmap:0"), move(1));
@@ -143,12 +143,12 @@ class TouchAheadCellTest {
     @Test
     void unmapsReusedRegionLeftAgainOnceReleased() {
         move(0);
-        final long held = cell.regionAddress();
-        assertTrue(cell.hold(held));
+        final long held = state.regionAddress();
+        assertTrue(state.hold(held));
         move(1);
         move(0);
         assertEquals(List.of("map:2"), move(2), "still held");
-        cell.release();
+        state.release();
         assertEquals(List.of("map:3", "unmap:2", "unmap:0"), move(3));
         close();
         assertEquals(0, regionMapper.mapped());
@@ -157,14 +157,14 @@ class TouchAheadCellTest {
     @Test
     void defersNextHeldRegionAfterRelease() {
         move(0);
-        final long first = cell.regionAddress();
-        assertTrue(cell.hold(first));
+        final long first = state.regionAddress();
+        assertTrue(state.hold(first));
         move(1);
-        cell.release();
-        final long second = cell.regionAddress();
-        assertTrue(cell.hold(second));
+        state.release();
+        final long second = state.regionAddress();
+        assertTrue(state.hold(second));
         assertEquals(List.of("map:2", "unmap:0"), move(2));
-        cell.release();
+        state.release();
         assertEquals(List.of("map:3", "unmap:2", "unmap:1"), move(3));
         close();
         assertEquals(0, regionMapper.mapped());
@@ -173,13 +173,13 @@ class TouchAheadCellTest {
     @Test
     void closeWaitsUntilReleased() throws InterruptedException {
         move(0);
-        final long held = cell.regionAddress();
-        assertTrue(cell.hold(held));
+        final long held = state.regionAddress();
+        assertTrue(state.hold(held));
         final Thread closer = new Thread(this::close);
         closer.start();
         closer.join(100);
         assertTrue(closer.isAlive(), "waits for the release");
-        cell.release();
+        state.release();
         closer.join(TimeUnit.SECONDS.toMillis(10));
         assertFalse(closer.isAlive());
         assertEquals(0, regionMapper.mapped());
@@ -230,8 +230,8 @@ class TouchAheadCellTest {
     private Thread toucher(final AtomicLong holds, final AtomicReference<String> failure) {
         return new Thread(() -> {
             while (!Thread.currentThread().isInterrupted()) {
-                final long address = cell.regionAddress();
-                if (address == NULL_ADDRESS || !cell.hold(address)) {
+                final long address = state.regionAddress();
+                if (address == NULL_ADDRESS || !state.hold(address)) {
                     continue;
                 }
                 for (int i = 0; i < 16; i++) {
@@ -239,7 +239,7 @@ class TouchAheadCellTest {
                         failure.compareAndSet(null, "held address unmapped: " + address);
                     }
                 }
-                cell.release();
+                state.release();
                 holds.incrementAndGet();
             }
         }, "toucher");

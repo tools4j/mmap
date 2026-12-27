@@ -58,7 +58,7 @@ record SyncRegionMapper(FileMapper fileMapper, RegionMetrics regionMetrics) impl
     }
 
     @Override
-    public TouchAheadCell touchAheadCell() {
+    public TouchAheadState touchAheadState() {
         return null;
     }
 

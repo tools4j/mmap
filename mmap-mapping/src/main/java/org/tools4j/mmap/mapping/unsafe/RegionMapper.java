@@ -149,12 +149,12 @@ public interface RegionMapper extends Closeable {
     boolean isMappedInCache(long position);
 
     /**
-     * Returns the cell through which the one mapping using this mapper shares its region and position for touching
+     * Returns the state through which the one mapping using this mapper shares its region and position for touching
      * ahead of it, leaving regions through it, or null if this mapper does not touch ahead.
      *
-     * @return the touch-ahead cell, or null
+     * @return the touch-ahead state, or null
      */
-    TouchAheadCell touchAheadCell();
+    TouchAheadState touchAheadState();
 
     /**
      * Returns whether this mapper is closed.

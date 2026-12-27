@@ -119,7 +119,7 @@ record SyncRegionMapperAsyncUnmapper(AsyncRuntime asyncRuntime,
     }
 
     @Override
-    public TouchAheadCell touchAheadCell() {
+    public TouchAheadState touchAheadState() {
         return null;
     }
 

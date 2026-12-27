@@ -37,7 +37,7 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
  * address and its position in it, once per page, and the toucher holds the region on the mapping-ahead thread while
  * touching ahead of the position. A region the mapping leaves while held stays mapped until the toucher released it,
  * and is unmapped by the mapping at a later region change, or on close, which waits for the release. One mapping
- * per cell.
+ * per instance.
  * <p>
  * Two words hold a region address each, with two flag bits in its page offset: {@link #LEFT}, set and cleared by the
  * mapping, for a region it left that is still mapped, and {@link #HELD}, set and cleared by the toucher. A word
@@ -50,7 +50,7 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
  * pair of its own, written by the mapping once per page.
  */
 @Unsafe
-public final class TouchAheadCell {
+public final class TouchAheadState {
     /** The bit of a word set while the mapping left the region, never set in an address */
     private static final long LEFT = 1;
     /** The bit of a word set while the toucher holds the region, never set in an address */
@@ -63,7 +63,7 @@ public final class TouchAheadCell {
     private static final int LENGTH = 4 * PADDING_LENGTH;
 
     //NOTE: allocated once on creation, padded on both sides
-    private final MutableMemoryBuffer cells = MemoryBuffers.allocateDirect(LENGTH, PADDING_LENGTH);
+    private final MutableMemoryBuffer buffer = MemoryBuffers.allocateDirect(LENGTH, PADDING_LENGTH);
     //NOTE: mapping thread only from here
     /** The region positions of the words, for unmapping left regions; allocated once on creation */
     private final long[] regionPositions = new long[WORDS];
@@ -75,10 +75,10 @@ public final class TouchAheadCell {
     /** The offset of the word held */
     private int heldOffset;
 
-    TouchAheadCell() {
-        cells.putLong(POSITION_OFFSET, NULL_POSITION);
-        cells.putLong(wordOffset(0), NULL_ADDRESS);
-        cells.putLongRelease(wordOffset(1), NULL_ADDRESS);
+    TouchAheadState() {
+        buffer.putLong(POSITION_OFFSET, NULL_POSITION);
+        buffer.putLong(wordOffset(0), NULL_ADDRESS);
+        buffer.putLongRelease(wordOffset(1), NULL_ADDRESS);
     }
 
     private static int wordOffset(final int word) {
@@ -94,7 +94,7 @@ public final class TouchAheadCell {
         final long page = position >>> PAGE_SHIFT;
         if (page != publishedPage) {
             publishedPage = page;
-            cells.putLongOpaque(POSITION_OFFSET, position);
+            buffer.putLongOpaque(POSITION_OFFSET, position);
         }
     }
 
@@ -110,9 +110,9 @@ public final class TouchAheadCell {
         for (int word = 0; word < WORDS; word++) {
             final int offset = wordOffset(word);
             //NOTE: LEFT and the address are the mapping's own writes, HELD is masked
-            final long value = cells.getLongOpaque(offset);
+            final long value = buffer.getLongOpaque(offset);
             if ((value & LEFT) != 0 && regionPositions[word] == regionPosition) {
-                return cells.getAndBitwiseAndLong(offset, ~LEFT) & ~FLAGS;
+                return buffer.getAndBitwiseAndLong(offset, ~LEFT) & ~FLAGS;
             }
         }
         return NULL_ADDRESS;
@@ -134,13 +134,13 @@ public final class TouchAheadCell {
                               final RegionMapper regionMapper) {
         assert (regionAddress & FLAGS) == 0 : "region address must be page aligned";
         publishedPage = position >>> PAGE_SHIFT;
-        cells.putLongOpaque(POSITION_OFFSET, position);
+        buffer.putLongOpaque(POSITION_OFFSET, position);
         leave(oldRegionPosition, oldRegionAddress, regionMapper);
         unmapReleased(regionMapper);
         live = reusedOrFreeWord(regionAddress);
-        if (cells.getLongOpaque(wordOffset(live)) == NULL_ADDRESS) {
+        if (buffer.getLongOpaque(wordOffset(live)) == NULL_ADDRESS) {
             regionPositions[live] = regionPosition;
-            cells.putLongRelease(wordOffset(live), regionAddress);
+            buffer.putLongRelease(wordOffset(live), regionAddress);
         }
     }
 
@@ -152,7 +152,7 @@ public final class TouchAheadCell {
      * @param regionMapper   the region mapper to unmap through
      */
     public void close(final long regionPosition, final long regionAddress, final RegionMapper regionMapper) {
-        cells.putLongOpaque(POSITION_OFFSET, NULL_POSITION);
+        buffer.putLongOpaque(POSITION_OFFSET, NULL_POSITION);
         leave(regionPosition, regionAddress, regionMapper);
         //NOTE: the toucher releases after touching at most a chunk
         while (unmapReleased(regionMapper)) {
@@ -167,10 +167,10 @@ public final class TouchAheadCell {
         }
         final int offset = wordOffset(live);
         live = -1;
-        if (cells.compareAndSetLong(offset, regionAddress, NULL_ADDRESS)) {
+        if (buffer.compareAndSetLong(offset, regionAddress, NULL_ADDRESS)) {
             regionMapper.unmap(regionPosition, regionAddress);
         } else {
-            final long left = cells.getAndBitwiseOrLong(offset, LEFT);
+            final long left = buffer.getAndBitwiseOrLong(offset, LEFT);
             assert (left & ~FLAGS) == regionAddress : "live word must hold the region left";
         }
     }
@@ -180,10 +180,10 @@ public final class TouchAheadCell {
         boolean held = false;
         for (int word = 0; word < WORDS; word++) {
             final int offset = wordOffset(word);
-            final long value = cells.getLongAcquire(offset);
+            final long value = buffer.getLongAcquire(offset);
             if ((value & FLAGS) == LEFT) {
                 //NOTE: the toucher never changes a left word it doesn't hold
-                cells.putLongRelease(offset, NULL_ADDRESS);
+                buffer.putLongRelease(offset, NULL_ADDRESS);
                 regionMapper.unmap(regionPositions[word], value & ~FLAGS);
             } else if ((value & HELD) != 0) {
                 held = true;
@@ -197,7 +197,7 @@ public final class TouchAheadCell {
         int free = -1;
         for (int word = 0; word < WORDS; word++) {
             //NOTE: LEFT and the address are the mapping's own writes, HELD is masked
-            final long value = cells.getLongOpaque(wordOffset(word));
+            final long value = buffer.getLongOpaque(wordOffset(word));
             if ((value & ~HELD) == regionAddress) {
                 return word;
             }
@@ -214,7 +214,7 @@ public final class TouchAheadCell {
     /** The live region's address, read before {@link #position()}, {@code NULL_ADDRESS} if there is none */
     long regionAddress() {
         for (int word = 0; word < WORDS; word++) {
-            final long value = cells.getLongAcquire(wordOffset(word));
+            final long value = buffer.getLongAcquire(wordOffset(word));
             if ((value & FLAGS) == 0 && value != NULL_ADDRESS) {
                 return value;
             }
@@ -224,7 +224,7 @@ public final class TouchAheadCell {
 
     /** The position, in the region of {@link #regionAddress()} or a later one */
     long position() {
-        return cells.getLongOpaque(POSITION_OFFSET);
+        return buffer.getLongOpaque(POSITION_OFFSET);
     }
 
     /**
@@ -236,7 +236,7 @@ public final class TouchAheadCell {
     boolean hold(final long regionAddress) {
         for (int word = 0; word < WORDS; word++) {
             final int offset = wordOffset(word);
-            if (cells.compareAndSetLong(offset, regionAddress, regionAddress | HELD)) {
+            if (buffer.compareAndSetLong(offset, regionAddress, regionAddress | HELD)) {
                 heldOffset = offset;
                 return true;
             }
@@ -246,6 +246,6 @@ public final class TouchAheadCell {
 
     /** Releases the region held */
     void release() {
-        cells.getAndBitwiseAndLong(heldOffset, ~HELD);
+        buffer.getAndBitwiseAndLong(heldOffset, ~HELD);
     }
 }
