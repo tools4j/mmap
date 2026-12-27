@@ -34,7 +34,6 @@ import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.core.internal.PageAdviceResult;
-import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 import org.tools4j.mmap.mapping.config.PreTouchMode;
 
 import java.io.File;
@@ -47,13 +46,13 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 
 /**
  * Unit test for {@link PreToucher}.
  */
 class PreToucherTest {
 
-    private static final int PAGE_SIZE = UnsafeAccess.pageSize();
     private static final int PAGES = 4;
     private static final int LENGTH = PAGES * PAGE_SIZE;
     private static final long MAX_WAIT_MILLIS = 10_000;

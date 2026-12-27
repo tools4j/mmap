@@ -25,8 +25,8 @@ package org.tools4j.mmap.mapping.unsafe;
 
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.core.internal.Pages;
 import org.tools4j.mmap.core.unsafe.Unsafe;
-import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 
 import static org.tools4j.mmap.core.internal.CacheLines.PADDING_LENGTH;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
@@ -55,7 +55,7 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 public final class TouchAheadCell {
     /** The bit of the address set while the toucher holds the region, never set in an address */
     private static final long HELD = Long.MIN_VALUE;
-    private static final int PAGE_SHIFT = Integer.numberOfTrailingZeros(UnsafeAccess.pageSize());
+    private static final int PAGE_SHIFT = Integer.numberOfTrailingZeros(Pages.PAGE_SIZE);
     private static final int ADDRESS_OFFSET = PADDING_LENGTH;
     private static final int POSITION_OFFSET = 2 * PADDING_LENGTH;
     private static final int RELEASES_OFFSET = 3 * PADDING_LENGTH;

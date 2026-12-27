@@ -27,7 +27,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
-import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 
 import java.io.File;
 import java.io.IOException;
@@ -50,7 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class FileChannelsTest {
 
-    private static final int LENGTH = UnsafeAccess.pageSize();
+    private static final int LENGTH = Pages.PAGE_SIZE;
 
     @TempDir
     Path tempDir;

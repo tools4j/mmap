@@ -31,8 +31,8 @@ import java.io.UncheckedIOException;
 /**
  * How mapping ahead touches pages, faulting them in before the thread using a mapping gets there, part of the
  * {@link AsyncMappingConfig}: ahead of the mapping's position at a distance adapting to its progress, or whole regions
- * as they are mapped ahead. Pages are touched as the {@link PreTouchMode} defines; adaptive touching needs
- * {@code madvise}, and touches whole regions where it cannot be used.
+ * as they are mapped ahead. Pages are touched as the {@link PreTouchMode} defines, through {@code madvise} or by
+ * touching them. A sync write-protects pages, so pages ahead are touched again after a sync of the file.
  * <p>
  * {@link #AUTO} is {@linkplain #resolve(File) resolved} per file when a region mapper is created.
  */
@@ -50,7 +50,11 @@ public enum TouchAheadMode {
      * {@value MappingConfigurations#TOUCH_AHEAD_CHUNK_PROPERTY}.
      */
     ADAPTIVE,
-    /** Touches whole regions, as they are mapped ahead. */
+    /**
+     * Touches whole regions, as they are mapped ahead, and for a writable file on disk the rest of the region from the
+     * mapping's position after each sync of the file, at most a chunk of
+     * {@value MappingConfigurations#TOUCH_AHEAD_CHUNK_PROPERTY} at a time.
+     */
     REGION,
     /** Touches nothing. */
     OFF;

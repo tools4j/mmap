@@ -72,15 +72,4 @@ public enum UnsafeAccess {
         return (MethodHandles.Lookup)UNSAFE.getReference(UNSAFE.staticFieldBase(field),
                 UNSAFE.staticFieldOffset(field));
     }
-
-    /**
-     * Writes to the memory at the given address without changing it, to fault in its page writable, also while other
-     * threads or processes write to the page: adding zero always writes, unlike a compare-and-set failing on aarch64
-     * without LSE, and needs no memory ordering.
-     *
-     * @param address the address of the 8 bytes to touch, aligned to 8 bytes
-     */
-    public static void touchPage(final long address) {
-        UNSAFE.getAndAddLongRelease(null, address, 0L);
-    }
 }

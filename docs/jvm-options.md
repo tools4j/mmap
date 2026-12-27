@@ -18,7 +18,7 @@ with an `IllegalAccessError`.
 
 The option gives mmap access to `jdk.internal.misc.Unsafe`, used for:
 * the default memory access of the memory buffers (`mmap.core.memoryAccess=UNSAFE`)
-* the OS page size, and touching pages when mapping ahead
+* the OS page size
 * the JDK's trusted lookup, which reaches the JDK internals for mapping files without opening further packages:
 
 | JDK internal | Used for | Java |
@@ -53,7 +53,7 @@ skipped.
 | CPU pinning through Agrona (`AUTO` or `AGRONA`, Agrona on the class path) | 17+, Linux on x86_64 or aarch64 | `--enable-native-access=ALL-UNNAMED` on Java 24+ | warning by the JVM on Java 24+, see below |
 | CPU pinning through the `taskset` command (`AUTO` or `TASKSET`) | 17+, Linux | none | |
 | Zero fill through `fallocate` (`FileInitialiser.ZERO`, `mmap.mapping.zeroFill`) | 22+, Linux | `--enable-native-access=ALL-UNNAMED` | zeros are written, see [Zero fill](#zero-fill) |
-| Pre-touching through `madvise` (`mmap.mapping.preTouch`) | 22+, Linux 5.14+ | `--enable-native-access=ALL-UNNAMED` | writable pages are touched, read-only ones not, see [Pre-touching](#pre-touching) |
+| Pre-touching through `madvise` (`mmap.mapping.preTouch`) | 22+, Linux 5.14+ | `--enable-native-access=ALL-UNNAMED` | pages are touched instead, see [Pre-touching](#pre-touching) |
 | Birth time of a queue's sync file through `statx`, to tell a restored copy from the queue (see [crash recovery](crash-recovery.md#sync-file)) | 22+, Linux | `--enable-native-access=ALL-UNNAMED` | not read, without a warning: only the inode number is compared |
 
 An executable jar can set the options in its manifest instead: `Add-Exports: java.base/jdk.internal.misc`,
@@ -68,7 +68,7 @@ remains the supported way to allow it; the FFM API itself is final. Without the 
 * CPU pinning in mode `AUTO` falls back to the next backend, ultimately `taskset`, so threads are still pinned; in mode
   `FFM` or `AGRONA`, threads run unpinned and the error listener gets a warning
 * zero fill writes zeros instead of calling `fallocate`, see [Zero fill](#zero-fill)
-* pre-touching touches writable pages instead of calling `madvise`, see [Pre-touching](#pre-touching)
+* pre-touching touches pages instead of calling `madvise`, see [Pre-touching](#pre-touching)
 * the birth time of a queue's sync file is not read, as without the option
 
 ### Zero fill
@@ -93,9 +93,8 @@ Warnings go to the error listener once per JVM, the one about the file system on
 A mapping strategy mapping ahead asynchronously pre-touches the pages of each region it maps ahead, so that the thread
 using the region later takes no page faults. On Linux 5.14 or later with Java 22 or later, it populates the pages
 with one `madvise` call through FFM: `MADV_POPULATE_WRITE` for writable mappings, `MADV_POPULATE_READ` for read-only
-ones, which readers could not pre-touch before, as touching writes. Otherwise it touches every page of a writable
-mapping, as before, and leaves read-only ones alone. On a disk, populating 64 MB took about a third of the time of
-touching it. The system property `mmap.mapping.preTouch` selects the mode:
+ones. Otherwise it touches every page, writing to writable ones and reading read-only ones. On a disk, populating
+64 MB took about a third of the time of touching it. The system property `mmap.mapping.preTouch` selects the mode:
 
 | Situation | `AUTO` (default) | `MADVISE` | `TOUCH` |
 |---|---|---|---|
@@ -105,7 +104,7 @@ touching it. The system property `mmap.mapping.preTouch` selects the mode:
 | Java 17 to 21 | touching | touching, warning | touching |
 | not Linux | touching | touching, warning | touching |
 
-"Touching" stands for touching writable pages and leaving read-only ones alone. Warnings go to the error listener
+Warnings go to the error listener
 once per JVM. A kernel before 5.14 is detected on the first call, which is not repeated.
 
 ## Building and benchmarks

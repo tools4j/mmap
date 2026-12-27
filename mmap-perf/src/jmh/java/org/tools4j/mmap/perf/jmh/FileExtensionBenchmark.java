@@ -38,7 +38,6 @@ import org.openjdk.jmh.annotations.TearDown;
 import org.openjdk.jmh.annotations.Warmup;
 import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
-import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.unsafe.ExpandableSizeFileMapper;
@@ -48,6 +47,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.concurrent.TimeUnit;
 
+import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 
 /**
@@ -71,7 +71,6 @@ import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 public class FileExtensionBenchmark {
     static final int BATCH = 64;
     private static final int REGION_SIZE = 2 * 1024 * 1024;
-    private static final int PAGE_SIZE = UnsafeAccess.pageSize();
 
     /** How new file space is initialised. */
     public enum Fill {
