@@ -73,7 +73,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     private final LifecycleListener lifecycleListener;
     private final SharedState sharedState;
     private final TouchAheadMode touchAheadMode;
-    private final TouchAheadCell touchAheadCell;
+    private final TouchAheadState touchAheadState;
     private final AsyncMapper asyncMapper;
     private final RecurringRunner asyncMapperRunner;
     private final int mapAhead;
@@ -144,7 +144,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         final AheadToucher toucher = AheadToucher.create(resolvedTouchAheadMode, regionMetrics,
                 baseMapper.accessMode() != AccessMode.READ_ONLY, this, file, errorListener);
         this.touchAheadMode = resolvedTouchAheadMode;
-        this.touchAheadCell = toucher == null ? null : toucher.cell;
+        this.touchAheadState = toucher == null ? null : toucher.state;
         this.asyncMapper = new AsyncMapper(FileMappers.forThread(baseMapper.fileMapper()), sharedState, toucher);
         this.mapAhead = mapAhead;
         this.lastPositionMapped = NULL_POSITION;
@@ -207,8 +207,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     }
 
     @Override
-    public TouchAheadCell touchAheadCell() {
-        return touchAheadCell;
+    public TouchAheadState touchAheadState() {
+        return touchAheadState;
     }
 
     private void mapAhead(final long position) {
@@ -340,7 +340,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         }
 
         @Override
-        public TouchAheadCell touchAheadCell() {
+        public TouchAheadState touchAheadState() {
             return null;
         }
 
@@ -403,13 +403,13 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
      * the mapping. At most a chunk per round if limited, so that no single call keeps the requester's pages busy for
      * long.
      * <p>
-     * The region is {@linkplain TouchAheadCell#hold(long) held} while touched, so that the requester leaving it
+     * The region is {@linkplain TouchAheadState#hold(long) held} while touched, so that the requester leaving it
      * meanwhile unmaps it only once released. State and statistics are plain, runtime thread only, read for describing
      * after the runner stopped.
      */
     private static final class AheadToucher {
         private static final int MIN_DISTANCE = 16 * 1024;
-        final TouchAheadCell cell = new TouchAheadCell();
+        final TouchAheadState state = new TouchAheadState();
         private final ProgressRate rate = new ProgressRate(NanoClock.SYSTEM, 8L * PAGE_SIZE);
         /** Whether the distance adapts to the rate, else whole regions are retouched after a sync */
         private final boolean adaptive;
@@ -490,11 +490,11 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
 
         /** Returns 1 if pages were touched, else 0, re-touching after a sync counted by the file mapper */
         int touch(final FileMapper fileMapper) {
-            final long address = cell.regionAddress();
+            final long address = state.regionAddress();
             if (address == NULL_ADDRESS) {
                 return 0;
             }
-            final long position = cell.position();
+            final long position = state.position();
             if (position < 0) {
                 return 0;
             }
@@ -521,13 +521,13 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                 return 0;
             }
             final long end = chunk == 0 ? to : Math.min(to, start + chunk);
-            if (!cell.hold(address)) {
+            if (!state.hold(address)) {
                 return 0;
             }
             try {
                 touchPages(start, end - start);
             } finally {
-                cell.release();
+                state.release();
             }
             touchedEnd = end;
             return 1;

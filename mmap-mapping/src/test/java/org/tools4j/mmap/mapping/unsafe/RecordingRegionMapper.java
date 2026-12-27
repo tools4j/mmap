@@ -139,7 +139,7 @@ final class RecordingRegionMapper implements RegionMapper {
     }
 
     @Override
-    public TouchAheadCell touchAheadCell() {
+    public TouchAheadState touchAheadState() {
         return null;
     }
 

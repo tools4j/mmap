@@ -32,7 +32,7 @@ import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.unsafe.MappingMode;
 import org.tools4j.mmap.mapping.unsafe.RegionMapper;
-import org.tools4j.mmap.mapping.unsafe.TouchAheadCell;
+import org.tools4j.mmap.mapping.unsafe.TouchAheadState;
 
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
@@ -51,7 +51,7 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
     private final MemoryBufferFlyweight buffer = MemoryBuffers.flyweight();
     private final boolean readOnly;
     /** The region shared for touching ahead, null if the region mapper does not touch ahead */
-    private final TouchAheadCell touchAheadCell;
+    private final TouchAheadState touchAheadState;
     private long mappedRegionPosition;
     private long mappedRegionAddress;
     private int offset;
@@ -76,7 +76,7 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         this.readOnly = regionMapper.accessMode() == AccessMode.READ_ONLY;
         this.closeRegionMapperOnClose = closeRegionMapperOnClose;
         this.regionMetrics = regionMapper.regionMetrics();
-        this.touchAheadCell = regionMapper.touchAheadCell();
+        this.touchAheadState = regionMapper.touchAheadState();
         this.mappedRegionPosition = NULL_POSITION;
         this.mappedRegionAddress = NULL_ADDRESS;
         this.offset = 0;
@@ -190,8 +190,8 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
                 initBufferAndOffset(mappedRegionAddress, newOffset, newLength);
             }
             requestedLength = length;
-            if (touchAheadCell != null) {
-                touchAheadCell.moved(position);
+            if (touchAheadState != null) {
+                touchAheadState.moved(position);
             }
             return true;
         }
@@ -200,8 +200,8 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         if (newRegionAddress > NULL_ADDRESS) {
             initBufferAndOffset(newRegionAddress, newOffset, newLength);
             requestedLength = length;
-            if (touchAheadCell != null) {
-                touchAheadCell.regionChanged(position, newRegionPosition, newRegionAddress, oldRegionPosition,
+            if (touchAheadState != null) {
+                touchAheadState.regionChanged(position, newRegionPosition, newRegionAddress, oldRegionPosition,
                         oldRegionAddress, regionMapper);
             } else {
                 unmap(oldRegionPosition, oldRegionAddress);
@@ -255,7 +255,7 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
 
     /** Maps the region, or reuses it if left while touched ahead and still mapped */
     private long map(final long regionPosition, final MappingMode mode) {
-        final long reused = touchAheadCell != null ? touchAheadCell.reuse(regionPosition) : NULL_ADDRESS;
+        final long reused = touchAheadState != null ? touchAheadState.reuse(regionPosition) : NULL_ADDRESS;
         final long addr = reused != NULL_ADDRESS ? reused : regionMapper.map(regionPosition, mode);
         if (addr > NULL_ADDRESS) {
             mappedRegionPosition = regionPosition;
@@ -346,8 +346,8 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         mappedRegionPosition = NULL_POSITION;
         mappedRegionAddress = NULL_ADDRESS;
         offset = 0;
-        if (touchAheadCell != null) {
-            touchAheadCell.close(regionPosition, regionAddress, regionMapper);
+        if (touchAheadState != null) {
+            touchAheadState.close(regionPosition, regionAddress, regionMapper);
         } else {
             unmap(regionPosition, regionAddress);
         }

@@ -106,8 +106,8 @@ final class RefCountRegionMapper implements RegionMapper {
     }
 
     @Override
-    public TouchAheadCell touchAheadCell() {
-        //NOTE: a cell serves one mapping, while a pool shares this mapper among many
+    public TouchAheadState touchAheadState() {
+        //NOTE: a touch-ahead state serves one mapping, while a pool shares this mapper among many
         return null;
     }
 
