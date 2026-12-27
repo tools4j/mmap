@@ -39,11 +39,11 @@ import org.tools4j.mmap.mapping.api.AsyncRuntime.Recurring;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.mapping.unsafe.FileMapper;
 import org.tools4j.mmap.mapping.unsafe.RegionMapper;
 import org.tools4j.mmap.mapping.unsafe.RegionMappers;
 
-import java.io.File;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -58,6 +58,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
+import static org.tools4j.mmap.mapping.config.MappingConfigurations.TOUCH_AHEAD_PROPERTY;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 
 /**
@@ -112,19 +113,23 @@ public class AsyncRingRegionMapperTest {
             return data.address() + position;
         });
         when(fileMapper.mappingLimit()).thenReturn(Long.MAX_VALUE);
-        //NOTE: the file's file system resolves the touch-ahead mode, the file itself is never opened
-        when(fileMapper.file()).thenReturn(new File(System.getProperty("java.io.tmpdir"), "async-ring.mmap"));
         final AtomicBoolean closed = new AtomicBoolean();
         when(fileMapper.isClosed()).thenAnswer(invocation -> closed.get());
         doAnswer(invocation -> {
             closed.set(true);
             return null;
         }).when(fileMapper).close();
-        regionMapper = new LoggingRegionMapper(RegionMappers.createAsyncRunAheadRegionMapper(
-                new LoggingFileMapper(fileMapper), regionMetrics, cacheSize, lruCacheSize, deferUnmap,
-                asyncRuntime, regionsToMapAhead, mapAheadCacheSize, asyncRuntime, unmapCacheSize,
-                LifecycleListener.NO_OP
-        ));
+        //NOTE: no touching ahead, which reads the file mapper's sync count every round
+        System.setProperty(TOUCH_AHEAD_PROPERTY, TouchAheadMode.OFF.name());
+        try {
+            regionMapper = new LoggingRegionMapper(RegionMappers.createAsyncRunAheadRegionMapper(
+                    new LoggingFileMapper(fileMapper), regionMetrics, cacheSize, lruCacheSize, deferUnmap,
+                    asyncRuntime, regionsToMapAhead, mapAheadCacheSize, asyncRuntime, unmapCacheSize,
+                    LifecycleListener.NO_OP
+            ));
+        } finally {
+            System.clearProperty(TOUCH_AHEAD_PROPERTY);
+        }
         inOrder = Mockito.inOrder(asyncRuntime, fileMapper);
         assertEquals(2, asyncRecurringList.size());
     }

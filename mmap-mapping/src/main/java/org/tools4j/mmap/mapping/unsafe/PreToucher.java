@@ -27,8 +27,9 @@ import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.internal.PageAdviceResult;
 import org.tools4j.mmap.core.internal.Pages;
+import org.tools4j.mmap.core.unsafe.MemoryAccess;
+import org.tools4j.mmap.core.unsafe.SystemMemoryAccess;
 import org.tools4j.mmap.core.unsafe.Unsafe;
-import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 import org.tools4j.mmap.mapping.config.PreTouchMode;
 
 import java.io.File;
@@ -36,19 +37,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static java.util.Objects.requireNonNull;
+import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.PRE_TOUCH_PROPERTY;
 
 /**
  * Pre-touches the pages of a file mapper's mappings the first time a position is mapped, tracked by a forward
  * high-water mark: populates them through {@code madvise} as the {@link PreTouchMode} and platform allow, and
- * otherwise touches them if the mapping is writable, warning as the mode asks for.
+ * otherwise touches them, writing to writable pages and reading read-only ones, warning as the mode asks for.
  */
 @Unsafe
 final class PreToucher {
-    /** The OS page size; not the mapping granularity, which is larger on Windows (64k with 4k pages) */
-    //TODO FFM: page size without Unsafe, e.g. by a downcall to sysconf / GetSystemInfo
-    private static final int PAGE_SIZE = UnsafeAccess.pageSize();
     /** The page population results reported once per JVM, as bits by ordinal */
     private static final AtomicInteger REPORTED_POPULATIONS = new AtomicInteger();
 
@@ -64,7 +63,7 @@ final class PreToucher {
      *
      * @param owner         the file mapper whose mappings are pre-touched, the source of warnings
      * @param file          the file, for reference in warnings
-     * @param writable      whether the mappings are writable, so that pages can be touched
+     * @param writable      whether the mappings are writable, so that pages are touched by writing
      * @param preTouchMode  how to pre-touch
      * @param errorListener the listener warned when pages are touched instead of populated
      */
@@ -95,34 +94,54 @@ final class PreToucher {
                 return;
             }
         }
-        if (preTouchMode != PreTouchMode.TOUCH && populatedOrFailed(address, length)) {
-            return;
-        }
-        if (writable) {
-            for (long i = 0; i < length; i += PAGE_SIZE) {
-                //TODO FFM: touch through the MemoryAccess in use (getAndAddLong) instead of Unsafe
-                UnsafeAccess.touchPage(address + i);
-            }
+        if (preTouchMode == PreTouchMode.TOUCH ||
+                !populatedOrFailed(address, length, writable, preTouchMode, owner, file, errorListener)) {
+            touch(address, length, writable);
         }
     }
 
     /**
      * Populates the pages through madvise, returning true if populated, or if populating failed, for instance beyond
      * the end of the file, where touching would fault, and false if madvise could not be used, so that the pages are
-     * still to be touched
+     * still to be touched; warns as the pre-touch mode asks for, once per JVM and cause
      */
-    private boolean populatedOrFailed(final long address, final int length) {
+    static boolean populatedOrFailed(final long address, final long length, final boolean writable,
+                                     final PreTouchMode preTouchMode, final Describable source, final File file,
+                                     final ErrorListener errorListener) {
         final PageAdviceResult population = Pages.populate(address, length, writable,
                 preTouchMode == PreTouchMode.MADVISE);
         if (!population.unsupported()) {
             return true;
         }
         if (warns(preTouchMode, population) && firstReport(population)) {
-            errorListener.onWarning(owner, "Pre-touching does not use madvise, as " + population.description() +
-                    ", for file " + file + " and others: writable pages are touched, read-only ones not; set " +
-                    PRE_TOUCH_PROPERTY + "=TOUCH to touch without warning");
+            errorListener.onWarning(source, "Pre-touching does not use madvise, as " + population.description() +
+                    ", for file " + file + " and others: pages are touched instead; set " + PRE_TOUCH_PROPERTY +
+                    "=TOUCH to touch without warning");
         }
         return false;
+    }
+
+    /**
+     * Touches the pages of the given range of a mapping, faulting them in: writes to each page of a writable mapping
+     * without changing it, also while other threads or processes write to it, as adding zero always writes, unlike a
+     * compare-and-set failing on aarch64 without LSE; reads each page of a read-only one, an opaque read the compiler
+     * does not drop. Through the {@linkplain SystemMemoryAccess#instance() memory access in use}.
+     *
+     * @param address  the start of the range, page aligned, within a mapping
+     * @param length   the length of the range, within the mapping
+     * @param writable true to touch by writing, for a writable mapping, false by reading
+     */
+    static void touch(final long address, final long length, final boolean writable) {
+        final MemoryAccess access = SystemMemoryAccess.instance();
+        if (writable) {
+            for (long i = 0; i < length; i += PAGE_SIZE) {
+                access.getAndAddLong(address + i, 0L);
+            }
+        } else {
+            for (long i = 0; i < length; i += PAGE_SIZE) {
+                access.getLongOpaque(address + i);
+            }
+        }
     }
 
     void reset() {

@@ -23,6 +23,8 @@
  */
 package org.tools4j.mmap.core.internal;
 
+import org.tools4j.mmap.core.unsafe.UnsafeAccess;
+
 import java.lang.reflect.InvocationTargetException;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -32,6 +34,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public enum Pages {
     ;
+
+    /** The OS page size; not the mapping granularity, which is larger on Windows (64k with 4k pages) */
+    //TODO FFM: page size without Unsafe, e.g. by a downcall to sysconf / GetSystemInfo
+    public static final int PAGE_SIZE = UnsafeAccess.pageSize();
 
     //advice values of Linux, the same on x86_64 and aarch64
     static final int MADV_POPULATE_READ = 22;

@@ -25,7 +25,7 @@ package org.tools4j.mmap.queue.impl;
 
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
-import org.tools4j.mmap.core.unsafe.UnsafeAccess;
+import org.tools4j.mmap.core.internal.Pages;
 import org.tools4j.mmap.core.internal.FileIdentity;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
@@ -282,7 +282,7 @@ enum QueueRepair {
                                        final QueueConfig config,
                                        final long firstIndex,
                                        final long lastIndex) {
-        final long pageMask = UnsafeAccess.pageSize() - 1;
+        final long pageMask = Pages.PAGE_SIZE - 1;
         final long[] payloadStart = new long[Headers.MAX_APPENDERS];
         final long[] payloadEnd = new long[Headers.MAX_APPENDERS];
         Arrays.fill(payloadStart, Long.MAX_VALUE);

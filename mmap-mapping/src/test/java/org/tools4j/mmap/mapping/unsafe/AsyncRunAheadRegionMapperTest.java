@@ -37,6 +37,7 @@ import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.mapping.impl.Constants;
 
 import org.tools4j.mmap.mapping.impl.RegionMetricsImpl;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -87,6 +88,8 @@ class AsyncRunAheadRegionMapperTest {
         doAnswer(invocation -> recurring.remove(invocation.getArgument(0))).when(asyncRuntime).deregister(any());
         when(asyncRuntime.isRunning()).thenReturn(true);
         when(fileMapper.mappingLimit()).thenReturn(mappingLimit);
+        //NOTE: the file's file system decides whether whole regions are retouched, the file itself is never opened
+        when(fileMapper.file()).thenReturn(new File(System.getProperty("java.io.tmpdir"), "run-ahead.mmap"));
         when(fileMapper.map(anyLong(), eq(REGION_SIZE + overlapSize), any(MappingMode.class)))
                 .thenAnswer(invocation -> address(invocation.getArgument(0)));
         regionMapper = new AsyncRunAheadRegionMapper(asyncRuntime,

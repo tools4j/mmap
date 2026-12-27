@@ -27,7 +27,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
-import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 import org.tools4j.mmap.mapping.api.FixedMapping;
 import org.tools4j.mmap.mapping.api.FixedMutableMapping;
 import org.tools4j.mmap.mapping.api.Mappings;
@@ -47,6 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 import static org.tools4j.mmap.mapping.api.ReadWriteOpenMode.READ_WRITE;
 
 /**
@@ -73,7 +73,6 @@ class SyncedPageTouchPerf {
     private static final int WARMUP_RECORDS = 20_000;
     private static final long SLOW_NANOS = 2_000;
     private static final int FILE_SIZE = 32 * 1024 * 1024;
-    private static final int PAGE_SIZE = UnsafeAccess.pageSize();
     private static final Path BASE_DIR = Path.of("build", "synced-page-touch-perf");
     private static final Path THREAD_STAT = Path.of("/proc/thread-self/stat");
 

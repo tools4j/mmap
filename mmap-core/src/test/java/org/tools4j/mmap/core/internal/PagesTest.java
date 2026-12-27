@@ -27,7 +27,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
-import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -37,13 +36,13 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 
 /**
  * Unit test for {@link Pages}.
  */
 class PagesTest {
 
-    private static final int PAGE_SIZE = UnsafeAccess.pageSize();
     private static final int LENGTH = 4 * PAGE_SIZE;
 
     /** The result of populating in this JVM: tests run with native access enabled, CI on Linux 5.14 or later */
