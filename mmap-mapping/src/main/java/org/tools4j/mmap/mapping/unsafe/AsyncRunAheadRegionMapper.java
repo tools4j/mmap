@@ -397,11 +397,10 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
      * Touches the pages ahead of the requester's position on the runtime thread, in the requester's own mapping of its
      * current region, not beyond the mapping: populating them through {@code madvise} as the {@link PreTouchMethod} and
      * platform allow, else touching them. Adaptively, from the page after the position's again after a new region or a
-     * move back, and from the position's page after a sync of the file, which write-protects pages; the distance is
-     * the requester's {@linkplain ProgressRate rate} times the lead time, between the min and max distance. For whole
-     * regions, which are touched as they are mapped ahead, only after a sync, from the position's page to the end of
-     * the mapping. At most a chunk per round if limited, so that no single call keeps the requester's pages busy for
-     * long.
+     * move back, and from the position's page after a sync of the file, which write-protects pages, up to the
+     * {@linkplain TouchDistance distance} following the requester's rate. For whole regions, which are touched as they
+     * are mapped ahead, only after a sync, from the position's page to the end of the mapping. At most a chunk per
+     * round if limited, so that no single call keeps the requester's pages busy for long.
      * <p>
      * The region is {@linkplain TouchAheadState#hold(long) held} while touched, so that the requester leaving it
      * meanwhile unmaps it only once released. State and statistics are plain, runtime thread only, read for describing
@@ -410,12 +409,9 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
     private static final class AheadToucher {
         private static final int MIN_DISTANCE = 16 * 1024;
         final TouchAheadState state = new TouchAheadState();
-        private final ProgressRate rate = new ProgressRate(NanoClock.SYSTEM, 8L * PAGE_SIZE);
         /** Whether the distance adapts to the rate, else whole regions are retouched after a sync */
         private final boolean adaptive;
-        private final int minDistance;
-        private final int maxDistance;
-        private final long leadNanos;
+        private final TouchDistance distance;
         /** The most bytes touched per round, 0 for no limit */
         private final int chunk;
         private final int regionMask;
@@ -427,14 +423,10 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         private final ErrorListener errorListener;
         /** Whether pages are populated through {@code madvise}, until it cannot be used */
         private boolean populates;
-        private int distance;
         private long touchedAddress = NULL_ADDRESS;
         private long touchedFrom;
         private long touchedEnd;
         private long syncCount;
-        private int maxDistanceUsed;
-        private long distanceSum;
-        private long adaptations;
 
         private AheadToucher(final boolean adaptive, final int maxDistance, final long leadNanos, final int chunk,
                              final RegionMetrics regionMetrics, final boolean writable,
@@ -442,9 +434,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                              final ErrorListener errorListener) {
             this.adaptive = adaptive;
             this.mappingSize = regionMetrics.mappingSize();
-            this.minDistance = adaptive ? pages(MIN_DISTANCE, mappingSize) : mappingSize;
-            this.maxDistance = Math.max(minDistance, pages(maxDistance == 0 ? mappingSize : maxDistance, mappingSize));
-            this.leadNanos = leadNanos;
+            this.distance = new TouchDistance(adaptive ? pages(MIN_DISTANCE, mappingSize) : mappingSize,
+                    pages(maxDistance == 0 ? mappingSize : maxDistance, mappingSize), leadNanos);
             this.chunk = chunk == 0 ? 0 : pages(chunk, mappingSize);
             this.regionMask = regionMetrics.regionSize() - 1;
             this.writable = writable;
@@ -453,8 +444,6 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             this.file = requireNonNull(file);
             this.errorListener = requireNonNull(errorListener);
             this.populates = preTouchMethod != PreTouchMethod.TOUCH;
-            this.distance = minDistance;
-            this.maxDistanceUsed = minDistance;
         }
 
         /**
@@ -485,7 +474,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
 
         /** Touches the head of a region mapped ahead, which no requester uses yet */
         void touchHead(final long address) {
-            touchPages(address, distance);
+            touchPages(address, distance.bytes());
         }
 
         /** Returns 1 if pages were touched, else 0, re-touching after a sync counted by the file mapper */
@@ -498,9 +487,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             if (position < 0) {
                 return 0;
             }
-            if (adaptive && rate.sample(position)) {
-                //NOTE: the cast saturates, useDistance caps at the max distance
-                useDistance((long) (rate.upperRate() * leadNanos));
+            if (adaptive) {
+                distance.adapt(position);
             }
             //NOTE: a position of a later region (racing) still gives a window within this region's mapping
             final long page = (position & regionMask) & -PAGE_SIZE;
@@ -508,7 +496,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             final boolean synced = sync != syncCount;
             //NOTE: the requester faulted its own page in already, unless a sync write-protected it since
             final long from = address + (synced ? page : page + PAGE_SIZE);
-            final long to = address + Math.min(page + distance, mappingSize);
+            final long to = address + Math.min(page + distance.bytes(), mappingSize);
             if (address != touchedAddress || from < touchedFrom || synced) {
                 touchedAddress = address;
                 //NOTE: whole regions were touched as they were mapped ahead
@@ -543,24 +531,60 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             PreToucher.touch(address, length, writable);
         }
 
-        private void useDistance(final long bytes) {
-            distance = Math.max(minDistance, pages(Math.min(bytes, maxDistance), mappingSize));
-            maxDistanceUsed = Math.max(maxDistanceUsed, distance);
-            distanceSum += distance;
-            adaptations++;
-        }
-
         StringBuilder describeTo(final StringBuilder sb) {
             if (!adaptive) {
                 return sb.append("(retouchAfterSync|chunk=").append(chunk).append(')');
             }
-            return sb.append("(leadNanos=").append(leadNanos)
-                    .append("|min=").append(minDistance)
-                    .append("|max=").append(maxDistance)
-                    .append("|chunk=").append(chunk)
-                    .append("|maxUsed=").append(maxDistanceUsed)
-                    .append("|avgUsed=").append(adaptations == 0 ? distance : distanceSum / adaptations)
-                    .append(')');
+            return distance.describeTo(sb.append('(')).append("|chunk=").append(chunk).append(')');
+        }
+    }
+
+    /**
+     * The touch-ahead distance: the requester's {@linkplain ProgressRate rate} times the lead time, in whole pages
+     * between the min and max distance, fixed at the min distance unless adapted. Plain state, one thread only.
+     */
+    private static final class TouchDistance {
+        private final ProgressRate rate = new ProgressRate(NanoClock.SYSTEM, 8L * PAGE_SIZE);
+        private final int min;
+        private final int max;
+        private final long leadNanos;
+        private int bytes;
+        private int maxUsed;
+        private long sum;
+        private long adaptations;
+
+        TouchDistance(final int min, final int max, final long leadNanos) {
+            this.min = min;
+            this.max = Math.max(min, max);
+            this.leadNanos = leadNanos;
+            this.bytes = min;
+            this.maxUsed = min;
+        }
+
+        /** The distance in bytes, whole pages */
+        int bytes() {
+            return bytes;
+        }
+
+        /** Adapts the distance to the rate once the requester's position completes a rate sample */
+        void adapt(final long position) {
+            if (!rate.sample(position)) {
+                return;
+            }
+            //NOTE: the cast saturates, the max distance caps it
+            final long distance = Math.min((long) (rate.upperRate() * leadNanos), max);
+            bytes = Math.max(min, (int) ((distance + PAGE_SIZE - 1) & -PAGE_SIZE));
+            maxUsed = Math.max(maxUsed, bytes);
+            sum += bytes;
+            adaptations++;
+        }
+
+        StringBuilder describeTo(final StringBuilder sb) {
+            return sb.append("leadNanos=").append(leadNanos)
+                    .append("|min=").append(min)
+                    .append("|max=").append(max)
+                    .append("|maxUsed=").append(maxUsed)
+                    .append("|avgUsed=").append(adaptations == 0 ? bytes : sum / adaptations);
         }
     }
 
