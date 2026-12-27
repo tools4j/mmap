@@ -104,6 +104,7 @@ final class QueueSyncer implements Closeable, Describable {
     private final ActivePages activePages = new ActivePages();
     private final Backlog backlog;
     private long durableIndex;
+    private long scannedIndex;
     private boolean closed;
 
     /**
@@ -134,6 +135,7 @@ final class QueueSyncer implements Closeable, Describable {
         this.syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE, config.lifecycleListener(),
                 errorListener);
         this.durableIndex = syncFile.persistedIndex();
+        this.scannedIndex = durableIndex;
     }
 
     /**
@@ -146,13 +148,13 @@ final class QueueSyncer implements Closeable, Describable {
     }
 
     /**
-     * Returns the last index this syncer synced or found durable; after a round that was not capped, the last entry
-     * that was committed when the round scanned the headers, or the entry before the first deferred one.
+     * Returns the last entry the last round scanned, or found durable; after a round that was not capped, the last
+     * entry that was committed when it scanned the headers, also if the round deferred it.
      *
-     * @return the last synced index, {@link Index#NULL} if none
+     * @return the last scanned index, {@link Index#NULL} if none
      */
-    long syncedIndex() {
-        return durableIndex;
+    long scannedIndex() {
+        return scannedIndex;
     }
 
     /**
@@ -186,11 +188,13 @@ final class QueueSyncer implements Closeable, Describable {
                     "its entries are synced no more until it is repaired"));
         }
         durableIndex = Math.max(durableIndex, syncFile.persistedIndex());
+        scannedIndex = Math.max(scannedIndex, durableIndex);
         final DynamicMutableMapping header = mappings.header();
         if (header == null) {
             return false;
         }
         final Round scanned = scan(header, durableIndex + 1);
+        scannedIndex = scanned.lastIndex();
         backlog.roundScanned(scanned);
         if (scanned.isEmpty()) {
             return false;

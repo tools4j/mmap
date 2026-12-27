@@ -446,6 +446,8 @@ final class DurabilityImpl implements Durability, Describable {
         private volatile Throwable startFailure;
         private QueueSyncer syncer;
         private boolean capped;
+        /** Whether the next round defers no page, as a request lowered before it may have covered any entry */
+        private boolean syncAll;
         private boolean finalRoundRun;
         private long lastRoundNanos;
 
@@ -508,7 +510,9 @@ final class DurabilityImpl implements Durability, Describable {
         /** Runs a round, returning 1 if it was capped, so that the next follows right away, and 0 otherwise */
         private int round() {
             lastRoundNanos = clock.nanoTime();
-            capped = syncer().sync(requestedIndex());
+            final long requestedIndex = syncAll ? Long.MAX_VALUE : requestedIndex();
+            syncAll = false;
+            capped = syncer().sync(requestedIndex);
             if (!capped) {
                 lowerRequestBeyondCommitted();
             }
@@ -523,14 +527,17 @@ final class DurabilityImpl implements Durability, Describable {
          * A requester whose index was not beyond the requested index before it was lowered did not raise it, but
          * committed its entry before reading the requested index: lowering it before reading the next header, both
          * with volatile semantics, sees that entry then, and the requested index is raised to the entry after the end,
-         * so that the next round syncs all entries committed by then, the lost request among them.
+         * the next round deferring no page, so that it syncs all entries committed by then, the lost request among
+         * them. The end is the last entry the round scanned, not the durable index, which may stop before deferred
+         * entries: a request of a committed entry is never lowered.
          */
         private void lowerRequestBeyondCommitted() {
-            final long end = syncer.syncedIndex();
+            final long end = syncer.scannedIndex();
             final long current = requestedIndex();
             if (current > end && requested.compareAndSet(REQUESTED_INDEX, current, end)
                     && syncer.committedAfter(end)) {
                 raiseRequestedIndex(end + 1);
+                syncAll = true;
             }
         }
 
