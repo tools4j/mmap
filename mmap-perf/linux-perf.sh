@@ -11,7 +11,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-distance touch-thread sync-rounds stalls jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-distance touch-thread sync-rounds sync-rounds-2 stalls
+    jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -65,6 +66,9 @@ Topics:
   sync-rounds    the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
                  the windows still being written synced in every round, every 2nd and every 8th instead of every
                  4th, and windows of 128 KB and 512 KB instead of 2 MB (7 runs of 8 min)
+  sync-rounds-2  the runs on disk of touch-ahead syncing every 1 ms, the windows still being written synced in
+                 every 4th, 8th and 16th round with windows of 2 MB, and in every 8th, 16th, 32nd and 64th round
+                 with windows of 512 KB (7 runs of 8 min)
   stalls         the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
                  traced: the times the sender and receiver threads were off the CPU for 1 ms or more, with the
                  kernel stack where they blocked, the dirty throttling pauses and the JVM safepoints; syncing
@@ -116,6 +120,8 @@ runs_of() {
                 ta-sync-pin ;;
             sync-rounds) echo ta-adaptive ta-adaptive-sync ta-sync-rounds-1 ta-sync-rounds-2 ta-sync-rounds-8 \
                 ta-sync-window-128k ta-sync-window-512k ;;
+            sync-rounds-2) echo ta-adaptive-sync ta-sync-rounds-8 ta-sync-rounds-16 ta-sync-512k-rounds-8 \
+                ta-sync-512k-rounds-16 ta-sync-512k-rounds-32 ta-sync-512k-rounds-64 ;;
             stalls) echo ta-adaptive-trace ta-sync-trace ta-sync-write-trace ta-sync-lazytime-trace ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
@@ -166,6 +172,11 @@ baseline() {
             )every 1 ms, the windows still being written in every 2nd round|$disk" ;;
         ta-sync-rounds-8) echo "disk|$rounds=8 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing $(
             )every 1 ms, the windows still being written in every 8th round|$disk" ;;
+        ta-sync-rounds-16) echo "disk|$rounds=16 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing $(
+            )every 1 ms, the windows still being written in every 16th round|$disk" ;;
+        ta-sync-512k-rounds-*) echo "disk|$window=524288 $rounds=${1##*-} $TOUCH_LOG|$sync|local disk, touching $(
+            )ahead adaptively, syncing every 1 ms, windows of 512 KB still being written once in ${1##*-} $(
+            )rounds|$disk" ;;
         ta-sync-window-128k) echo "disk|$window=131072 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, $(
             )syncing every 1 ms, windows of 128 KB still being written deferred|$disk" ;;
         ta-sync-window-512k) echo "disk|$window=524288 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, $(
@@ -843,6 +854,16 @@ COMPARISONS=(
         )deferred, on disk"
     "ta-sync-window-512k|ta-adaptive-sync|Syncing every 1 ms: windows of 512 KB (before) and 2 MB (after) $(
         )deferred, on disk"
+    "ta-sync-rounds-8|ta-sync-rounds-16|Syncing every 1 ms: the windows still being written in every 8th round $(
+        )(before) and every 16th (after), on disk"
+    "ta-sync-512k-rounds-8|ta-sync-rounds-8|Syncing every 1 ms, the windows still being written in every 8th $(
+        )round: windows of 512 KB (before) and 2 MB (after), on disk"
+    "ta-sync-512k-rounds-8|ta-sync-512k-rounds-16|Syncing every 1 ms, windows of 512 KB: the windows still being $(
+        )written in every 8th round (before) and every 16th (after), on disk"
+    "ta-sync-512k-rounds-16|ta-sync-512k-rounds-32|Syncing every 1 ms, windows of 512 KB: the windows still $(
+        )being written in every 16th round (before) and every 32nd (after), on disk"
+    "ta-sync-512k-rounds-32|ta-sync-512k-rounds-64|Syncing every 1 ms, windows of 512 KB: the windows still $(
+        )being written in every 32nd round (before) and every 64th (after), on disk"
     "ta-adaptive-trace|ta-sync-trace|Touch-ahead adaptively, traced: without (before) and with syncing every $(
         )1 ms (after), on disk"
     "ta-sync-trace|ta-sync-write-trace|Syncing every 1 ms, traced: files zero-filled by fallocate (before) and $(
