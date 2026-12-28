@@ -28,6 +28,7 @@ import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.idle.IdleMode;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.mapping.api.OpenMode;
+import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.perf.PerfOptions.ReaderType;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.AppendingContext;
@@ -139,6 +140,9 @@ public final class MmapPerfQueue implements PerfQueue {
         sb.append("reader                : ").append(readerType == ReaderType.POLLER ? "poller" :
                 "continuous iterator").append('\n');
         ConfigPrinter.describeConfig(config, queue.layout(), sb);
+        sb.append("mappingIdler          : ").append(System.getProperty(
+                MappingConfigurations.MAPPING_RUNTIME_IDLER_PROPERTY,
+                MappingConfigurations.MAPPING_RUNTIME_IDLER_DEFAULT.name())).append('\n');
         sb.append("sync                  : ").append(queue.layout().syncMode()).append('\n');
         sb.append("syncInterval          : ").append(formatDurationNanos(queue.durability().syncIntervalNanos()))
                 .append('\n');

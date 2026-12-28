@@ -51,6 +51,7 @@ import java.util.stream.Collectors;
  * @param strategy    the mmap mapping strategy, or null for the system default
  * @param regionSize  the mmap region size, or zero for the system default
  * @param mapAhead    the mmap regions to map ahead by accessors with async mapping, or zero for the system default
+ * @param mappingIdler the idle mode of the mmap mapping runtimes, or null for the system default
  * @param reader      the mmap reader used by receivers
  * @param prefill     the mmap prefill mode of new header and payload file space, or null for the system default
  * @param checksums   the mmap checksum mode of the queue, or null for the system default
@@ -76,6 +77,7 @@ public record PerfOptions(QueueType queue,
                           MappingStrategy strategy,
                           int regionSize,
                           int mapAhead,
+                          IdleMode mappingIdler,
                           ReaderType reader,
                           PrefillMode prefill,
                           ChecksumMode checksums,
@@ -146,6 +148,9 @@ public record PerfOptions(QueueType queue,
     /** CPU list used by {@code --pin} without CPUs: from CPU 2 up to the highest online CPU */
     public static final String DEFAULT_PIN_CPUS = "2-";
 
+    private static final String IDLE_MODES = Arrays.stream(IdleMode.values()).map(Enum::name)
+            .collect(Collectors.joining(", "));
+
     /** Usage printed with {@code --help} and without options */
     public static final String USAGE = """
             Usage: mmap-perf <options>
@@ -175,6 +180,8 @@ public record PerfOptions(QueueType queue,
               --region-size <n>          header and payload region size, power of two (default: system default)
               --map-ahead <n>            regions to map ahead by accessors with async mapping, the ahead-mapping
                                          cache size is raised to fit (default: system default)
+              --mapping-idler <mode>     how the mapping runtimes idle, also touching ahead: %s
+                                         (default: system default, BACKOFF unless set by system property)
               --reader <poller|iterator> receivers read with a poller or a continuous entry iterator
                                          (default: poller)
               --prefill <mode>           prefill new space of header and/or payload files: none, header, payload,
@@ -193,8 +200,7 @@ public record PerfOptions(QueueType queue,
               --syncer-idler <mode>      how the syncer runtime idles: %s (default: system
                                          default, BACKOFF unless set by system property)
             """.formatted(MessageCodec.MIN_MESSAGE_LENGTH, DEFAULT_PIN_CPUS, Arrays.stream(MappingStrategy.values())
-                    .map(Enum::name).collect(Collectors.joining(", ")), Arrays.stream(IdleMode.values())
-                    .map(Enum::name).collect(Collectors.joining(", ")));
+                    .map(Enum::name).collect(Collectors.joining(", ")), IDLE_MODES, IDLE_MODES);
 
     /**
      * Parses the command line arguments.
@@ -217,6 +223,7 @@ public record PerfOptions(QueueType queue,
         MappingStrategy strategy = null;
         int regionSize = 0;
         int mapAhead = 0;
+        IdleMode mappingIdler = null;
         ReaderType reader = ReaderType.POLLER;
         PrefillMode prefill = null;
         ChecksumMode checksums = null;
@@ -257,6 +264,7 @@ public record PerfOptions(QueueType queue,
                         case "--strategy" -> strategy = enumValue(MappingStrategy.class, option, value);
                         case "--region-size" -> regionSize = intSize(option, value);
                         case "--map-ahead" -> mapAhead = intNumber(option, value);
+                        case "--mapping-idler" -> mappingIdler = enumValue(IdleMode.class, option, value);
                         case "--reader" -> reader = enumValue(ReaderType.class, option, value);
                         case "--prefill" -> prefill = enumValue(PrefillMode.class, option, value);
                         case "--checksums" -> checksums = enumValue(ChecksumMode.class, option, value);
@@ -270,8 +278,8 @@ public record PerfOptions(QueueType queue,
             }
         }
         return new PerfOptions(queue, messages, warmup, rate, length, senders, receivers, dir, keep, timeout,
-                strategy, regionSize, mapAhead, reader, prefill, checksums, sync, syncInterval, syncRequest, durableOnly,
-                syncerIdler, pinCpus).validate();
+                strategy, regionSize, mapAhead, mappingIdler, reader, prefill, checksums, sync, syncInterval,
+                syncRequest, durableOnly, syncerIdler, pinCpus).validate();
     }
 
     private PerfOptions validate() {
@@ -287,12 +295,12 @@ public record PerfOptions(QueueType queue,
         check(mapAhead >= 0, "--map-ahead must not be negative");
         check(syncRequest >= 0, "--sync-request must not be negative");
         if (queue != QueueType.MMAP) {
-            check(strategy == null && regionSize == 0 && mapAhead == 0 && reader == ReaderType.POLLER
-                            && prefill == null && checksums == null && sync == null
+            check(strategy == null && regionSize == 0 && mapAhead == 0 && mappingIdler == null
+                            && reader == ReaderType.POLLER && prefill == null && checksums == null && sync == null
                             && syncInterval == DEFAULT_SYNC_INTERVAL && syncRequest == 0 && !durableOnly
                             && syncerIdler == null,
-                    "--strategy, --region-size, --map-ahead, --reader, --prefill, --checksums, --sync, " +
-                            "--sync-interval, --sync-request, --durable-only and --syncer-idler are only " +
+                    "--strategy, --region-size, --map-ahead, --mapping-idler, --reader, --prefill, --checksums, " +
+                            "--sync, --sync-interval, --sync-request, --durable-only and --syncer-idler are only " +
                             "supported for --queue mmap");
         }
         check(mapAhead == 0 || strategy == null || strategy.mappingStrategyConfig().asyncMapping().isPresent(),
