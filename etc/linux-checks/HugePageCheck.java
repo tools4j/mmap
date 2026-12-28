@@ -71,6 +71,7 @@ public enum HugePageCheck {
     private static final long ADVICE_SIZE = 32 * MB;
     private static final int MSYNC_WRITES = 64;
     private static final int MSYNC_WRITE_LENGTH = 100;
+    private static final long PROTECTION_SIZE = 4 * MB;
     private static final String SETUP_MOUNTS = "/mnt/mmap-";
     private static final String CHILD = "child";
     private static final String LOCK_FILE = "check.lck";
@@ -200,6 +201,7 @@ public enum HugePageCheck {
                 provisionByPopulate(report, checkDir);
             } else {
                 msyncSmallWrites(report, checkDir);
+                msyncWriteProtection(report, checkDir);
             }
         }
     }
@@ -598,6 +600,88 @@ public enum HugePageCheck {
         }
     }
 
+    //--- write protection by msync ---
+
+    /**
+     * The pages msync write-protects after the range synced, as the queue's syncer leaves out the pages an appender
+     * writes: none if per page, else the rest of the folio of the range's end (large folios)
+     */
+    private static void msyncWriteProtection(final Report report, final Path dir) throws Throwable {
+        for (final boolean populate : List.of(true, false)) {
+            final String written = populate ? "MADV_POPULATE_WRITE" : "each page written";
+            for (final long syncEnd : List.of(MB, MB + 20 * KB)) {
+                report.row("msync write protection: fallocate " + mb(PROTECTION_SIZE) + ", " + written +
+                        ", msync of the first " + syncEnd / KB + " KB, then a write per page after it",
+                        msyncProtection(dir.resolve("protection"), populate, syncEnd));
+            }
+            report.row("msync write protection: as above, " + written + ", without msync (control)",
+                    msyncProtection(dir.resolve("protection"), populate, 0));
+        }
+    }
+
+    /** The pages after the synced range that fault when written, with a sync end of 0 syncing nothing */
+    private static String msyncProtection(final Path file, final boolean populate, final long syncEnd)
+            throws Throwable {
+        final long pageSize = Native.pageSize();
+        try (Arena arena = Arena.ofConfined()) {
+            final MemorySegment mapping = Native.createAndMap(arena, file, PROTECTION_SIZE, true);
+            final MemorySegment usage = arena.allocate(Native.RUSAGE_LENGTH);
+            try {
+                if (populate) {
+                    final int errno = Native.madvise(mapping, PROTECTION_SIZE, Native.MADV_POPULATE_WRITE);
+                    if (errno != 0) {
+                        return "MADV_POPULATE_WRITE " + Native.result(errno);
+                    }
+                } else {
+                    for (long page = 0; page < PROTECTION_SIZE; page += pageSize) {
+                        mapping.set(JAVA_BYTE, page, (byte) 1);
+                    }
+                }
+                final long from = syncEnd == 0 ? MB : syncEnd;
+                if (syncEnd > 0) {
+                    final int errno = Native.msync(mapping, 0, syncEnd);
+                    if (errno != 0) {
+                        return "msync " + Native.result(errno);
+                    }
+                }
+                //NOTE: the faults of each page written, no allocation in between
+                final long[] faulted = new long[(int) ((PROTECTION_SIZE - from) / pageSize)];
+                int count = 0;
+                long faults = Native.threadMinorFaults(usage);
+                for (long page = from; page < PROTECTION_SIZE; page += pageSize) {
+                    mapping.set(JAVA_BYTE, page, (byte) 2);
+                    final long after = Native.threadMinorFaults(usage);
+                    if (after != faults) {
+                        faulted[count++] = page - from;
+                    }
+                    faults = after;
+                }
+                return count + " of " + faulted.length + " pages faulted" +
+                        (count == 0 ? "" : ": " + ranges(faulted, count, pageSize) + " after the synced range");
+            } finally {
+                Native.unmap(mapping, PROTECTION_SIZE);
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /** The offsets as ranges in KB, e.g. +0..+60 KB, +64 KB */
+    private static String ranges(final long[] offsets, final int count, final long pageSize) {
+        final StringBuilder ranges = new StringBuilder();
+        int i = 0;
+        while (i < count && ranges.length() < 200) {
+            int j = i;
+            while (j + 1 < count && offsets[j + 1] == offsets[j] + pageSize) {
+                j++;
+            }
+            ranges.append(ranges.isEmpty() ? "" : ", ").append('+').append(offsets[i] / KB)
+                    .append(j > i ? "..+" + offsets[j] / KB : "").append(" KB");
+            i = j + 1;
+        }
+        return i < count ? ranges + ", ..." : ranges.toString();
+    }
+
     /** The bytes this process caused to be written to storage, counted when pages are dirtied, -1 if unknown */
     private enum IoStats {
         ;
@@ -944,6 +1028,10 @@ public enum HugePageCheck {
         private static final int POSIX_FADV_DONTNEED = 4;
         private static final int MS_SYNC = 4;
         private static final int SC_PAGESIZE = 30;
+        private static final int RUSAGE_THREAD = 1;
+        /** The length of struct rusage on 64-bit Linux, ru_minflt after two struct timeval and four longs */
+        static final long RUSAGE_LENGTH = 144;
+        private static final long RU_MINFLT_OFFSET = 64;
         private static final long MAP_FAILED = -1;
 
         private static final Linker LINKER = Linker.nativeLinker();
@@ -973,6 +1061,8 @@ public enum HugePageCheck {
         private static final MethodHandle POSIX_FADVISE = downcall("posix_fadvise",
                 FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_INT));
         private static final MethodHandle SYSCONF = downcall("sysconf", FunctionDescriptor.of(JAVA_LONG, JAVA_INT));
+        private static final MethodHandle GETRUSAGE = downcall("getrusage",
+                FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS));
         private static final MethodHandle STRERROR = LINKER.downcallHandle(LIBC.find("strerror").orElseThrow(),
                 FunctionDescriptor.of(ADDRESS, JAVA_INT));
 
@@ -1187,6 +1277,14 @@ public enum HugePageCheck {
             if (errno != 0) {
                 throw new IOException("munmap: " + result(errno));
             }
+        }
+
+        /** The minor faults of the calling thread, through getrusage into the given struct rusage */
+        static long threadMinorFaults(final MemorySegment usage) throws Throwable {
+            if ((int) GETRUSAGE.invoke(STATE, RUSAGE_THREAD, usage) != 0) {
+                throw new IOException("getrusage: " + result(errno()));
+            }
+            return usage.get(JAVA_LONG, RU_MINFLT_OFFSET);
         }
 
         static int madvise(final MemorySegment mapping, final long length, final int advice) throws Throwable {
