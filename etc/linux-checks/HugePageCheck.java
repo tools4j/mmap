@@ -616,6 +616,70 @@ public enum HugePageCheck {
             }
             report.row("msync write protection: as above, " + written + ", without msync (control)",
                     msyncProtection(dir.resolve("protection"), populate, 0));
+            report.row("msync write protection: folios of a file of " + mb(PROTECTION_SIZE) + ", " + written +
+                    ", each found by msync of its first page and writing the pages after it until one does not fault",
+                    folioSizes(dir.resolve("protection"), populate));
+        }
+    }
+
+    /**
+     * The sizes of the folios of a file, each starting at the end of the previous one, written to its end by the pages
+     * faulting after msync of its first page; a first page not faulting counts as unprotected
+     */
+    private static String folioSizes(final Path file, final boolean populate) throws Throwable {
+        final long pageSize = Native.pageSize();
+        try (Arena arena = Arena.ofConfined()) {
+            final MemorySegment mapping = Native.createAndMap(arena, file, PROTECTION_SIZE, true);
+            final MemorySegment usage = arena.allocate(Native.RUSAGE_LENGTH);
+            try {
+                if (populate) {
+                    final int errno = Native.madvise(mapping, PROTECTION_SIZE, Native.MADV_POPULATE_WRITE);
+                    if (errno != 0) {
+                        return "MADV_POPULATE_WRITE " + Native.result(errno);
+                    }
+                } else {
+                    for (long page = 0; page < PROTECTION_SIZE; page += pageSize) {
+                        mapping.set(JAVA_BYTE, page, (byte) 1);
+                    }
+                }
+                //NOTE: sizes in KB with their counts, in the order found
+                final Map<Long, Integer> folios = new LinkedHashMap<>();
+                int unprotected = 0;
+                long start = 0;
+                while (start < PROTECTION_SIZE) {
+                    final int errno = Native.msync(mapping, start, pageSize);
+                    if (errno != 0) {
+                        return "msync " + Native.result(errno);
+                    }
+                    long end = start;
+                    long faults = Native.threadMinorFaults(usage);
+                    while (end < PROTECTION_SIZE) {
+                        mapping.set(JAVA_BYTE, end, (byte) 2);
+                        final long after = Native.threadMinorFaults(usage);
+                        if (after == faults) {
+                            break;
+                        }
+                        faults = after;
+                        end += pageSize;
+                    }
+                    if (end == start) {
+                        unprotected++;
+                        start += pageSize;
+                    } else {
+                        folios.merge((end - start) / KB, 1, Integer::sum);
+                        start = end;
+                    }
+                }
+                final StringBuilder result = new StringBuilder();
+                folios.forEach((size, count) -> result.append(result.isEmpty() ? "" : ", ")
+                        .append(count).append(" × ").append(size).append(" KB"));
+                return (result.isEmpty() ? "none found" : result) +
+                        (unprotected == 0 ? "" : "; " + unprotected + " pages not write-protected by msync");
+            } finally {
+                Native.unmap(mapping, PROTECTION_SIZE);
+            }
+        } finally {
+            Files.deleteIfExists(file);
         }
     }
 
