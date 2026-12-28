@@ -234,6 +234,18 @@ public enum QueueConfigurations {
      */
     public static final int ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT = 4;
     /**
+     * Name of the system property to override the size in bytes of the aligned windows around the pages the appenders
+     * are still writing, which sync rounds leave out as described for the
+     * {@linkplain DurabilityConfig#activePagesSyncRounds() active pages sync rounds}: a power of two of at least 4096,
+     * best the largest page cache folio of the file system, for instance {@code 131072}.
+     */
+    public static final String ACTIVE_WINDOW_SIZE_PROPERTY = "mmap.queue.activeWindowSize";
+    /**
+     * The default size of the windows around the pages the appenders are still writing, 2 MB, the largest page cache
+     * folio with 4 KB pages, used if system property {@value #ACTIVE_WINDOW_SIZE_PROPERTY} is not set.
+     */
+    public static final int ACTIVE_WINDOW_SIZE_DEFAULT = 2 << 20;
+    /**
      * Name of the system property to override the default {@linkplain DurabilityConfig#maxSyncLagNanos() max sync
      * lag}, a whole number with one of the units {@code ns}, {@code us}, {@code ms} or {@code s}, for instance
      * {@code 30s}, or {@code 0} to not warn of lagging behind.
@@ -865,6 +877,18 @@ public enum QueueConfigurations {
     public static int defaultActivePagesSyncRounds() {
         return intProperty(ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY, QueueValidations::validateActivePagesSyncRounds,
                 ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT);
+    }
+
+    /**
+     * Returns the default size of the windows around the pages the appenders are still writing.
+     *
+     * @return the size in bytes given by system property {@value #ACTIVE_WINDOW_SIZE_PROPERTY} if set, and
+     *         {@link #ACTIVE_WINDOW_SIZE_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a power of two of at least 4096
+     */
+    public static int defaultActiveWindowSize() {
+        return intProperty(ACTIVE_WINDOW_SIZE_PROPERTY, QueueValidations::validateActiveWindowSize,
+                ACTIVE_WINDOW_SIZE_DEFAULT);
     }
 
     /**

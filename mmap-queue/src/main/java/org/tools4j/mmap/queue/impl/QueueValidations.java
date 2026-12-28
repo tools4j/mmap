@@ -70,6 +70,14 @@ public enum QueueValidations {
         }
     }
 
+    public static void validateActiveWindowSize(final int activeWindowSize) {
+        final int headerBlockLength = Headers.BIJECTION_BLOCK_SIZE * Headers.HEADER_LENGTH;
+        if (activeWindowSize < headerBlockLength || Integer.bitCount(activeWindowSize) != 1) {
+            throw new IllegalArgumentException("Active window size must be a power of two of at least 4096 but was " +
+                    activeWindowSize);
+        }
+    }
+
     public static void validateMaxSyncLag(final long maxSyncLagNanos) {
         if (maxSyncLagNanos < 0) {
             throw new IllegalArgumentException("Max sync lag must not be negative but was " + maxSyncLagNanos +

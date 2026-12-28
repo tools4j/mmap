@@ -240,7 +240,13 @@ class QueueConfigurationsTest {
                 intProperty(APPENDER_PAYLOAD_REGION_CACHE_SIZE_PROPERTY,
                         QueueConfigurations::defaultAppenderPayloadRegionCacheSize, cacheSize, 8192, "3"),
                 intProperty(APPENDER_PAYLOAD_REGIONS_TO_MAP_AHEAD_PROPERTY,
-                        QueueConfigurations::defaultAppenderPayloadRegionsToMapAhead, toMapAhead, 29, "0")
+                        QueueConfigurations::defaultAppenderPayloadRegionsToMapAhead, toMapAhead, 29, "0"),
+                intProperty(QueueConfigurations.ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY,
+                        QueueConfigurations::defaultActivePagesSyncRounds,
+                        QueueConfigurations.ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT, 8, "0"),
+                intProperty(QueueConfigurations.ACTIVE_WINDOW_SIZE_PROPERTY,
+                        QueueConfigurations::defaultActiveWindowSize,
+                        QueueConfigurations.ACTIVE_WINDOW_SIZE_DEFAULT, 131072, "2048")
         );
     }
 
