@@ -67,8 +67,10 @@ Topics:
                  4th, and windows of 128 KB and 512 KB instead of 2 MB (7 runs of 8 min)
   stalls         the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
                  traced: the times the sender and receiver threads were off the CPU for 1 ms or more, with the
-                 kernel stack where they blocked, the dirty throttling pauses and the JVM safepoints (2 runs of
-                 8 min; kernel tracing needs sudo without a password, else only the safepoints)
+                 kernel stack where they blocked, the dirty throttling pauses and the JVM safepoints; syncing
+                 also with files zero-filled by writing instead of fallocate, and with the disk remounted with
+                 lazytime (4 runs of 8 min; kernel tracing and remounting need sudo without a password, else only
+                 the safepoints are traced and the lazytime run fails)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -114,7 +116,7 @@ runs_of() {
                 ta-sync-pin ;;
             sync-rounds) echo ta-adaptive ta-adaptive-sync ta-sync-rounds-1 ta-sync-rounds-2 ta-sync-rounds-8 \
                 ta-sync-window-128k ta-sync-window-512k ;;
-            stalls) echo ta-adaptive-trace ta-sync-trace ;;
+            stalls) echo ta-adaptive-trace ta-sync-trace ta-sync-write-trace ta-sync-lazytime-trace ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) if baseline "$topic" > /dev/null || other "$topic" > /dev/null; then
@@ -171,6 +173,10 @@ baseline() {
         ta-adaptive-trace) echo "disk|$TOUCH_LOG||local disk, touching ahead adaptively, traced|$disk" ;;
         ta-sync-trace) echo "disk|$TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing every 1 ms, $(
             )traced|$disk" ;;
+        ta-sync-write-trace) echo "disk|-Dmmap.mapping.zeroFill=WRITE $TOUCH_LOG|$sync|local disk, touching ahead $(
+            )adaptively, syncing every 1 ms, files zero-filled by writing, traced|$disk" ;;
+        ta-sync-lazytime-trace) echo "disk|$TOUCH_LOG|$sync|local disk remounted with lazytime, touching ahead $(
+            )adaptively, syncing every 1 ms, traced|$disk" ;;
         ta-region-shm) echo "shm|$TOUCH_LOG||/dev/shm, touching whole regions, the default|$shm" ;;
         ta-region-touch-shm) echo "shm|$touch $TOUCH_LOG||/dev/shm, touching whole regions by touching, $(
             )not madvise|$shm" ;;
@@ -352,10 +358,20 @@ run_item() {
             java_opts+=" -Xlog:safepoint:file=$dir/safepoints/%p.log:uptime"
             kernel_trace_start "$dir"
         fi
+        local remounted=""
+        if [[ "$item" == *-lazytime-* ]]; then
+            remounted="$(remount_lazytime "$target" "$dir")" || {
+                if [[ -n "$TRACE_DIR" ]]; then kernel_trace_stop "$TRACE_DIR"; fi
+                kill "$sampler" 2>/dev/null || true
+                if [[ -n "$pidstat" ]]; then kill "$pidstat" 2>/dev/null || true; fi
+                return 1
+            }
+        fi
         vmstat_counters > "$dir/vmstat-before.txt"
         RUNS="$RUNS" QUEUE_DIR="$target" JAVA_OPTS="$java_opts" PERF_OPTS="$(pin_opts) $perf_opts" \
             SELECTED="$selected" "$PERF/perf-baseline.sh" run "$dir/results" > "$dir/console.log" 2>&1 || status=$?
         if [[ -n "$TRACE_DIR" ]]; then kernel_trace_stop "$TRACE_DIR"; fi
+        if [[ -n "$remounted" ]]; then sudo -n mount -o remount,nolazytime "$remounted" || status=1; fi
         vmstat_counters > "$dir/vmstat-after.txt"
         vmstat_delta "$dir/vmstat-before.txt" "$dir/vmstat-after.txt" > "$dir/vmstat.txt"
         kill "$sampler" 2>/dev/null || true
@@ -455,6 +471,20 @@ thread_fault_totals() {
 
 #--- tracing stalls ---
 
+# remounts the file system of a directory with lazytime, so that timestamp updates are not journaled, and prints its
+# mount point to remount it with nolazytime afterwards, or prints nothing if it has lazytime already; fails with the
+# reason in <dir>/console.log
+remount_lazytime() {
+    local target=$1 dir=$2 mount options
+    mount="$(findmnt -n -o TARGET -T "$target")"
+    options="$(findmnt -n -o OPTIONS -T "$target")"
+    if [[ ",$options," == *,lazytime,* ]]; then return; fi
+    sudo -n mount -o remount,lazytime "$mount" 2> "$dir/console.log" ||
+        { echo "remounting $mount with lazytime failed" >> "$dir/console.log"; return 1; }
+    echo "$mount: $(findmnt -n -o OPTIONS -T "$target")" > "$dir/mount.txt"
+    echo "$mount"
+}
+
 # the threads whose stalls the runs named *-trace trace, by their names in the kernel
 TRACE_THREADS="sender-0 receiver-0"
 
@@ -532,14 +562,14 @@ PYTHON_STALLS='
 import re, sys
 threads = set(sys.argv[1:])
 line = re.compile(r"^\s*(.*?)-(\d+)\s+\[\d+\](?:\s+\S{4,5})?\s+([\d.]+):\s+([^:]+?)(?::\s?(.*))?$")
-internal = ("__schedule", "schedule", "io_schedule", "preempt_schedule", "trace", "__trace", "event_trigger",
-            "stack_trace", "ftrace", "perf_", "__bpf")
+internal = ("__schedule", "schedule", "io_schedule", "preempt_schedule", "trace", "__trace", "do_trace",
+            "event_trigger", "stack_trace", "ftrace", "perf_", "__bpf")
 off, stacks, throttles = {}, {}, {}
 stack = None
 
 def frames(lines):
     names = [l.split("+")[0] for l in lines]
-    return ",".join([n for n in names if not n.startswith(internal)][:6]) or "-"
+    return ",".join([n for n in names if not n.startswith(internal)][:12]) or "-"
 
 for raw in sys.stdin:
     if raw.startswith(" => "):
@@ -550,7 +580,7 @@ for raw in sys.stdin:
     if not match:
         continue
     stack = None
-    task, tid, ts, event, rest = match.group(1), int(match.group(2)), float(match.group(3)), \
+    task, tid, ts, event, rest = match.group(1).replace(" ", "_"), int(match.group(2)), float(match.group(3)), \
         match.group(4).strip(), match.group(5) or ""
     if event == "<stack trace>":
         stack = stacks[tid] = []
@@ -815,6 +845,10 @@ COMPARISONS=(
         )deferred, on disk"
     "ta-adaptive-trace|ta-sync-trace|Touch-ahead adaptively, traced: without (before) and with syncing every $(
         )1 ms (after), on disk"
+    "ta-sync-trace|ta-sync-write-trace|Syncing every 1 ms, traced: files zero-filled by fallocate (before) and $(
+        )by writing (after), on disk"
+    "ta-sync-trace|ta-sync-lazytime-trace|Syncing every 1 ms, traced: the disk as mounted (before) and remounted $(
+        )with lazytime (after)"
     "ta-region-shm|ta-adaptive-shm|Touch-ahead: whole regions (before) and adaptively (after), on /dev/shm"
     "ta-region-shm|ta-region-touch-shm|Touch-ahead whole regions: madvise (before) and touching (after), $(
         )on /dev/shm"

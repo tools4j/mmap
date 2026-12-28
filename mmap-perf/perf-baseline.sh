@@ -160,7 +160,9 @@ run_scenarios() {
     check_free_space "$queue_dir"
 
     echo "Building mmap-perf"
-    ./gradlew -q :mmap-perf:installDist > "$out/build.log" 2>&1 || { echo "Build failed, see $out/build.log" >&2; exit 1; }
+    #JAVA_OPTS is for the perf JVMs, not for Gradle's
+    JAVA_OPTS="" ./gradlew -q :mmap-perf:installDist > "$out/build.log" 2>&1 ||
+        { echo "Build failed, see $out/build.log" >&2; exit 1; }
     {
         echo "commit: $(git rev-parse --short HEAD) ($(git rev-parse --abbrev-ref HEAD))$(git diff --quiet HEAD || echo ', with uncommitted changes')"
         echo "date:   $(date '+%Y-%m-%d %H:%M')"
