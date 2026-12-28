@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-distance touch-thread sync-rounds jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-distance touch-thread sync-rounds stalls jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -65,6 +65,10 @@ Topics:
   sync-rounds    the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
                  the windows still being written synced in every round, every 2nd and every 8th instead of every
                  4th, and windows of 128 KB and 512 KB instead of 2 MB (7 runs of 8 min)
+  stalls         the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
+                 traced: the times the sender and receiver threads were off the CPU for 1 ms or more, with the
+                 kernel stack where they blocked, the dirty throttling pauses and the JVM safepoints (2 runs of
+                 8 min; kernel tracing needs sudo without a password, else only the safepoints)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -110,6 +114,7 @@ runs_of() {
                 ta-sync-pin ;;
             sync-rounds) echo ta-adaptive ta-adaptive-sync ta-sync-rounds-1 ta-sync-rounds-2 ta-sync-rounds-8 \
                 ta-sync-window-128k ta-sync-window-512k ;;
+            stalls) echo ta-adaptive-trace ta-sync-trace ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) if baseline "$topic" > /dev/null || other "$topic" > /dev/null; then
@@ -163,6 +168,9 @@ baseline() {
             )syncing every 1 ms, windows of 128 KB still being written deferred|$disk" ;;
         ta-sync-window-512k) echo "disk|$window=524288 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, $(
             )syncing every 1 ms, windows of 512 KB still being written deferred|$disk" ;;
+        ta-adaptive-trace) echo "disk|$TOUCH_LOG||local disk, touching ahead adaptively, traced|$disk" ;;
+        ta-sync-trace) echo "disk|$TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing every 1 ms, $(
+            )traced|$disk" ;;
         ta-region-shm) echo "shm|$TOUCH_LOG||/dev/shm, touching whole regions, the default|$shm" ;;
         ta-region-touch-shm) echo "shm|$touch $TOUCH_LOG||/dev/shm, touching whole regions by touching, $(
             )not madvise|$shm" ;;
@@ -338,9 +346,16 @@ run_item() {
         local status=0 sampler
         fault_sampler "$dir/faults" &
         sampler=$!
+        TRACE_DIR=""
+        if traced "$item"; then
+            mkdir -p "$dir/safepoints"
+            java_opts+=" -Xlog:safepoint:file=$dir/safepoints/%p.log:uptime"
+            kernel_trace_start "$dir"
+        fi
         vmstat_counters > "$dir/vmstat-before.txt"
         RUNS="$RUNS" QUEUE_DIR="$target" JAVA_OPTS="$java_opts" PERF_OPTS="$(pin_opts) $perf_opts" \
             SELECTED="$selected" "$PERF/perf-baseline.sh" run "$dir/results" > "$dir/console.log" 2>&1 || status=$?
+        if [[ -n "$TRACE_DIR" ]]; then kernel_trace_stop "$TRACE_DIR"; fi
         vmstat_counters > "$dir/vmstat-after.txt"
         vmstat_delta "$dir/vmstat-before.txt" "$dir/vmstat-after.txt" > "$dir/vmstat.txt"
         kill "$sampler" 2>/dev/null || true
@@ -404,13 +419,14 @@ vmstat_delta() {
 }
 
 # samples the page faults of each thread of the perf JVMs every second into <dir>/<pid>, keeping the highest
-# counts per thread, as the counts vanish with the thread
+# counts per thread, as the counts vanish with the thread, and the command line of each into <dir>/<pid>.cmdline
 fault_sampler() {
     local dir=$1 pid
     mkdir -p "$dir"
     while true; do
         for pid in $(pgrep -f mmap-perf.jar || true); do
             local file="$dir/$pid"
+            [[ -e "$file.cmdline" ]] || tr '\0' ' ' < /proc/"$pid"/cmdline > "$file.cmdline" 2>/dev/null || true
             { cat "$file" 2>/dev/null || true; thread_faults "$pid"; } |
                 awk '$2 >= minflt[$1] { minflt[$1] = $2; majflt[$1] = $3; name[$1] = $4 }
                      END { for (tid in minflt) print tid, minflt[tid], majflt[tid], name[tid] }' \
@@ -432,10 +448,134 @@ thread_faults() {
 thread_fault_totals() {
     local file
     for file in "$1"/*; do
-        if [[ -f "$file" && "$file" != *.tmp ]]; then cat "$file"; fi
+        if [[ -f "$file" && "$file" != *.tmp && "$file" != *.cmdline ]]; then cat "$file"; fi
     done | awk '{ minflt[$4] += $2; majflt[$4] += $3 }
         END { for (name in minflt) print minflt[name], majflt[name], name }' | sort -k1,1nr || true
 }
+
+#--- tracing stalls ---
+
+# the threads whose stalls the runs named *-trace trace, by their names in the kernel
+TRACE_THREADS="sender-0 receiver-0"
+
+traced() { [[ "$1" == *-trace ]]; }
+
+# writes a value to a tracefs file as root
+trace_set() { echo "$2" | sudo -n tee "$1" > /dev/null; }
+
+# the condition that a sched_switch field names one of the traced threads
+trace_condition() {
+    local field=$1 thread condition=""
+    for thread in $TRACE_THREADS; do condition+="${condition:+ || }$field == \"$thread\""; done
+    echo "$condition"
+}
+
+# the stack trace trigger of a traced thread going to sleep, interruptibly or not
+trace_trigger() { echo "stacktrace if ($(trace_condition prev_comm)) && prev_state & 3"; }
+
+# traces the switches of the traced threads with the kernel stack where they sleep, and the dirty throttling pauses,
+# in a tracefs instance of its own, which TRACE_DIR names, filtered by PYTHON_STALLS into <dir>/stalls.txt as they
+# come; without sudo or tracefs, TRACE_DIR stays empty and stalls.txt tells why
+kernel_trace_start() {
+    local dir=$1 tracing instance
+    if ! sudo -n true 2>/dev/null; then
+        echo "kernel tracing skipped: sudo needs a password" > "$dir/stalls.txt"
+        return
+    fi
+    tracing="$(sudo -n sh -c 'for d in /sys/kernel/tracing /sys/kernel/debug/tracing; do
+        if [ -d "$d/instances" ]; then echo "$d"; exit; fi; done')"
+    if [[ -z "$tracing" ]]; then
+        echo "kernel tracing skipped: no tracefs" > "$dir/stalls.txt"
+        return
+    fi
+    instance="$tracing/instances/mmap-perf"
+    sudo -n rmdir "$instance" 2>/dev/null || true
+    local events="$instance/events"
+    if ! { sudo -n mkdir "$instance" &&
+           trace_set "$instance/buffer_size_kb" 16384 &&
+           trace_set "$events/sched/sched_switch/filter" \
+               "$(trace_condition prev_comm) || $(trace_condition next_comm)" &&
+           trace_set "$events/sched/sched_switch/enable" 1 &&
+           trace_set "$events/writeback/balance_dirty_pages/enable" 1; } 2> "$dir/trace-error.txt"; then
+        echo "kernel tracing skipped: $(head -1 "$dir/trace-error.txt")" > "$dir/stalls.txt"
+        kernel_trace_stop "$instance"
+        return
+    fi
+    : > "$dir/stalls.txt"
+    if ! trace_set "$events/sched/sched_switch/trigger" "$(trace_trigger)" 2> "$dir/trace-error.txt"; then
+        echo "kernel stacks skipped: $(head -1 "$dir/trace-error.txt")" > "$dir/stalls.txt"
+    fi
+    rm -f "$dir/trace-error.txt"
+    # shellcheck disable=SC2086 #the thread names are split into words on purpose
+    sudo -n cat "$instance/trace_pipe" | python3 -I -c "$PYTHON_STALLS" $TRACE_THREADS >> "$dir/stalls.txt" &
+    TRACE_READER=$!
+    TRACE_DIR="$instance"
+}
+
+# stops tracing, lets the filter write its totals and removes the instance
+kernel_trace_stop() {
+    local instance=$1 events="$1/events"
+    trace_set "$events/sched/sched_switch/enable" 0 2>/dev/null || true
+    trace_set "$events/writeback/balance_dirty_pages/enable" 0 2>/dev/null || true
+    trace_set "$events/sched/sched_switch/trigger" "!$(trace_trigger)" 2>/dev/null || true
+    sudo -n pkill -f "cat $instance/trace_pipe" 2>/dev/null || true
+    if [[ -n "${TRACE_READER:-}" ]]; then wait "$TRACE_READER" 2>/dev/null || true; fi
+    TRACE_READER=""
+    sudo -n rmdir "$instance" 2>/dev/null || true
+}
+
+# reads the trace and writes the stalls of 1 ms or more of the threads named as arguments, as they end:
+#   offcpu <thread> <tid> <start s> <ms> <state> <kernel frames where it slept, comma separated>
+#   throttle <thread> <tid> <time s> <pause ms>
+# and at the end, per thread throttled: throttles <thread> <events> <pause ms in all>
+PYTHON_STALLS='
+import re, sys
+threads = set(sys.argv[1:])
+line = re.compile(r"^\s*(.*?)-(\d+)\s+\[\d+\](?:\s+\S{4,5})?\s+([\d.]+):\s+([^:]+?)(?::\s?(.*))?$")
+internal = ("__schedule", "schedule", "io_schedule", "preempt_schedule", "trace", "__trace", "event_trigger",
+            "stack_trace", "ftrace", "perf_", "__bpf")
+off, stacks, throttles = {}, {}, {}
+stack = None
+
+def frames(lines):
+    names = [l.split("+")[0] for l in lines]
+    return ",".join([n for n in names if not n.startswith(internal)][:6]) or "-"
+
+for raw in sys.stdin:
+    if raw.startswith(" => "):
+        if stack is not None:
+            stack.append(raw[4:].strip())
+        continue
+    match = line.match(raw)
+    if not match:
+        continue
+    stack = None
+    task, tid, ts, event, rest = match.group(1), int(match.group(2)), float(match.group(3)), \
+        match.group(4).strip(), match.group(5) or ""
+    if event == "<stack trace>":
+        stack = stacks[tid] = []
+    elif event == "sched_switch":
+        fields = dict(re.findall(r"(\w+)=(\S+)", rest))
+        prev, following = int(fields["prev_pid"]), int(fields["next_pid"])
+        if fields["prev_comm"] in threads:
+            off[prev] = (ts, fields["prev_state"], fields["prev_comm"])
+            stacks.pop(prev, None)
+        if following in off:
+            start, state, name = off.pop(following)
+            ms = (ts - start) * 1000
+            if ms >= 1:
+                print("offcpu", name, following, f"{start:.6f}", f"{ms:.3f}", state,
+                      frames(stacks.pop(following, [])), flush=True)
+    elif event == "balance_dirty_pages":
+        pause = re.search(r"\bpause=(-?\d+)", rest)
+        pause = int(pause.group(1)) if pause else 0
+        count, total = throttles.get(task, (0, 0))
+        throttles[task] = (count + 1, total + max(pause, 0))
+        if pause >= 1:
+            print("throttle", task, tid, f"{ts:.6f}", pause, flush=True)
+for task, (count, total) in sorted(throttles.items()):
+    print("throttles", task, count, total)
+'
 
 jmh() {
     local dir=$1
@@ -474,6 +614,10 @@ system_info() {
     echo "smt:       $(cat /sys/devices/system/cpu/smt/control 2>/dev/null || echo n/a), cpu0 siblings" \
          "$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list 2>/dev/null || echo n/a)"
     echo "runs:      $RUNS per scenario, PIN: ${PIN:-none}"
+    echo "dirty:     ratio $(cat /proc/sys/vm/dirty_ratio 2>/dev/null || echo n/a), background ratio" \
+         "$(cat /proc/sys/vm/dirty_background_ratio 2>/dev/null || echo n/a), expire" \
+         "$(cat /proc/sys/vm/dirty_expire_centisecs 2>/dev/null || echo n/a) cs, writeback every" \
+         "$(cat /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || echo n/a) cs"
     local location
     for location in disk shm always hugetlbfs; do
         local dir
@@ -483,6 +627,23 @@ system_info() {
                 "$(findmnt -n -o FS-OPTIONS -T "$dir" 2>/dev/null || true)"
         fi
     done
+    echo "disk queue: $(disk_queue "$(dir_of disk)")"
+}
+
+# the block device of a directory with its stable writes flag, as writes to pages under writeback then wait, and
+# its readahead, which sizes the page cache folios of mapped files
+disk_queue() {
+    local source name sys
+    source="$(findmnt -n -o SOURCE -T "$1" 2>/dev/null || true)"
+    name="$(basename "$(readlink -f "$source" 2>/dev/null || echo "$source")")"
+    sys="/sys/class/block/$name"
+    if [[ -e "$sys/partition" ]]; then sys="$(readlink -f "$sys/..")"; fi
+    if [[ -r "$sys/queue/stable_writes" ]]; then
+        echo "$name: stable_writes $(cat "$sys/queue/stable_writes"), read_ahead_kb" \
+             "$(cat "$sys/queue/read_ahead_kb" 2>/dev/null || echo n/a)"
+    else
+        echo "${name:-unknown}: no queue settings found"
+    fi
 }
 
 check_prerequisites() {
@@ -652,6 +813,8 @@ COMPARISONS=(
         )deferred, on disk"
     "ta-sync-window-512k|ta-adaptive-sync|Syncing every 1 ms: windows of 512 KB (before) and 2 MB (after) $(
         )deferred, on disk"
+    "ta-adaptive-trace|ta-sync-trace|Touch-ahead adaptively, traced: without (before) and with syncing every $(
+        )1 ms (after), on disk"
     "ta-region-shm|ta-adaptive-shm|Touch-ahead: whole regions (before) and adaptively (after), on /dev/shm"
     "ta-region-shm|ta-region-touch-shm|Touch-ahead whole regions: madvise (before) and touching (after), $(
         )on /dev/shm"
@@ -753,6 +916,98 @@ distance_table() {
     if [[ "$header" == 1 ]]; then echo '```'; fi
 }
 
+# the stalls of the traced runs per scenario and thread, the longest with where they slept, and the safepoints
+stall_table() {
+    local out=$1 items=$2 item traced_items=""
+    for item in $items; do
+        if traced "$item" && [[ -e "$out/$item/.done" ]]; then traced_items+=" $item"; fi
+    done
+    [[ -n "$traced_items" ]] || return 0
+    printf '\n## Stalls\n\n'
+    printf 'The times the traced threads were off the CPU for 1 ms or more (state R preempted, S sleeping, D waiting'
+    printf ' in the kernel), the dirty throttling pauses of all threads, and the JVM safepoints, per scenario.\n\n'
+    # shellcheck disable=SC2086 #the runs are split into words on purpose
+    python3 -I -c "$PYTHON_STALL_TABLE" "$out" $traced_items || true
+}
+
+PYTHON_STALL_TABLE='
+import glob, os, re, sys
+out, items = sys.argv[1], sys.argv[2:]
+order = ["latency", "throughput", "senders-2", "length-1000", "length-10000", "length-10000-30k"]
+
+def scenario(command):
+    if "--length 10000" in command:
+        return "length-10000-30k" if "--rate 30k" in command else "length-10000"
+    if "--length 1000" in command:
+        return "length-1000"
+    if "--senders 2" in command:
+        return "senders-2"
+    return "throughput" if "--rate 0" in command else "latency"
+
+for item in items:
+    run = os.path.join(out, item)
+    scenarios, of_thread = {}, {}
+    for file in glob.glob(os.path.join(run, "faults", "*.cmdline")):
+        pid = os.path.basename(file)[:-len(".cmdline")]
+        scenarios[pid] = scenario(open(file).read())
+        threads = os.path.join(run, "faults", pid)
+        if os.path.exists(threads):
+            for thread in open(threads):
+                of_thread[thread.split()[0]] = scenarios[pid]
+    print(f"### {item}\n\n```")
+    stalls, longest, throttled, totals, notes = {}, [], {}, [], []
+    path = os.path.join(run, "stalls.txt")
+    for entry in open(path) if os.path.exists(path) else []:
+        word = entry.split()
+        if not word:
+            continue
+        if word[0] == "offcpu":
+            key = (of_thread.get(word[2], "?"), word[1])
+            ms, state = float(word[4]), word[5]
+            count, over10, top, top_state = stalls.get(key, (0, 0, 0.0, "-"))
+            stalls[key] = (count + 1, over10 + (ms >= 10), max(top, ms), state if ms > top else top_state)
+            longest.append((ms, key[0], key[1], state, word[6]))
+        elif word[0] == "throttle":
+            key = (of_thread.get(word[2], "?"), word[1])
+            count, top = throttled.get(key, (0, 0))
+            throttled[key] = (count + 1, max(top, int(word[4])))
+        elif word[0] == "throttles":
+            totals.append(f"{word[1]}: {word[2]} events, {word[3]} ms paused")
+        else:
+            notes.append(entry.strip())
+    for note in notes:
+        print(note)
+    rank = lambda key: (order.index(key[0]) if key[0] in order else len(order), key[1])
+    print("{:18} {:16} {:>7} {:>8} {:>9} {:>6}".format("scenario", "thread", "stalls", ">=10 ms", "max ms", "state"))
+    for key in sorted(stalls, key=rank):
+        count, over10, top, state = stalls[key]
+        print(f"{key[0]:18} {key[1]:16} {count:>7} {over10:>8} {top:>9.1f} {state:>6}")
+    print("\nlongest, with the kernel frames where the thread slept:")
+    for ms, name, thread, state, frames in sorted(longest, reverse=True)[:10]:
+        print(f"  {ms:9.1f} ms {name:18} {thread:12} {state:3} {frames}")
+    print("\ndirty throttling pauses of 1 ms or more:" + ("" if throttled else " none"))
+    for key in sorted(throttled, key=rank):
+        count, top = throttled[key]
+        print(f"  {key[0]:18} {key[1]:16} {count:>6} pauses, max {top} ms")
+    for total in totals:
+        print("  in all, " + total)
+    print("\nsafepoints: count, of 1 ms or more, longest in all (operation), longest to reach:")
+    points = {}
+    for file in glob.glob(os.path.join(run, "safepoints", "*.log")):
+        name = scenarios.get(re.sub(r"\D", "", os.path.basename(file)), "?")
+        for entry in open(file):
+            match = re.search(r"Safepoint \"([^\"]+)\".*Reaching safepoint: (\d+) ns.*Total: (\d+) ns", entry)
+            if match:
+                count, over1, top, operation, reach = points.get(name, (0, 0, 0, "-", 0))
+                total, reaching = int(match.group(3)), int(match.group(2))
+                points[name] = (count + 1, over1 + (total >= 1000000), max(top, total),
+                                match.group(1) if total > top else operation, max(reach, reaching))
+    for name in sorted(points, key=lambda n: order.index(n) if n in order else len(order)):
+        count, over1, top, operation, reach = points[name]
+        print(f"  {name:18} {count:>7} {over1:>6} {top / 1e6:>9.1f} ms ({operation}) {reach / 1e6:>8.1f} ms")
+    print("```\n")
+'
+
 summary() {
     local out=$1 items=${2:-}
     if [[ -z "$items" ]]; then
@@ -810,6 +1065,7 @@ summary() {
         done
         vmstat_table "$out" "$items"
         fault_table "$out" "$items"
+        stall_table "$out" "$items"
         distance_table "$out" "$items"
         if [[ -e "$out/disk/pidstat.txt" ]]; then
             printf '\n## CPU per thread\n\nSee <run>/pidstat.txt (pidstat -t, every 10 s).\n'
