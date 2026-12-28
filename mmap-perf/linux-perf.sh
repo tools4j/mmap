@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-distance touch-thread jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-distance touch-thread sync-rounds jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -62,6 +62,9 @@ Topics:
   touch-thread   the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
                  with the mapping runtime busy spinning instead of backing off, and pinned with the sender and
                  receiver to CPUs 1-3, compared with the default (6 runs of 8 min)
+  sync-rounds    the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
+                 the windows still being written synced in every round, every 2nd and every 8th instead of every
+                 4th (5 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -105,6 +108,7 @@ runs_of() {
                 ta-sync-max-256k ;;
             touch-thread) echo ta-adaptive ta-adaptive-spin ta-adaptive-pin ta-adaptive-sync ta-sync-spin \
                 ta-sync-pin ;;
+            sync-rounds) echo ta-adaptive ta-adaptive-sync ta-sync-rounds-1 ta-sync-rounds-2 ta-sync-rounds-8 ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) if baseline "$topic" > /dev/null || other "$topic" > /dev/null; then
@@ -122,7 +126,7 @@ baseline() {
     local disk="latency throughput length-1000 length-10000-30k" touch="-Dmmap.mapping.preTouch=TOUCH"
     local sync="--sync on --sync-interval 1ms"
     local max="-Dmmap.mapping.touchAheadMax" lead="-Dmmap.mapping.touchAheadLeadMicros"
-    local spin="--mapping-idler BUSY_SPIN" pin="--pin 1-3"
+    local spin="--mapping-idler BUSY_SPIN" pin="--pin 1-3" rounds="-Dmmap.queue.activePagesSyncRounds"
     case "$1" in
         ta-adaptive) echo "disk|$TOUCH_LOG||local disk, touching ahead adaptively, the default|$disk" ;;
         ta-region) echo "disk|$mode=REGION $TOUCH_LOG||local disk, touching whole regions|$disk" ;;
@@ -147,6 +151,12 @@ baseline() {
             )the mapping runtime busy spinning|$disk" ;;
         ta-sync-pin) echo "disk|$TOUCH_LOG|$sync $pin|local disk, touching ahead adaptively, syncing every 1 ms, $(
             )pinned to CPUs 1-3|$disk" ;;
+        ta-sync-rounds-1) echo "disk|$rounds=1 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing $(
+            )every 1 ms, the windows still being written in every round|$disk" ;;
+        ta-sync-rounds-2) echo "disk|$rounds=2 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing $(
+            )every 1 ms, the windows still being written in every 2nd round|$disk" ;;
+        ta-sync-rounds-8) echo "disk|$rounds=8 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing $(
+            )every 1 ms, the windows still being written in every 8th round|$disk" ;;
         ta-region-shm) echo "shm|$TOUCH_LOG||/dev/shm, touching whole regions, the default|$shm" ;;
         ta-region-touch-shm) echo "shm|$touch $TOUCH_LOG||/dev/shm, touching whole regions by touching, $(
             )not madvise|$shm" ;;
@@ -624,6 +634,14 @@ COMPARISONS=(
         )(before) and busy spinning (after), on disk"
     "ta-adaptive-sync|ta-sync-pin|Touch-ahead adaptively syncing every 1 ms: unpinned (before) and pinned $(
         )(after), on disk"
+    "ta-adaptive|ta-adaptive-sync|Touch-ahead adaptively: without (before) and with syncing every 1 ms (after), $(
+        )on disk"
+    "ta-sync-rounds-1|ta-adaptive-sync|Syncing every 1 ms: the windows still being written in every round $(
+        )(before) and every 4th (after), on disk"
+    "ta-sync-rounds-2|ta-adaptive-sync|Syncing every 1 ms: the windows still being written in every 2nd round $(
+        )(before) and every 4th (after), on disk"
+    "ta-adaptive-sync|ta-sync-rounds-8|Syncing every 1 ms: the windows still being written in every 4th round $(
+        )(before) and every 8th (after), on disk"
     "ta-region-shm|ta-adaptive-shm|Touch-ahead: whole regions (before) and adaptively (after), on /dev/shm"
     "ta-region-shm|ta-region-touch-shm|Touch-ahead whole regions: madvise (before) and touching (after), $(
         )on /dev/shm"
