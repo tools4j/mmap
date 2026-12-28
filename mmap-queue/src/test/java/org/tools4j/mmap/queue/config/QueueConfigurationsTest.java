@@ -243,7 +243,7 @@ class QueueConfigurationsTest {
                         QueueConfigurations::defaultAppenderPayloadRegionsToMapAhead, toMapAhead, 29, "0"),
                 intProperty(QueueConfigurations.ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY,
                         QueueConfigurations::defaultActivePagesSyncRounds,
-                        QueueConfigurations.ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT, 8, "0"),
+                        QueueConfigurations.ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT, 16, "0"),
                 intProperty(QueueConfigurations.ACTIVE_WINDOW_SIZE_PROPERTY,
                         QueueConfigurations::defaultActiveWindowSize,
                         QueueConfigurations.ACTIVE_WINDOW_SIZE_DEFAULT, 131072, "2048")

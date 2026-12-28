@@ -130,8 +130,8 @@ class DurabilityConfiguratorTest {
         System.setProperty(QueueConfigurations.SYNC_INTERVAL_PROPERTY, "250us");
         System.setProperty(QueueConfigurations.SYNCER_RUNTIME_SHARING_POLICY_PROPERTY, "INDIVIDUAL");
         assertEquals(250_000, DURABILITY_CONFIG_DEFAULTS.syncIntervalNanos());
-        System.setProperty(QueueConfigurations.ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY, "8");
-        assertEquals(8, DURABILITY_CONFIG_DEFAULTS.activePagesSyncRounds());
+        System.setProperty(QueueConfigurations.ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY, "16");
+        assertEquals(16, DURABILITY_CONFIG_DEFAULTS.activePagesSyncRounds());
         System.setProperty(QueueConfigurations.ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY, "0");
         assertThrows(IllegalArgumentException.class, DURABILITY_CONFIG_DEFAULTS::activePagesSyncRounds);
         assertSame(SyncerRuntimes.syncerRuntimeSupplier(SharingPolicy.INDIVIDUAL),

@@ -229,10 +229,10 @@ public enum QueueConfigurations {
      */
     public static final String ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY = "mmap.queue.activePagesSyncRounds";
     /**
-     * The default {@linkplain DurabilityConfig#activePagesSyncRounds() active pages sync rounds}, 4, used if system
+     * The default {@linkplain DurabilityConfig#activePagesSyncRounds() active pages sync rounds}, 8, used if system
      * property {@value #ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY} is not set.
      */
-    public static final int ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT = 4;
+    public static final int ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT = 8;
     /**
      * Name of the system property to override the size in bytes of the aligned windows around the pages the appenders
      * are still writing, which sync rounds leave out as described for the
