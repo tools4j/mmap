@@ -56,7 +56,7 @@ public class QueuePerfTest {
             "--queue mmap --strategy SyncMappingStrategy --region-size 64k --reader iterator",
             "--queue mmap --strategy AsyncMapAheadStrategy --rate 0 --reader iterator",
             "--queue mmap --senders 3 --receivers 2 --reader iterator",
-            "--queue mmap --map-ahead 5 --region-size 64k",
+            "--queue mmap --map-ahead 5 --mapping-idler busy_spin --region-size 64k",
             "--queue mmap --prefill both --region-size 64k",
             "--queue mmap --prefill payload --strategy SyncMappingStrategy",
             "--queue mmap --checksums on --senders 2",
@@ -147,6 +147,9 @@ public class QueuePerfTest {
         assertThat(defaults.syncRequest()).isZero();
         assertThat(defaults.durableOnly()).isFalse();
         assertThat(defaults.syncerIdler()).isNull();
+        assertThat(defaults.mappingIdler()).isNull();
+        assertThat(Objects.requireNonNull(PerfOptions.parse("--mapping-idler", "busy_spin")).mappingIdler())
+                .isEqualTo(IdleMode.BUSY_SPIN);
         final PerfOptions durable = Objects.requireNonNull(PerfOptions.parse("--sync-request", "1k",
                 "--durable-only", "--syncer-idler", "Busy_Spin"));
         assertThat(durable.syncRequest()).isEqualTo(1000);
@@ -200,6 +203,8 @@ public class QueuePerfTest {
         assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--durable-only"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
         assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--syncer-idler", "busy_spin"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
+        assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--mapping-idler", "busy_spin"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
         assertThatThrownBy(() -> PerfOptions.parse("--sync", "off", "--sync-request", "1"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("other than off");

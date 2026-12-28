@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-distance jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-distance touch-thread jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -59,6 +59,9 @@ Topics:
   touch-distance the runs on disk of touch-ahead touching ahead adaptively, with a max distance of 256 KB and 512 KB
                  instead of 1 MB, a lead time of 2 ms instead of 1 ms, and syncing every 1 ms with 256 KB, compared
                  with the default (6 runs of 8 min)
+  touch-thread   the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
+                 with the mapping runtime busy spinning instead of backing off, and pinned with the sender and
+                 receiver to CPUs 1-3, compared with the default (6 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
 
@@ -100,6 +103,8 @@ runs_of() {
                 ta-adaptive-sync ta-region-sync ta-region-shm ta-region-touch-shm ta-adaptive-shm ;;
             touch-distance) echo ta-adaptive ta-max-256k ta-max-512k ta-lead-2ms ta-adaptive-sync \
                 ta-sync-max-256k ;;
+            touch-thread) echo ta-adaptive ta-adaptive-spin ta-adaptive-pin ta-adaptive-sync ta-sync-spin \
+                ta-sync-pin ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) if baseline "$topic" > /dev/null || other "$topic" > /dev/null; then
@@ -117,6 +122,7 @@ baseline() {
     local disk="latency throughput length-1000 length-10000-30k" touch="-Dmmap.mapping.preTouch=TOUCH"
     local sync="--sync on --sync-interval 1ms"
     local max="-Dmmap.mapping.touchAheadMax" lead="-Dmmap.mapping.touchAheadLeadMicros"
+    local spin="--mapping-idler BUSY_SPIN" pin="--pin 1-3"
     case "$1" in
         ta-adaptive) echo "disk|$TOUCH_LOG||local disk, touching ahead adaptively, the default|$disk" ;;
         ta-region) echo "disk|$mode=REGION $TOUCH_LOG||local disk, touching whole regions|$disk" ;;
@@ -134,6 +140,13 @@ baseline() {
         ta-lead-2ms) echo "disk|$lead=2000 $TOUCH_LOG||local disk, touching ahead adaptively 2 ms ahead|$disk" ;;
         ta-sync-max-256k) echo "disk|$max=262144 $TOUCH_LOG|$sync|local disk, touching ahead adaptively up to $(
             )256 KB, syncing every 1 ms|$disk" ;;
+        ta-adaptive-spin) echo "disk|$TOUCH_LOG|$spin|local disk, touching ahead adaptively, the mapping $(
+            )runtime busy spinning|$disk" ;;
+        ta-adaptive-pin) echo "disk|$TOUCH_LOG|$pin|local disk, touching ahead adaptively, pinned to CPUs 1-3|$disk" ;;
+        ta-sync-spin) echo "disk|$TOUCH_LOG|$sync $spin|local disk, touching ahead adaptively, syncing every 1 ms, $(
+            )the mapping runtime busy spinning|$disk" ;;
+        ta-sync-pin) echo "disk|$TOUCH_LOG|$sync $pin|local disk, touching ahead adaptively, syncing every 1 ms, $(
+            )pinned to CPUs 1-3|$disk" ;;
         ta-region-shm) echo "shm|$TOUCH_LOG||/dev/shm, touching whole regions, the default|$shm" ;;
         ta-region-touch-shm) echo "shm|$touch $TOUCH_LOG||/dev/shm, touching whole regions by touching, $(
             )not madvise|$shm" ;;
@@ -604,6 +617,13 @@ COMPARISONS=(
     "ta-adaptive|ta-lead-2ms|Touch-ahead adaptively: lead time 1 ms (before) and 2 ms (after), on disk"
     "ta-sync-max-256k|ta-adaptive-sync|Touch-ahead adaptively syncing every 1 ms: max distance 256 KB (before) and $(
         )1 MB (after), on disk"
+    "ta-adaptive|ta-adaptive-spin|Touch-ahead adaptively: mapping runtime backing off (before) and busy spinning $(
+        )(after), on disk"
+    "ta-adaptive|ta-adaptive-pin|Touch-ahead adaptively: unpinned (before) and pinned (after), on disk"
+    "ta-adaptive-sync|ta-sync-spin|Touch-ahead adaptively syncing every 1 ms: mapping runtime backing off $(
+        )(before) and busy spinning (after), on disk"
+    "ta-adaptive-sync|ta-sync-pin|Touch-ahead adaptively syncing every 1 ms: unpinned (before) and pinned $(
+        )(after), on disk"
     "ta-region-shm|ta-adaptive-shm|Touch-ahead: whole regions (before) and adaptively (after), on /dev/shm"
     "ta-region-shm|ta-region-touch-shm|Touch-ahead whole regions: madvise (before) and touching (after), $(
         )on /dev/shm"

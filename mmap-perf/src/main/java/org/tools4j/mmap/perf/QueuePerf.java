@@ -110,19 +110,33 @@ public enum QueuePerf {
             throw new IllegalStateException(chronicleNotOnClassPath());
         }
         final PinnedCpus cpus = PinnedCpus.assign(options);
-        final String mapperCpusProperty = System.getProperty(MappingConfigurations.MAPPING_RUNTIME_CPUS_PROPERTY);
-        if (cpus.mapper().length > 0) {
-            //read when mapping runtimes are created; the shared runtime is pinned only if not created before
-            System.setProperty(MappingConfigurations.MAPPING_RUNTIME_CPUS_PROPERTY, CpuLists.format(cpus.mapper()));
-        }
+        //read when mapping runtimes are created; the shared runtime is pinned and idles so only if not created before
+        final String mapperCpus = setProperty(MappingConfigurations.MAPPING_RUNTIME_CPUS_PROPERTY,
+                cpus.mapper().length > 0 ? CpuLists.format(cpus.mapper()) : null);
+        final String mappingIdler = setProperty(MappingConfigurations.MAPPING_RUNTIME_IDLER_PROPERTY,
+                options.mappingIdler() != null ? options.mappingIdler().name() : null);
         try {
             run(options, cpus);
         } finally {
-            if (mapperCpusProperty == null) {
-                System.clearProperty(MappingConfigurations.MAPPING_RUNTIME_CPUS_PROPERTY);
-            } else {
-                System.setProperty(MappingConfigurations.MAPPING_RUNTIME_CPUS_PROPERTY, mapperCpusProperty);
-            }
+            restoreProperty(MappingConfigurations.MAPPING_RUNTIME_IDLER_PROPERTY, mappingIdler);
+            restoreProperty(MappingConfigurations.MAPPING_RUNTIME_CPUS_PROPERTY, mapperCpus);
+        }
+    }
+
+    /** Sets the system property unless the value is null, returning its previous value */
+    private static String setProperty(final String name, final String value) {
+        final String previous = System.getProperty(name);
+        if (value != null) {
+            System.setProperty(name, value);
+        }
+        return previous;
+    }
+
+    private static void restoreProperty(final String name, final String previous) {
+        if (previous == null) {
+            System.clearProperty(name);
+        } else {
+            System.setProperty(name, previous);
         }
     }
 
