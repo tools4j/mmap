@@ -40,11 +40,22 @@ public interface DurabilityConfig {
     /**
      * Returns the interval in nanoseconds at which the entries appended so far are synced in the background, or zero
      * to sync only when requested. Requests are served right away also with an interval. The pages the appenders are
-     * still writing are left out unless requested, so that entries are durable within three intervals.
+     * still writing are left out unless requested, so that entries are durable within
+     * {@linkplain #activePagesSyncRounds() active pages sync rounds} plus one intervals.
      *
      * @return the sync interval in nanoseconds, zero to sync only on request
      */
     long syncIntervalNanos();
+
+    /**
+     * Returns every how many rounds the pages the appenders are still writing are synced. A round leaves them out
+     * unless a requested entry is in them, as syncing them makes the appenders' next writes to them take page faults;
+     * pages still being written a round later are synced in every this many rounds only, so that entries are durable
+     * within this many rounds plus one.
+     *
+     * @return the rounds after which pages still being written are synced, at least 1
+     */
+    int activePagesSyncRounds();
 
     /**
      * Returns the supplier of the runtime syncing the entries in the background, invoked once per queue instance when
