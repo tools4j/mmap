@@ -50,6 +50,16 @@ public interface DurabilityConfigurator extends DurabilityConfig {
     DurabilityConfigurator syncInterval(long interval, TimeUnit unit);
 
     /**
+     * Sets every how many rounds the pages the appenders are still writing are synced.
+     *
+     * @param rounds the rounds after which pages still being written are synced, at least 1
+     * @return this configurator for method chaining
+     * @throws IllegalArgumentException if the rounds are less than 1
+     * @see #activePagesSyncRounds()
+     */
+    DurabilityConfigurator activePagesSyncRounds(int rounds);
+
+    /**
      * Sets the max sync lag: syncing lags behind if the entries committed when it got busy are not synced after this
      * time, which is reported as a warning.
      *

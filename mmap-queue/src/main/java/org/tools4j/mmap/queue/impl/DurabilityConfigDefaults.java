@@ -30,6 +30,7 @@ import org.tools4j.mmap.queue.config.RecoveryMode;
 import java.util.function.Supplier;
 
 import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultActivePagesSyncRounds;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxSyncLagNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxSyncRoundTimeNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultRecoveryMode;
@@ -43,6 +44,11 @@ public enum DurabilityConfigDefaults implements DurabilityConfig {
     @Override
     public long syncIntervalNanos() {
         return defaultSyncIntervalNanos();
+    }
+
+    @Override
+    public int activePagesSyncRounds() {
+        return defaultActivePagesSyncRounds();
     }
 
     @Override
@@ -79,6 +85,7 @@ public enum DurabilityConfigDefaults implements DurabilityConfig {
     public String toString() {
         return "DurabilityConfigDefaults" +
                 ":syncInterval=" + formatDurationNanos(syncIntervalNanos()) +
+                "|activePagesSyncRounds=" + activePagesSyncRounds() +
                 "|syncerRuntimeSupplier=" + syncerRuntimeSupplier() +
                 "|maxSyncLag=" + formatDurationNanos(maxSyncLagNanos()) +
                 "|maxSyncRoundTime=" + formatDurationNanos(maxSyncRoundTimeNanos()) +

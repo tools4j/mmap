@@ -224,6 +224,16 @@ public enum QueueConfigurations {
      */
     public static final long SYNC_INTERVAL_DEFAULT = 0;
     /**
+     * Name of the system property to override the default {@linkplain DurabilityConfig#activePagesSyncRounds() active
+     * pages sync rounds}, a whole number of at least 1.
+     */
+    public static final String ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY = "mmap.queue.activePagesSyncRounds";
+    /**
+     * The default {@linkplain DurabilityConfig#activePagesSyncRounds() active pages sync rounds}, 4, used if system
+     * property {@value #ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY} is not set.
+     */
+    public static final int ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT = 4;
+    /**
      * Name of the system property to override the default {@linkplain DurabilityConfig#maxSyncLagNanos() max sync
      * lag}, a whole number with one of the units {@code ns}, {@code us}, {@code ms} or {@code s}, for instance
      * {@code 30s}, or {@code 0} to not warn of lagging behind.
@@ -843,6 +853,18 @@ public enum QueueConfigurations {
     public static long defaultSyncIntervalNanos() {
         return durationNanosProperty(SYNC_INTERVAL_PROPERTY, QueueValidations::validateSyncInterval,
                 SYNC_INTERVAL_DEFAULT);
+    }
+
+    /**
+     * Returns the default {@linkplain DurabilityConfig#activePagesSyncRounds() active pages sync rounds}.
+     *
+     * @return the rounds given by system property {@value #ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY} if set, and
+     *         {@link #ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a whole number, or less than 1
+     */
+    public static int defaultActivePagesSyncRounds() {
+        return intProperty(ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY, QueueValidations::validateActivePagesSyncRounds,
+                ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT);
     }
 
     /**

@@ -63,6 +63,13 @@ public enum QueueValidations {
         }
     }
 
+    public static void validateActivePagesSyncRounds(final int activePagesSyncRounds) {
+        if (activePagesSyncRounds < 1) {
+            throw new IllegalArgumentException("Active pages sync rounds must be at least 1 but was " +
+                    activePagesSyncRounds);
+        }
+    }
+
     public static void validateMaxSyncLag(final long maxSyncLagNanos) {
         if (maxSyncLagNanos < 0) {
             throw new IllegalArgumentException("Max sync lag must not be negative but was " + maxSyncLagNanos +

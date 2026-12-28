@@ -70,6 +70,7 @@ final class DurabilityImpl implements Durability, Describable {
     private final QueueFiles files;
     private final AccessMode accessMode;
     private final long syncIntervalNanos;
+    private final int activePagesSyncRounds;
     private final Supplier<? extends QueueConfig> config;
     private final Supplier<? extends AsyncRuntime> syncerRuntimeSupplier;
     private final long maxSyncLagNanos;
@@ -121,6 +122,7 @@ final class DurabilityImpl implements Durability, Describable {
         this.files = requireNonNull(files);
         this.accessMode = requireNonNull(accessMode);
         this.syncIntervalNanos = durabilityConfig.syncIntervalNanos();
+        this.activePagesSyncRounds = durabilityConfig.activePagesSyncRounds();
         this.syncerRuntimeSupplier = requireNonNull(durabilityConfig.syncerRuntimeSupplier());
         this.maxSyncLagNanos = durabilityConfig.maxSyncLagNanos();
         this.maxSyncRoundTimeNanos = durabilityConfig.maxSyncRoundTimeNanos();
@@ -569,8 +571,9 @@ final class DurabilityImpl implements Durability, Describable {
 
         private QueueSyncer syncer() {
             if (syncer == null) {
-                syncer = new QueueSyncer(files, config.get(), maxSyncLagNanos, maxSyncRoundTimeNanos,
-                        errorListener, QueueSyncer.ROUND_LIMIT, clock);
+                syncer = new QueueSyncer(files, config.get(), activePagesSyncRounds, maxSyncLagNanos,
+                        maxSyncRoundTimeNanos, errorListener, QueueSyncer.ROUND_LIMIT, QueueSyncer.ACTIVE_WINDOW_SIZE,
+                        clock);
             }
             return syncer;
         }
