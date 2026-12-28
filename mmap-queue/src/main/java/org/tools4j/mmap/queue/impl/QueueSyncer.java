@@ -62,7 +62,8 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConf
  * publishes the new durable index: persisted, the sync file synced, then visible.
  * <p>
  * Unless an entry in them is requested, a round defers the active windows, which the appenders are likely still
- * writing: of each appender the aligned window of {@link #ACTIVE_WINDOW_SIZE} around the payload of its last entry,
+ * writing: of each appender the aligned window around the payload of its last entry, of
+ * {@value org.tools4j.mmap.queue.config.QueueConfigurations#ACTIVE_WINDOW_SIZE_PROPERTY} bytes,
  * and the one of the headers after the last entry; syncing them would write-protect them under the appender, also the
  * pages populated ahead but not yet written, since msync cleans whole page cache folios, and write them again later.
  * A window active in the previous round as well is synced in every
@@ -92,8 +93,6 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConf
 final class QueueSyncer implements Closeable, Describable {
     /** The payload bytes after which a round stops: 64 MB */
     static final long ROUND_LIMIT = 64L << 20;
-    /** The size of the active windows a round defers: 2 MB, the largest page cache folio with 4 KB pages */
-    static final long ACTIVE_WINDOW_SIZE = 2L << 20;
     /** The time constant of the moving averages of the append and sync rates: 1 second */
     static final long RATE_TIME_CONSTANT_NANOS = TimeUnit.SECONDS.toNanos(1);
     /** The time during which entries are appended faster than they are synced that counts as falling behind: 5 seconds */
@@ -125,13 +124,11 @@ final class QueueSyncer implements Closeable, Describable {
      *                              to not warn of stalled rounds
      * @param errorListener the listener warned when syncing falls or lags behind, also the error listener of the sync
      *                      file
+     * @param roundLimit    the payload bytes after which a round stops, {@link #ROUND_LIMIT} unless testing
+     * @param activeWindowSize the size of the aligned windows deferred while being written, see
+     *                         {@link org.tools4j.mmap.queue.config.QueueConfigurations#defaultActiveWindowSize()}
+     * @param nanoClock     the clock timing rounds and warnings
      */
-    QueueSyncer(final QueueFiles files, final QueueConfig config, final int activePagesSyncRounds,
-                final long maxSyncLagNanos, final long maxSyncRoundTimeNanos, final ErrorListener errorListener) {
-        this(files, config, activePagesSyncRounds, maxSyncLagNanos, maxSyncRoundTimeNanos, errorListener, ROUND_LIMIT,
-                ACTIVE_WINDOW_SIZE, NanoClock.SYSTEM);
-    }
-
     QueueSyncer(final QueueFiles files, final QueueConfig config, final int activePagesSyncRounds,
                 final long maxSyncLagNanos, final long maxSyncRoundTimeNanos, final ErrorListener errorListener,
                 final long roundLimit, final long activeWindowSize, final NanoClock nanoClock) {

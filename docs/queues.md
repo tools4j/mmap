@@ -210,13 +210,15 @@ when the queue is opened if it syncs at an interval; `Durability.startSyncing()`
 allocates once.
 
 Syncing at an interval leaves out the pages the appenders are likely still writing, unless a requested entry is in
-them: the 2 MB-aligned window around each appender's last payload, and the one around the header of the next entry.
+them: the aligned window around each appender's last payload, and the one around the header of the next entry.
 Syncing them would make the appender's next writes to them take page faults, also to pages populated ahead and not
-written yet, as the operating system write-protects whole page cache folios of up to 2 MB, and write them again once
-more is appended. Windows still being written a round later are synced in every fourth round
-(`DurabilityConfigurator.activePagesSyncRounds(..)`, or `mmap.queue.activePagesSyncRounds`; default 4), so entries
-are durable within five intervals; the pages before them are written to disk all the same, which keeps the operating
-system from throttling the appenders for dirty memory.
+written yet, as the operating system write-protects whole page cache folios, and write them again once more is
+appended. The window is best the largest folio the file system uses (`mmap.queue.activeWindowSize`, in bytes; default
+2 MB, the largest with 4 KB pages), so that syncing up to it cleans no folio still being written, and a window the
+appender leaves within a round is never synced while being written. Windows still being written a round later are
+synced in every fourth round (`DurabilityConfigurator.activePagesSyncRounds(..)`, or `mmap.queue.activePagesSyncRounds`;
+default 4), so entries are durable within five intervals; the pages before them are written to disk all the same,
+which keeps the operating system from throttling the appenders for dirty memory.
 
 An appender requests or waits for the entries appended through it: `Appender.requestSync()` and `sync(maxWait, unit)`
 sync up to `Appender.lastAppendedIndex()`, the last entry appended through this appender, and `isSynced()` tells whether
