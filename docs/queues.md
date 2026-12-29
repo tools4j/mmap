@@ -216,8 +216,9 @@ written yet, as the operating system write-protects whole page cache folios, and
 appended. The window is best the largest folio the file system uses (`mmap.queue.activeWindowSize`, in bytes; default
 2 MB, the largest with 4 KB pages), so that syncing up to it cleans no folio still being written, and a window the
 appender leaves within a round is never synced while being written. Windows still being written a round later are
-synced in every eighth round (`DurabilityConfigurator.activePagesSyncRounds(..)`, or `mmap.queue.activePagesSyncRounds`;
-default 8), so entries are durable within nine intervals; the pages before them are written to disk all the same,
+synced once 10 ms have passed since they were last synced (`DurabilityConfigurator.activeWindowSyncInterval(..)`, or
+`mmap.queue.activeWindowSyncInterval`; 0 syncs them in every round), so entries are durable within that time plus one
+interval; the pages before them are written to disk all the same,
 which keeps the operating system from throttling the appenders for dirty memory.
 
 An appender requests or waits for the entries appended through it: `Appender.requestSync()` and `sync(maxWait, unit)`

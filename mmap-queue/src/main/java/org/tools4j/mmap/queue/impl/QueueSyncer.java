@@ -66,9 +66,10 @@ import static org.tools4j.mmap.queue.impl.QueueMappingConfigs.payloadMappingConf
  * {@value org.tools4j.mmap.queue.config.QueueConfigurations#ACTIVE_WINDOW_SIZE_PROPERTY} bytes,
  * and the one of the headers after the last entry; syncing them would write-protect them under the appender, also the
  * pages populated ahead but not yet written, since msync cleans whole page cache folios, and write them again later.
- * A window active in the previous round as well is synced in every
- * {@linkplain org.tools4j.mmap.queue.config.DurabilityConfig#activePagesSyncRounds() active pages sync rounds} only,
- * all of them in the same rounds, so that entries are durable after one round more at the latest. The durable index
+ * A window active in the previous round as well is synced once the
+ * {@linkplain org.tools4j.mmap.queue.config.DurabilityConfig#activeWindowSyncIntervalNanos() active window sync
+ * interval} has passed since such windows were last synced, all of them in the same round, so that entries are
+ * durable after one round more at the latest. The durable index
  * stops before the first deferred entry, while the pages before the deferred ones are synced all the same, writing
  * them behind.
  * <p>
@@ -106,6 +107,7 @@ final class QueueSyncer implements Closeable, Describable {
     private final Round round;
     private final ActiveWindows activeWindows;
     private final Backlog backlog;
+    private final NanoClock clock;
     private long durableIndex;
     private long scannedIndex;
     private boolean closed;
@@ -115,8 +117,8 @@ final class QueueSyncer implements Closeable, Describable {
      *
      * @param files         the files of the queue
      * @param config        the configuration of the queue, with its layout and the lifecycle listener of the sync file
-     * @param activePagesSyncRounds every how many rounds windows still being written are synced, see
-     *                              {@link org.tools4j.mmap.queue.config.DurabilityConfig#activePagesSyncRounds()}
+     * @param activeWindowSyncIntervalNanos the interval after which windows still being written are synced, see
+     *              {@link org.tools4j.mmap.queue.config.DurabilityConfig#activeWindowSyncIntervalNanos()}
      * @param maxSyncLagNanos the max sync lag, see {@link org.tools4j.mmap.queue.config.DurabilityConfig#maxSyncLagNanos()},
      *                        zero to not warn of lagging behind
      * @param maxSyncRoundTimeNanos the max sync round time, see
@@ -129,13 +131,14 @@ final class QueueSyncer implements Closeable, Describable {
      *                         {@link org.tools4j.mmap.queue.config.QueueConfigurations#defaultActiveWindowSize()}
      * @param nanoClock     the clock timing rounds and warnings
      */
-    QueueSyncer(final QueueFiles files, final QueueConfig config, final int activePagesSyncRounds,
+    QueueSyncer(final QueueFiles files, final QueueConfig config, final long activeWindowSyncIntervalNanos,
                 final long maxSyncLagNanos, final long maxSyncRoundTimeNanos, final ErrorListener errorListener,
                 final long roundLimit, final long activeWindowSize, final NanoClock nanoClock) {
         this.files = requireNonNull(files);
         this.round = new Round(roundLimit, activeWindowSize);
-        this.activeWindows = new ActiveWindows(activePagesSyncRounds);
+        this.activeWindows = new ActiveWindows(activeWindowSyncIntervalNanos, nanoClock.nanoTime());
         this.backlog = new Backlog(this, errorListener, nanoClock, maxSyncLagNanos, maxSyncRoundTimeNanos);
+        this.clock = nanoClock;
         this.mappings = new SyncMappings(files, config);
         this.syncFile = QueueSyncFile.open(files.syncFile(), AccessMode.READ_WRITE, config.lifecycleListener(),
                 errorListener);
@@ -200,11 +203,12 @@ final class QueueSyncer implements Closeable, Describable {
         }
         final Round scanned = scan(header, durableIndex + 1);
         scannedIndex = scanned.lastIndex();
-        backlog.roundScanned(scanned);
+        final long scannedNanos = clock.nanoTime();
+        backlog.roundScanned(scanned, scannedNanos);
         if (scanned.isEmpty()) {
             return false;
         }
-        final Round deferred = activeWindows.defer(scanned, requestedIndex);
+        final Round deferred = activeWindows.defer(scanned, requestedIndex, scannedNanos);
         final long durable = deferred.durableLastIndex();
         try {
             boolean newFile = false;
@@ -292,7 +296,7 @@ final class QueueSyncer implements Closeable, Describable {
     /**
      * The indices of a round, and its appenders with the first and last payload position of their entries in it, the
      * first of their entries reaching into the window of their last one, and what of it is synced once
-     * {@linkplain ActiveWindows#defer(Round, long) deferred}; one instance reused for every round
+     * {@linkplain ActiveWindows#defer(Round, long, long) deferred}; one instance reused for every round
      */
     private static final class Round {
         /** The payload sync end of an appender whose payload is synced to the end of its last entry */
@@ -468,29 +472,32 @@ final class QueueSyncer implements Closeable, Describable {
 
     /**
      * The active windows of the last round, the payload window of each appender and the header window, so that a
-     * window active in the previous round as well is synced in every given number of rounds only, all of them in the
-     * same rounds
+     * window active in the previous round as well is synced once the sync interval has passed since such windows were
+     * last synced, all of them in the same round
      */
     private static final class ActiveWindows {
         private static final long NONE = -1;
-        private final int syncRounds;
+        private final long syncIntervalNanos;
         private final long[] payloadWindows = new long[Headers.MAX_APPENDERS];
         private long headerWindow = NONE;
-        private int roundsSinceSync;
+        private long lastSyncNanos;
 
-        ActiveWindows(final int syncRounds) {
-            QueueValidations.validateActivePagesSyncRounds(syncRounds);
-            this.syncRounds = syncRounds;
+        ActiveWindows(final long syncIntervalNanos, final long startNanos) {
+            QueueValidations.validateActiveWindowSyncInterval(syncIntervalNanos);
+            this.syncIntervalNanos = syncIntervalNanos;
+            this.lastSyncNanos = startNanos;
             Arrays.fill(payloadWindows, NONE);
         }
 
         /**
-         * Defers the active windows of the round, those active in the previous round as well unless it is the sync
-         * round of every given number of rounds, and none if the requested index is in them; returns the round
+         * Defers the active windows of the round, those active in the previous round as well until the sync interval
+         * has passed since they were last synced, and none if the requested index is in them; returns the round
          */
-        Round defer(final Round round, final long requestedIndex) {
-            roundsSinceSync = roundsSinceSync + 1 == syncRounds ? 0 : roundsSinceSync + 1;
-            final boolean deferLasting = roundsSinceSync != 0;
+        Round defer(final Round round, final long requestedIndex, final long now) {
+            final boolean deferLasting = now - lastSyncNanos < syncIntervalNanos;
+            if (!deferLasting) {
+                lastSyncNanos = now;
+            }
             final long window = round.activeHeaderWindow();
             final boolean deferHeaders = deferLasting || window != headerWindow;
             long durable = deferHeaders ? window - 1 : round.lastIndex();
@@ -674,10 +681,10 @@ final class QueueSyncer implements Closeable, Describable {
         }
 
         /**
-         * Counts a scanned round, starting its time: capped, it updates the busy period, else it ends the busy period
+         * Counts a round scanned at the given time, starting its time: capped, it updates the busy period, else it ends
+         * the busy period
          */
-        void roundScanned(final Round scanned) {
-            final long now = nanoClock.nanoTime();
+        void roundScanned(final Round scanned, final long now) {
             roundStartNanos = now;
             final long durable = scanned.firstIndex() - 1;
             final long committed = scanned.lastCommittedIndex();

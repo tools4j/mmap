@@ -224,19 +224,21 @@ public enum QueueConfigurations {
      */
     public static final long SYNC_INTERVAL_DEFAULT = 0;
     /**
-     * Name of the system property to override the default {@linkplain DurabilityConfig#activePagesSyncRounds() active
-     * pages sync rounds}, a whole number of at least 1.
+     * Name of the system property to override the default {@linkplain DurabilityConfig#activeWindowSyncIntervalNanos()
+     * active window sync interval}, a whole number with one of the units {@code ns}, {@code us}, {@code ms} or
+     * {@code s}, for instance {@code 20ms}, or {@code 0} to sync the pages still being written in every round.
      */
-    public static final String ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY = "mmap.queue.activePagesSyncRounds";
+    public static final String ACTIVE_WINDOW_SYNC_INTERVAL_PROPERTY = "mmap.queue.activeWindowSyncInterval";
     /**
-     * The default {@linkplain DurabilityConfig#activePagesSyncRounds() active pages sync rounds}, 8, used if system
-     * property {@value #ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY} is not set.
+     * The default {@linkplain DurabilityConfig#activeWindowSyncIntervalNanos() active window sync interval} in
+     * nanoseconds, 10 milliseconds, used if system property {@value #ACTIVE_WINDOW_SYNC_INTERVAL_PROPERTY} is not set.
      */
-    public static final int ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT = 8;
+    public static final long ACTIVE_WINDOW_SYNC_INTERVAL_DEFAULT = 10_000_000L;
     /**
      * Name of the system property to override the size in bytes of the aligned windows around the pages the appenders
      * are still writing, which sync rounds leave out as described for the
-     * {@linkplain DurabilityConfig#activePagesSyncRounds() active pages sync rounds}: a power of two of at least 4096,
+     * {@linkplain DurabilityConfig#activeWindowSyncIntervalNanos() active window sync interval}: a power of two of at
+     * least 4096,
      * best the largest page cache folio of the file system, for instance {@code 131072}.
      */
     public static final String ACTIVE_WINDOW_SIZE_PROPERTY = "mmap.queue.activeWindowSize";
@@ -868,15 +870,15 @@ public enum QueueConfigurations {
     }
 
     /**
-     * Returns the default {@linkplain DurabilityConfig#activePagesSyncRounds() active pages sync rounds}.
+     * Returns the default {@linkplain DurabilityConfig#activeWindowSyncIntervalNanos() active window sync interval}.
      *
-     * @return the rounds given by system property {@value #ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY} if set, and
-     *         {@link #ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT} otherwise
-     * @throws IllegalArgumentException if the system property value is not a whole number, or less than 1
+     * @return the interval in nanoseconds given by system property {@value #ACTIVE_WINDOW_SYNC_INTERVAL_PROPERTY} if
+     *         set, and {@link #ACTIVE_WINDOW_SYNC_INTERVAL_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a duration with unit, or negative
      */
-    public static int defaultActivePagesSyncRounds() {
-        return intProperty(ACTIVE_PAGES_SYNC_ROUNDS_PROPERTY, QueueValidations::validateActivePagesSyncRounds,
-                ACTIVE_PAGES_SYNC_ROUNDS_DEFAULT);
+    public static long defaultActiveWindowSyncIntervalNanos() {
+        return durationNanosProperty(ACTIVE_WINDOW_SYNC_INTERVAL_PROPERTY,
+                QueueValidations::validateActiveWindowSyncInterval, ACTIVE_WINDOW_SYNC_INTERVAL_DEFAULT);
     }
 
     /**

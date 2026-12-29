@@ -33,13 +33,13 @@ import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNano
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
-import static org.tools4j.mmap.queue.impl.QueueValidations.validateActivePagesSyncRounds;
+import static org.tools4j.mmap.queue.impl.QueueValidations.validateActiveWindowSyncInterval;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxSyncLag;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxSyncRoundTime;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateSyncInterval;
 
 public record DurabilityConfigImpl(long syncIntervalNanos,
-                                   int activePagesSyncRounds,
+                                   long activeWindowSyncIntervalNanos,
                                    Supplier<? extends AsyncRuntime> syncerRuntimeSupplier,
                                    long maxSyncLagNanos,
                                    long maxSyncRoundTimeNanos,
@@ -50,25 +50,25 @@ public record DurabilityConfigImpl(long syncIntervalNanos,
     }
 
     public DurabilityConfigImpl(final DurabilityConfig config) {
-        this(config.syncIntervalNanos(), config.activePagesSyncRounds(), config.syncerRuntimeSupplier(),
+        this(config.syncIntervalNanos(), config.activeWindowSyncIntervalNanos(), config.syncerRuntimeSupplier(),
                 config.maxSyncLagNanos(), config.maxSyncRoundTimeNanos(), config.closeTimeoutNanos(),
                 config.recoveryMode());
     }
 
     public DurabilityConfigImpl(final long syncIntervalNanos,
-                                final int activePagesSyncRounds,
+                                final long activeWindowSyncIntervalNanos,
                                 final Supplier<? extends AsyncRuntime> syncerRuntimeSupplier,
                                 final long maxSyncLagNanos,
                                 final long maxSyncRoundTimeNanos,
                                 final long closeTimeoutNanos,
                                 final RecoveryMode recoveryMode) {
         validateSyncInterval(syncIntervalNanos);
-        validateActivePagesSyncRounds(activePagesSyncRounds);
+        validateActiveWindowSyncInterval(activeWindowSyncIntervalNanos);
         validateMaxSyncLag(maxSyncLagNanos);
         validateMaxSyncRoundTime(maxSyncRoundTimeNanos);
         validateCloseTimeout(closeTimeoutNanos);
         this.syncIntervalNanos = syncIntervalNanos;
-        this.activePagesSyncRounds = activePagesSyncRounds;
+        this.activeWindowSyncIntervalNanos = activeWindowSyncIntervalNanos;
         this.syncerRuntimeSupplier = requireNonNull(syncerRuntimeSupplier);
         this.maxSyncLagNanos = maxSyncLagNanos;
         this.maxSyncRoundTimeNanos = maxSyncRoundTimeNanos;
@@ -85,7 +85,7 @@ public record DurabilityConfigImpl(long syncIntervalNanos,
     public String toString() {
         return "DurabilityConfigImpl" +
                 ":syncInterval=" + formatDurationNanos(syncIntervalNanos) +
-                "|activePagesSyncRounds=" + activePagesSyncRounds +
+                "|activeWindowSyncInterval=" + formatDurationNanos(activeWindowSyncIntervalNanos) +
                 "|syncerRuntimeSupplier=" + syncerRuntimeSupplier +
                 "|maxSyncLag=" + formatDurationNanos(maxSyncLagNanos) +
                 "|maxSyncRoundTime=" + formatDurationNanos(maxSyncRoundTimeNanos) +

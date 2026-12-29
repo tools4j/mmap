@@ -81,8 +81,9 @@ class QueueSyncerTest {
     private static final long ROUND_LIMIT = 32;
     /** A page, so that entries of half a window fit the regions of a page */
     private static final long ACTIVE_WINDOW_SIZE = PAGE_SIZE;
-    /** Windows active in the previous round as well synced in every second round */
-    private static final int SYNC_ROUNDS = 2;
+    /** Windows active in the previous round as well synced in every round */
+    private static final long ACTIVE_WINDOW_SYNC_EVERY_ROUND = 0;
+    private static final long ACTIVE_WINDOW_SYNC_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
     private static final int ENTRIES_PER_ROUND = 3;
     private static final long STEP_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
     /** The steps of falling behind just before warning, the first step starting to fall behind */
@@ -116,22 +117,22 @@ class QueueSyncerTest {
     }
 
     private QueueSyncer laggingSyncer(final long maxSyncLagNanos) {
-        return new QueueSyncer(new QueueFiles(dir()), CONFIG, SYNC_ROUNDS, maxSyncLagNanos, 0, warningRecorder,
-                ROUND_LIMIT, ACTIVE_WINDOW_SIZE, () -> nanos);
+        return new QueueSyncer(new QueueFiles(dir()), CONFIG, ACTIVE_WINDOW_SYNC_EVERY_ROUND, maxSyncLagNanos, 0,
+                warningRecorder, ROUND_LIMIT, ACTIVE_WINDOW_SIZE, () -> nanos);
     }
 
     private QueueSyncer stallingSyncer(final long maxSyncRoundTimeNanos) {
-        return new QueueSyncer(new QueueFiles(dir()), CONFIG, SYNC_ROUNDS, 0, maxSyncRoundTimeNanos, warningRecorder,
-                ROUND_LIMIT, ACTIVE_WINDOW_SIZE, () -> nanos += tickNanos);
+        return new QueueSyncer(new QueueFiles(dir()), CONFIG, ACTIVE_WINDOW_SYNC_EVERY_ROUND, 0, maxSyncRoundTimeNanos,
+                warningRecorder, ROUND_LIMIT, ACTIVE_WINDOW_SIZE, () -> nanos += tickNanos);
     }
 
     private QueueSyncer syncer(final QueueConfig config, final long roundLimit) {
-        return new QueueSyncer(new QueueFiles(dir()), config, SYNC_ROUNDS, 0, 0, warningRecorder, roundLimit,
-                ACTIVE_WINDOW_SIZE, () -> nanos);
+        return new QueueSyncer(new QueueFiles(dir()), config, ACTIVE_WINDOW_SYNC_EVERY_ROUND, 0, 0, warningRecorder,
+                roundLimit, ACTIVE_WINDOW_SIZE, () -> nanos);
     }
 
-    private QueueSyncer syncerOfRounds(final int activePagesSyncRounds) {
-        return new QueueSyncer(new QueueFiles(dir()), CONFIG, activePagesSyncRounds, 0, 0, warningRecorder,
+    private QueueSyncer syncerOfActiveWindowSyncInterval(final long activeWindowSyncIntervalNanos) {
+        return new QueueSyncer(new QueueFiles(dir()), CONFIG, activeWindowSyncIntervalNanos, 0, 0, warningRecorder,
                 QueueSyncer.ROUND_LIMIT, ACTIVE_WINDOW_SIZE, () -> nanos);
     }
 
@@ -502,18 +503,24 @@ class QueueSyncerTest {
     }
 
     @Test
-    void defersWindowsActiveInThePreviousRoundInEverySecondRound() {
+    void syncsWindowsActiveInThePreviousRoundOnceTheIntervalPassed() {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
-             final QueueSyncer syncer = syncer(QueueSyncer.ROUND_LIMIT)) {
+             final QueueSyncer syncer = syncerOfActiveWindowSyncInterval(ACTIVE_WINDOW_SYNC_INTERVAL_NANOS)) {
             append(appender, 3);
             assertFalse(syncer.sync(Index.NULL));
             assertEquals(Index.NULL, syncer.durableIndex(), "payload and header windows deferred");
+            nanos += ACTIVE_WINDOW_SYNC_INTERVAL_NANOS - 1;
             assertFalse(syncer.sync(Index.NULL));
-            assertEquals(2, syncer.durableIndex(), "active in the previous round");
+            assertEquals(Index.NULL, syncer.durableIndex(), "active in the previous round, interval not passed");
+            nanos++;
+            assertFalse(syncer.sync(Index.NULL));
+            assertEquals(2, syncer.durableIndex(), "interval passed");
             append(appender, 1);
+            nanos += ACTIVE_WINDOW_SYNC_INTERVAL_NANOS - 1;
             assertFalse(syncer.sync(Index.NULL));
-            assertEquals(2, syncer.durableIndex(), "deferred again");
+            assertEquals(2, syncer.durableIndex(), "interval since the last sync of active windows not passed");
+            nanos++;
             assertFalse(syncer.sync(Index.NULL));
             assertEquals(3, syncer.durableIndex());
         }
@@ -521,32 +528,10 @@ class QueueSyncerTest {
     }
 
     @Test
-    void syncsWindowsActiveInThePreviousRoundInEveryGivenNumberOfRounds() {
+    void syncsWindowsActiveInThePreviousRoundInEveryRoundWithoutInterval() {
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
              final Appender appender = queue.createAppender();
-             final QueueSyncer syncer = syncerOfRounds(4)) {
-            append(appender, 3);
-            for (int round = 1; round < 4; round++) {
-                assertFalse(syncer.sync(Index.NULL));
-                assertEquals(Index.NULL, syncer.durableIndex(), "deferred in round " + round);
-            }
-            assertFalse(syncer.sync(Index.NULL));
-            assertEquals(2, syncer.durableIndex(), "synced in the fourth round");
-            append(appender, 1);
-            for (int round = 5; round < 8; round++) {
-                assertFalse(syncer.sync(Index.NULL));
-                assertEquals(2, syncer.durableIndex(), "deferred in round " + round);
-            }
-            assertFalse(syncer.sync(Index.NULL));
-            assertEquals(3, syncer.durableIndex(), "synced in the eighth round");
-        }
-    }
-
-    @Test
-    void syncsWindowsActiveInThePreviousRoundInEveryRoundWithOneSyncRound() {
-        try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, CONFIG);
-             final Appender appender = queue.createAppender();
-             final QueueSyncer syncer = syncerOfRounds(1)) {
+             final QueueSyncer syncer = syncerOfActiveWindowSyncInterval(0)) {
             append(appender, 3);
             assertFalse(syncer.sync(Index.NULL));
             assertEquals(Index.NULL, syncer.durableIndex(), "newly active windows deferred");
@@ -584,9 +569,7 @@ class QueueSyncerTest {
             assertEquals(2, syncer.durableIndex(),
                     "header window synced, new payload window deferred, as is no requested entry");
             assertFalse(syncer.sync(Index.NULL));
-            assertEquals(2, syncer.durableIndex(), "windows active in the previous round deferred");
-            assertFalse(syncer.sync(Index.NULL));
-            assertEquals(4, syncer.durableIndex());
+            assertEquals(4, syncer.durableIndex(), "windows active in the previous round synced");
         }
     }
 
@@ -599,8 +582,9 @@ class QueueSyncerTest {
                 .toImmutableQueueConfig();
         try (final Queue queue = Queue.open(dir(), OpenMode.CREATE, config);
              final Appender appender = queue.createAppender();
-             final QueueSyncer syncer = new QueueSyncer(new QueueFiles(dir()), config, SYNC_ROUNDS, 0, 0,
-                     warningRecorder, QueueSyncer.ROUND_LIMIT, 4L * PAGE_SIZE, () -> nanos)) {
+             final QueueSyncer syncer = new QueueSyncer(new QueueFiles(dir()), config,
+                     ACTIVE_WINDOW_SYNC_EVERY_ROUND, 0, 0, warningRecorder, QueueSyncer.ROUND_LIMIT, 4L * PAGE_SIZE,
+                     () -> nanos)) {
             for (int i = 0; i < 3; i++) {
                 appender.append(data);
             }
