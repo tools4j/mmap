@@ -40,7 +40,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
 import java.util.function.IntFunction;
 
 import static java.util.Objects.requireNonNull;
@@ -71,7 +70,7 @@ public class RollingFileMapper implements FileMapper, Describable {
     private static final int DEFAULT_CAPACITY = 1024;
 
     private final File baseFile;
-    private final Function<? super File, ? extends FileMapper> fileMapperFactory;
+    private final FileMapperFactory fileMapperFactory;
     private final long maxFileSize;
     private final int regionSize;
     private final int overlapSize;
@@ -93,7 +92,7 @@ public class RollingFileMapper implements FileMapper, Describable {
     private int openFiles;
 
     private RollingFileMapper(final File baseFile,
-                              final Function<? super File, ? extends FileMapper> fileMapperFactory,
+                              final FileMapperFactory fileMapperFactory,
                               final long maxFileSize,
                               final int regionSize,
                               final int overlapSize,
@@ -162,7 +161,7 @@ public class RollingFileMapper implements FileMapper, Describable {
         requireNonNull(lifecycleListener);
         requireNonNull(errorListener);
         return new RollingFileMapper(baseFile,
-                file -> new ReadOnlyFileMapper(file, fileInitialiser, lifecycleListener, errorListener),
+                (file, eager) -> new ReadOnlyFileMapper(file, fileInitialiser, lifecycleListener, errorListener),
                 maxFileSize, regionSize, overlapSize, 0, maxOpenFiles, AccessMode.READ_ONLY, null, lifecycleListener,
                 errorListener);
     }
@@ -208,11 +207,11 @@ public class RollingFileMapper implements FileMapper, Describable {
         requireNonNull(errorListener);
         //NOTE: one lock file for all files of the stream, as only its last file grows
         final File lockFile = FileHandle.lockFileFor(accessMode, baseFile);
-        final Function<File, FileMapper> fileMapperFactory = expandFile ?
-                file -> new ExpandableSizeFileMapper(file, lockFile, minFileSize, maxFileSize, regionSize,
-                        overlapSize, fileInitialiser, lifecycleListener, errorListener) :
-                file -> new FixedSizeFileMapper(file, lockFile, maxFileSize + overlapSize, accessMode,
-                        fileInitialiser, lifecycleListener, errorListener);
+        final FileMapperFactory fileMapperFactory = expandFile ?
+                (file, eager) -> new ExpandableSizeFileMapper(file, lockFile, minFileSize, maxFileSize,
+                        regionSize, overlapSize, fileInitialiser, lifecycleListener, errorListener) :
+                (file, eager) -> new FixedSizeFileMapper(file, lockFile, maxFileSize + overlapSize, accessMode,
+                        eager, fileInitialiser, lifecycleListener, errorListener);
         return new RollingFileMapper(baseFile, fileMapperFactory, maxFileSize, regionSize, overlapSize,
                 filesToCreateAhead, maxOpenFiles, accessMode, lockFile, lifecycleListener, errorListener);
     }
@@ -235,12 +234,12 @@ public class RollingFileMapper implements FileMapper, Describable {
         if (fileIndex < fileMappers.size() && (fileMapper = fileMappers.get(fileIndex)) != null) {
             return fileMapper;
         }
-        return createFileMapper(fileIndex, getOrCreateFile(fileIndex));
+        return createFileMapper(fileIndex, getOrCreateFile(fileIndex), true);
     }
 
-    private FileMapper createFileMapper(final int fileIndex, final File fileForIndex) {
+    private FileMapper createFileMapper(final int fileIndex, final File fileForIndex, final boolean eager) {
         streamSyncCount.open();
-        final FileMapper fileMapper = fileMapperFactory.apply(fileForIndex);
+        final FileMapper fileMapper = fileMapperFactory.create(fileForIndex, eager);
         for (int i = fileMappers.size(); i <= fileIndex; i++) {
             fileMappers.add(null);
         }
@@ -327,7 +326,7 @@ public class RollingFileMapper implements FileMapper, Describable {
             if ((ifExists || accessMode == AccessMode.READ_ONLY) && !file.exists()) {
                 return NULL_ADDRESS;
             }
-            mapperForIndex = createFileMapper(fileIndex, file);
+            mapperForIndex = createFileMapper(fileIndex, file, !ifExists);
             closeFilesIfNecessary();
 
             //NOTE: pre-create next files, furthest first, so the nearest (soonest-needed) one ends up
@@ -380,7 +379,7 @@ public class RollingFileMapper implements FileMapper, Describable {
                 throw new IllegalStateException("File " + file + " of the mapping at position " + position +
                         " to sync does not exist");
             }
-            mapperForIndex = createFileMapper(fileIndex, file);
+            mapperForIndex = createFileMapper(fileIndex, file, false);
             if (mapperForIndex == null) {
                 throw alreadyClosedException(this);
             }

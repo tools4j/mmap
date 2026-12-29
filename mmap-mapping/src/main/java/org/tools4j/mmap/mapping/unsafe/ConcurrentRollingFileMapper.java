@@ -39,7 +39,6 @@ import org.tools4j.mmap.mapping.impl.RollingFiles;
 
 import java.io.File;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
 import java.util.function.IntFunction;
 
 import static java.util.Objects.requireNonNull;
@@ -74,7 +73,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
     private static final int DEFAULT_CAPACITY = 1024;
 
     private final File baseFile;
-    private final Function<? super File, ? extends FileMapper> fileMapperFactory;
+    private final FileMapperFactory fileMapperFactory;
     private final long maxFileSize;
     private final int regionSize;
     private final int overlapSize;
@@ -90,12 +89,13 @@ public final class ConcurrentRollingFileMapper implements Describable {
     private final AtomicArray<File> files;
     private final ConcurrentLruCache<FileMapper> fileMappers;
     private final IntFunction<File> fileFactory = this::fileForIndex;
-    private final IntFunction<FileMapper> fileMapperByIndexFactory = this::fileMapperForIndex;
+    private final IntFunction<FileMapper> eagerFileMapperFactory = index -> fileMapperForIndex(index, true);
+    private final IntFunction<FileMapper> lazyFileMapperFactory = index -> fileMapperForIndex(index, false);
 
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private ConcurrentRollingFileMapper(final File baseFile,
-                                        final Function<? super File, ? extends FileMapper> fileMapperFactory,
+                                        final FileMapperFactory fileMapperFactory,
                                         final long maxFileSize,
                                         final int regionSize,
                                         final int overlapSize,
@@ -171,7 +171,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
         requireNonNull(lifecycleListener);
         requireNonNull(errorListener);
         return new ConcurrentRollingFileMapper(baseFile,
-                file -> new ReadOnlyFileMapper(file, fileInitialiser, lifecycleListener, errorListener),
+                (file, eager) -> new ReadOnlyFileMapper(file, fileInitialiser, lifecycleListener, errorListener),
                 maxFileSize, regionSize, overlapSize, 0, maxOpenFiles, AccessMode.READ_ONLY, null, lifecycleListener,
                 errorListener).newOwnerMapper();
     }
@@ -217,11 +217,11 @@ public final class ConcurrentRollingFileMapper implements Describable {
         requireNonNull(errorListener);
         //NOTE: one lock file for all files of the stream, as only its last file grows
         final File lockFile = FileHandle.lockFileFor(accessMode, baseFile);
-        final Function<File, FileMapper> fileMapperFactory = expandFile ?
-                file -> new ExpandableSizeFileMapper(file, lockFile, minFileSize, maxFileSize, regionSize,
-                        overlapSize, fileInitialiser, lifecycleListener, errorListener) :
-                file -> new FixedSizeFileMapper(file, lockFile, maxFileSize + overlapSize, accessMode,
-                        fileInitialiser, lifecycleListener, errorListener);
+        final FileMapperFactory fileMapperFactory = expandFile ?
+                (file, eager) -> new ExpandableSizeFileMapper(file, lockFile, minFileSize, maxFileSize,
+                        regionSize, overlapSize, fileInitialiser, lifecycleListener, errorListener) :
+                (file, eager) -> new FixedSizeFileMapper(file, lockFile, maxFileSize + overlapSize, accessMode,
+                        eager, fileInitialiser, lifecycleListener, errorListener);
         return new ConcurrentRollingFileMapper(baseFile, fileMapperFactory, maxFileSize, regionSize, overlapSize,
                 filesToCreateAhead, maxOpenFiles, accessMode, lockFile, lifecycleListener, errorListener)
                 .newOwnerMapper();
@@ -240,10 +240,10 @@ public final class ConcurrentRollingFileMapper implements Describable {
     }
 
 
-    private FileMapper fileMapperForIndex(final int index) {
+    private FileMapper fileMapperForIndex(final int index, final boolean eager) {
         streamSyncCount.open();
         final File file = getOrCreateFile(index);
-        return fileMapperFactory.apply(file);
+        return fileMapperFactory.create(file, eager);
     }
 
     private int positionToFileIndex(final long position) {
@@ -362,9 +362,10 @@ public final class ConcurrentRollingFileMapper implements Describable {
                 //      (soonest-needed) pre-created file ends up most-recently-used, i.e. least likely to be
                 //      evicted under pressure
                 for (int i = ifExists ? 0 : filesToCreateAhead; i >= 1; i--) {
-                    borrower.createIfAbsent(fileIndex + i, fileMapperByIndexFactory);
+                    borrower.createIfAbsent(fileIndex + i, eagerFileMapperFactory);
                 }
-                mapperForIndex = borrower.acquire(fileIndex, fileMapperByIndexFactory);
+                mapperForIndex = borrower.acquire(fileIndex, ifExists ? lazyFileMapperFactory :
+                        eagerFileMapperFactory);
             }
             try {
                 return mapperForIndex.map(position & positionInFileMask, length, mode);
@@ -403,7 +404,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
                     throw new IllegalStateException("File " + file + " of the mapping at position " + position +
                             " to sync does not exist");
                 }
-                mapperForIndex = borrower.acquire(fileIndex, fileMapperByIndexFactory);
+                mapperForIndex = borrower.acquire(fileIndex, lazyFileMapperFactory);
             }
             try {
                 mapperForIndex.sync(position & positionInFileMask, address, offset, length);

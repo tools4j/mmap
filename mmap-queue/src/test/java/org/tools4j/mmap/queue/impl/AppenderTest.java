@@ -31,7 +31,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
@@ -55,6 +57,7 @@ import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.MappingStrategy;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
+import org.tools4j.mmap.queue.config.SyncMode;
 
 import java.io.File;
 import java.io.IOException;
@@ -660,6 +663,38 @@ class AppenderTest {
             } else if (OS.current() == OS.LINUX) {//APFS on macOS allocates the whole mapped file once it is closed
                 assertTrue(allocated < file.length() / 2, message);
             }
+        }
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "allocated size measured with du")
+    void syncerOpensFilesAsTheyAreLeavingThemToTheAppender() throws Exception {
+        final File dir = tempDir.resolve("queue").toFile();
+        final QueueConfig config = QueueConfig.configure(smallConfig(false))
+                .syncMode(SyncMode.ON)
+                .durabilityConfig(durability -> durability.syncInterval(0, TimeUnit.SECONDS))
+                .mappingStrategy(MappingStrategy.SyncMappingStrategy)
+                .minHeaderFileSize(8L * REGION_SIZE)
+                .maxHeaderFileSize(16L * REGION_SIZE)
+                .appenderConfig(appender -> appender.prefillFiles(true))
+                .toImmutableQueueConfig();
+        try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config);
+             final QueueSyncer syncer = new QueueSyncer(new QueueFiles(dir),
+                     QueueLayoutConfigs.applyLayout(config, queue.layout()), 0, 0, 0, ErrorListener.NO_OP,
+                     QueueSyncer.ROUND_LIMIT, REGION_SIZE, NanoClock.SYSTEM)) {
+            //the header file as an appender has just created it, before initialising it
+            final File headerFile = new File(dir, new QueueFiles(dir).headerFile().getName().replace(
+                    QueueFiles.FILE_ENDING, "_0" + QueueFiles.FILE_ENDING));
+            assertTrue(headerFile.createNewFile(), "created " + headerFile);
+            syncer.sync(Index.NULL);
+            assertEquals(0, headerFile.length(), "left as it is by the syncer");
+            try (final Appender appender = queue.createAppender()) {
+                append(appender, "first");
+            }
+            final long allocated = allocatedBytes(headerFile);
+            final String message = headerFile.getName() + " allocated " + allocated + " of " + headerFile.length();
+            assertEquals(8L * REGION_SIZE, headerFile.length(), message);
+            assertTrue(allocated >= headerFile.length(), message);
         }
     }
 

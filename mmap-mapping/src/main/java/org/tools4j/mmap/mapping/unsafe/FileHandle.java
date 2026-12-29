@@ -72,10 +72,10 @@ final class FileHandle implements Closeable {
      * @param owner             the file mapper owning this handle, the resource passed to listeners
      * @param accessMode        the access mode of the file mapper
      * @param file              the file
-     * @param lockFile          the lock file guarding the file, locked exclusively while the file is initialised or
-     *                          extended, see {@link LockFile#fileFor(File)}; ignored in read-only mode; null for a
-     *                          writable file that exists at its min size already, which is then never created,
-     *                          initialised or extended, but validated like a read-only file
+     * @param lockFile          the lock file guarding the file, locked exclusively while the file is created and
+     *                          initialised, opened or extended, see {@link LockFile#fileFor(File)}; ignored in
+     *                          read-only mode; null for a writable file that exists at its min size already, which is
+     *                          then never created, initialised or extended, but validated like a read-only file
      * @param fileInitialiser   the initialiser providing the hook invoked when the file is opened or extended
      * @param minFileSize       the min size to set for a writable file and to expect for a read-only file, or zero
      *                          for none
@@ -120,11 +120,12 @@ final class FileHandle implements Closeable {
     }
 
     /**
-     * Closes this handle, and the file if it was opened.
+     * Closes this handle, and the file if it was open. Same as {@link #close()} but returning true if a close operation
+     * was actually performed.
      *
-     * @return true if the file was opened and this call closed it, false if it was never opened or closed already
+     * @return true if the file was open and this call closed it, false if it was never opened or closed already
      */
-    public boolean closeIfOpened() {
+    public boolean closeIfOpen() {
         final OpenFile witness = openFile.compareAndExchange(null, CLOSED);
         if (witness == null || witness == CLOSED) {
             return false;
@@ -139,64 +140,49 @@ final class FileHandle implements Closeable {
 
     @Override
     public void close() {
-        closeIfOpened();
+        closeIfOpen();
     }
 
     /**
-     * Opens the file unless open already, creating it first unless in read-only mode; a read-only file that does not
-     * exist or is empty yet stays unopened.
-     *
-     * @throws IllegalStateException if this handle is closed
-     * @throws UncheckedIOException if creating or opening the file fails
-     */
-    public void ensureOpen() {
-        openFile();
-    }
-
-    /**
-     * Returns the channel of the file, opening the file on first use, and creating it first unless in read-only mode.
-     *
-     * @return the channel, or null if in read-only mode and the file does not exist or is empty yet
-     * @throws IllegalStateException if this handle is closed
-     * @throws UncheckedIOException if creating or opening the file fails
-     */
-    public FileChannel channel() {
-        final OpenFile open = openFile();
-        return open != null ? open.channel : null;
-    }
-
-    /**
-     * Returns the channel of the file if it exists, opening it on first use without ever creating it; opening an
-     * existing writable file initialises it to the min file size like {@link #channel()}, as its creator does anyway.
+     * Returns the channel of the file if it exists, opening it on first use as it is, never creating, initialising or
+     * extending it; a writable file is opened under the lock of its lock file, so only once its creator initialised it
+     * (unless the creator failed or crashed), and its length is up to the caller to check.
      *
      * @return the channel, or null if the file does not exist yet, or if in read-only mode and the file is empty yet
      * @throws IllegalStateException if this handle is closed
      * @throws UncheckedIOException if opening the file fails
      */
     public FileChannel channelIfExists() {
-        final OpenFile open = openFile.get();
-        if (open == CLOSED) {
-            throw alreadyClosedException(this);
-        }
-        if (open != null) {
-            return open.channel;
-        }
-        return file.exists() ? channel() : null;
+        final OpenFile open = openIfExists();
+        return open != null ? open.channel : null;
+    }
+
+    /**
+     * Returns the channel of the writable file, opening it on first use, creating and initialising it first under the
+     * lock of its lock file unless it exists; a file without lock file must exist, and is only checked.
+     *
+     * @return the channel
+     * @throws IllegalStateException if this handle is closed, or if the file has no lock file and does not exist
+     * @throws UncheckedIOException if creating or opening the file fails
+     */
+    public FileChannel channelOrCreate() {
+        assert accessMode != AccessMode.READ_ONLY;
+        return openOrCreate().channel;
     }
 
     /**
      * Syncs a range of a mapping of the file through {@link FileChannels#force(LockFile, FileChannel, long, long)},
-     * opening the file unless open already, counted in the sync count of its lock file if it has one.
+     * opening the file as it is unless open already, counted in the sync count of its lock file if it has one.
      *
      * @param address the address of the range
      * @param length  the length of the range
-     * @throws IllegalStateException if this handle is closed, or the file cannot be opened
-     * @throws UncheckedIOException if syncing fails with an I/O error
+     * @throws IllegalStateException if this handle is closed, or the file does not exist
+     * @throws UncheckedIOException if opening the file, or syncing fails with an I/O error
      */
     public void sync(final long address, final long length) {
-        final OpenFile open = openFile();
+        final OpenFile open = openIfExists();
         if (open == null) {
-            throw new IllegalStateException("Failed to open file channel for file " + file);
+            throw new IllegalStateException("File to sync does not exist: " + file);
         }
         FileChannels.force(open.lock, open.channel, address, length);
     }
@@ -214,7 +200,7 @@ final class FileHandle implements Closeable {
 
     /**
      * Extends the writable file to the given size unless it is already that long, initialising the new space under the
-     * exclusive lock of the lock file.
+     * exclusive lock of the lock file, opening the file like {@link #channelOrCreate()} unless open already.
      *
      * @param size the new file size
      * @return the file size after extending, the given size or the current size if it was larger already, for
@@ -224,10 +210,7 @@ final class FileHandle implements Closeable {
      */
     public long extendTo(final long size) {
         assert accessMode != AccessMode.READ_ONLY;
-        final OpenFile open = openFile();
-        if (open == null) {
-            throw new IllegalStateException("No file channel to extend file " + file + " to size " + size);
-        }
+        final OpenFile open = openOrCreate();
         if (open.lock == null) {
             throw new IllegalStateException("No lock file to extend file " + file + " to size " + size +
                     ", the file was opened without one");
@@ -249,42 +232,102 @@ final class FileHandle implements Closeable {
         }
     }
 
-    /** Returns the open file, opening it unless open already, a closed handle detected by reading CLOSED only */
-    private OpenFile openFile() {
+    /** Returns the open file, opening it as it is unless open already, null if it does not exist */
+    private OpenFile openIfExists() {
         final OpenFile open = openFile.get();
         if (open == CLOSED) {
             throw alreadyClosedException(this);
         }
-        return open != null ? open : tryOpen();
+        return open != null ? open : file.exists() ? tryOpen(true) : null;
+    }
+
+    /** Returns the open writable file, opening, and creating and initialising it unless open already */
+    private OpenFile openOrCreate() {
+        final OpenFile open = openFile.get();
+        if (open == CLOSED) {
+            throw alreadyClosedException(this);
+        }
+        return open != null ? open : tryOpen(false);
     }
 
     /**
-     * Opens the file, creating it first unless in read-only mode.
+     * Opens the file, creating and initialising a writable file first unless opening it only if it exists.
      *
-     * @return the open file, or null if in read-only mode and the file does not exist or is empty
+     * @param ifExists whether to open an existing file only, as it is, else a writable file is created and initialised
+     * @return the open file, or null if in read-only mode and the file does not exist or is empty, or if opening only
+     *         an existing file and it does not exist
      * @throws IllegalStateException if this handle was closed meanwhile
      * @throws UncheckedIOException if creating or opening the file fails
      */
-    private OpenFile tryOpen() {
+    private OpenFile tryOpen(final boolean ifExists) {
         if (accessMode == AccessMode.READ_ONLY && file.length() == 0L) {
             return null;
         }
         final FileProvisioner provisioner = provisioning.forFile(file, lockFile == null ? AccessMode.READ_ONLY :
                 accessMode);
+        final OpenFile open = lockFile == null ? openUnlocked(provisioner) : openLocked(provisioner, ifExists);
+        return open != null ? publish(open) : null;
+    }
+
+    /** Opens and checks a read-only file, or a writable file without lock file, which must exist */
+    private OpenFile openUnlocked(final FileProvisioner provisioner) {
         if (accessMode != AccessMode.READ_ONLY && !file.exists()) {
-            if (lockFile == null) {
-                throw new IllegalStateException("File does not exist, and cannot be created without a lock file: " +
-                        file);
-            }
-            createNewFile();
+            throw new IllegalStateException("File does not exist, and cannot be created without a lock file: " +
+                    file);
         }
         final RandomAccessFile raf = tryOpenRandomAccessFile();
         if (raf == null) {
             return null;
         }
-        final OpenFile open = new OpenFile(raf, raf.getChannel(), openLock(raf), provisioner);
-        initialise(open);
-        return publish(open);
+        try {
+            provisioner.open(null, raf);
+        } catch (final IOException e) {
+            close(raf);
+            throw new UncheckedIOException("Failed to initialise file " + file, e);
+        } catch (final RuntimeException e) {
+            close(raf);
+            throw e;
+        }
+        return new OpenFile(raf, raf.getChannel(), null, provisioner);
+    }
+
+    /**
+     * Opens the writable file under the exclusive lock of its lock file, creating and initialising it first unless
+     * opening it only if it exists, as it is, else returning null if it does not exist
+     */
+    private OpenFile openLocked(final FileProvisioner provisioner, final boolean ifExists) {
+        final LockFile lock = openLock();
+        RandomAccessFile raf = null;
+        try {
+            lock.lock();
+            try {
+                final boolean exists = file.exists();
+                if (exists || !ifExists) {
+                    if (!exists) {
+                        createNewFile();
+                    }
+                    raf = tryOpenRandomAccessFile();
+                    if (!ifExists) {
+                        provisioner.open(lock, raf);
+                    }
+                }
+            } finally {
+                lock.unlock();
+            }
+        } catch (final IOException e) {
+            close(raf);
+            close(lock);
+            throw new UncheckedIOException("Failed to initialise file " + file, e);
+        } catch (final RuntimeException e) {
+            close(raf);
+            close(lock);
+            throw e;
+        }
+        if (raf == null) {
+            close(lock);
+            return null;
+        }
+        return new OpenFile(raf, raf.getChannel(), lock, provisioner);
     }
 
     private void createNewFile() {
@@ -313,43 +356,12 @@ final class FileHandle implements Closeable {
         return raf;
     }
 
-    /** Opens the lock on the lock file unless in read-only mode, closing the file on failure */
-    private LockFile openLock(final RandomAccessFile raf) {
-        if (lockFile == null) {
-            return null;
-        }
+    private LockFile openLock() {
         try {
             return LockFile.openReadWrite(lockFile);
         } catch (final IOException e) {
-            close(raf);
             throw new UncheckedIOException("Failed to open lock file " + lockFile + " for file " + file, e);
-        } catch (final RuntimeException e) {
-            close(raf);
-            throw e;
         }
-    }
-
-    /** Initialises the opened file, closing it on failure */
-    private void initialise(final OpenFile open) {
-        try {
-            if (open.lock == null) {
-                open.provisioner.open(null, open.randomAccessFile);
-            } else {
-                open.lock.lock();
-                try {
-                    open.provisioner.open(open.lock, open.randomAccessFile);
-                } finally {
-                    open.lock.unlock();
-                }
-            }
-        } catch (final IOException e) {
-            close(open);
-            throw new UncheckedIOException("Failed to initialise file " + file, e);
-        } catch (final RuntimeException e) {
-            close(open);
-            throw e;
-        }
-        assert open.channel.isOpen() : "channel must be open";
     }
 
     /**

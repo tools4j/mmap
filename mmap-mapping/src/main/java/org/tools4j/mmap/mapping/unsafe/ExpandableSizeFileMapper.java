@@ -167,7 +167,7 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
             throw new IllegalArgumentException("Attempt to map [" + position + ", " + (position + length - 1) + "] " +
                     "exceeds max file size " + maxFileSize + " plus overlap size " + overlapSize + " for file " + file);
         }
-        final FileChannel channel = ifExists ? fileHandle.channelIfExists() : fileHandle.channel();
+        final FileChannel channel = ifExists ? fileHandle.channelIfExists() : fileHandle.channelOrCreate();
         if (channel == null || !channel.isOpen()) {
             return NULL_ADDRESS;
         }
@@ -269,7 +269,7 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
 
     @Override
     public void close() {
-        if (fileHandle.closeIfOpened()) {
+        if (fileHandle.closeIfOpen()) {
             preToucher.reset();
         }
     }

@@ -46,8 +46,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.condition.OS.WINDOWS;
@@ -105,7 +108,7 @@ class FileHandleTest {
         assertEquals(SIZE, Files.size(path), "not extended");
         try (final FileHandle handle = new FileHandle(OWNER, AccessMode.READ_WRITE, path.toFile(), null, initialiser,
                 2L * SIZE, ZeroFillMethod.WRITE, LifecycleListener.NO_OP, ErrorListener.NO_OP)) {
-            assertThrows(IllegalArgumentException.class, handle::channel, "shorter than min size");
+            assertThrows(IllegalArgumentException.class, handle::channelOrCreate, "shorter than min size");
         }
     }
 
@@ -177,19 +180,55 @@ class FileHandleTest {
     void readOnlyFileSmallerThanMinSizeIsRejectedAndNotModified() throws IOException {
         writeExistingContent();
         try (final FileHandle handle = fileHandle(AccessMode.READ_ONLY, FileInitialiser.ZERO, SIZE)) {
-            assertThrows(IllegalArgumentException.class, handle::channel);
+            assertThrows(IllegalArgumentException.class, handle::channelIfExists);
         }
         assertEquals(EXISTING_CONTENT.length, Files.size(path));
     }
 
     @Test
+    void channelIfExistsOpensExistingFileAsItIs() throws IOException {
+        final List<String> calls = new ArrayList<>();
+        final FileInitialiser initialiser = accessMode -> new PreAccessHook() {
+            @Override
+            public void onOpen(final File file, final FileChannel channel, final long size) {
+                calls.add("open:" + size);
+            }
+
+            @Override
+            public void onExtend(final File file, final FileChannel channel, final long size) {
+                calls.add("extend:" + size);
+            }
+        };
+        try (final FileHandle handle = fileHandle(AccessMode.READ_WRITE, initialiser, SIZE)) {
+            Files.write(path, EXISTING_CONTENT);
+            final FileChannel channel = handle.channelIfExists();
+            assertNotNull(channel);
+            assertEquals(EXISTING_CONTENT.length, channel.size(), "not initialised");
+            assertEquals(List.of(), calls, "no hook invoked");
+            assertEquals(SIZE, handle.extendTo(SIZE));
+            assertEquals(List.of("extend:" + SIZE), calls);
+        }
+        assertArrayEquals(EXISTING_CONTENT, Arrays.copyOf(Files.readAllBytes(path), EXISTING_CONTENT.length));
+    }
+
+    @Test
+    void channelIfExistsNeverCreatesFile() {
+        try (final FileHandle handle = fileHandle(AccessMode.READ_WRITE, FileInitialiser.ZERO, SIZE)) {
+            assertNull(handle.channelIfExists());
+            assertFalse(Files.exists(path));
+            assertNotNull(handle.channelOrCreate(), "created by channelOrCreate()");
+            assertTrue(Files.exists(path));
+        }
+    }
+
+    @Test
     void closedHandleThrowsAlreadyClosed() {
         final FileHandle handle = fileHandle(AccessMode.READ_WRITE, FileInitialiser.ZERO, SIZE);
-        handle.ensureOpen();
-        assertTrue(handle.closeIfOpened());
-        assertFalse(handle.closeIfOpened());
+        handle.channelOrCreate();
+        assertTrue(handle.closeIfOpen());
+        assertFalse(handle.closeIfOpen());
         assertTrue(handle.isClosed());
-        assertThrows(IllegalStateException.class, handle::channel);
+        assertThrows(IllegalStateException.class, handle::channelOrCreate);
         assertThrows(IllegalStateException.class, () -> handle.extendTo(2L * SIZE));
     }
 
@@ -201,7 +240,7 @@ class FileHandleTest {
             @Override
             public void onOpen(final File file, final FileChannel channel, final long size) {
                 openedChannel.set(channel);
-                assertFalse(handle.get().closeIfOpened(), "closed before opened");
+                assertFalse(handle.get().closeIfOpen(), "closed before opened");
             }
 
             @Override
@@ -209,7 +248,7 @@ class FileHandleTest {
             }
         };
         handle.set(fileHandle(AccessMode.READ_WRITE, closingInitialiser, SIZE));
-        assertThrows(IllegalStateException.class, handle.get()::channel);
+        assertThrows(IllegalStateException.class, handle.get()::channelOrCreate);
         assertTrue(handle.get().isClosed());
         assertFalse(openedChannel.get().isOpen(), "opened channel closed");
     }
@@ -232,7 +271,7 @@ class FileHandleTest {
             };
         };
         try (final FileHandle handle = fileHandle(AccessMode.READ_WRITE, initialiser, SIZE)) {
-            handle.ensureOpen();
+            handle.channelOrCreate();
             handle.extendTo(2L * SIZE);
             handle.extendTo(SIZE);
             assertEquals(2L * SIZE, fileSize(handle));
@@ -241,8 +280,7 @@ class FileHandleTest {
     }
 
     private static long fileSize(final FileHandle handle) throws IOException {
-        final FileChannel channel = handle.channel();
-        return channel != null ? channel.size() : 0;
+        return handle.channelOrCreate().size();
     }
 
     private static void assertFilled(final byte[] content, final int from, final byte value) {
