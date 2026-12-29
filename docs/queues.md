@@ -208,6 +208,12 @@ A queue instance that can append syncs in the background at an interval, every m
 request only), and right away on request. Syncing starts when the queue is opened, or with the first request if it
 syncs on request only; `Durability.startSyncing()` starts it up front then, as starting allocates once.
 
+The interval sets how often the disk is flushed while entries are appended: every millisecond, up to a thousand flushes
+a second of the pages written since the last. That keeps entries durable within a few milliseconds, but so many small
+writes can congest the write cache of a consumer SSD and cause latency spikes. An interval of 5 to 20 ms still makes
+entries durable promptly, and one of 100 to 500 ms spares a consumer SSD; entries needed durable sooner are requested
+with `Appender.requestSync()`, `sync(..)` or `Durability.requestSync(..)`, served right away whatever the interval.
+
 Syncing at an interval leaves out the pages the appenders are likely still writing, unless a requested entry is in
 them: the aligned window around each appender's last payload, and the one around the header of the next entry.
 Syncing them would make the appender's next writes to them take page faults, also to pages populated ahead and not
