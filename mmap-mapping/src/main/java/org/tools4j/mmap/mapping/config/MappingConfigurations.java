@@ -300,10 +300,16 @@ public enum MappingConfigurations {
     public static final String TOUCH_AHEAD_READ_ONLY_PROPERTY = "mmap.mapping.touchAheadReadOnly";
     /** The default for read-only mappings touching ahead, true. */
     public static final boolean TOUCH_AHEAD_READ_ONLY_DEFAULT = true;
-    /** Name of the system property with the lead time in microseconds of adaptive touch-ahead. */
-    public static final String TOUCH_AHEAD_LEAD_MICROS_PROPERTY = "mmap.mapping.touchAheadLeadMicros";
-    /** The default lead time of adaptive touch-ahead, 1 ms. */
-    public static final int TOUCH_AHEAD_LEAD_MICROS_DEFAULT = 1000;
+    /**
+     * Name of the system property with the lead time of adaptive touch-ahead, as a duration with unit {@code ns},
+     * {@code us}, {@code ms} or {@code s}, for instance {@code 500us}.
+     */
+    public static final String TOUCH_AHEAD_LEAD_PROPERTY = "mmap.mapping.touchAheadLead";
+    /**
+     * The default lead time of adaptive touch-ahead in nanoseconds, 1 millisecond, used if system property
+     * {@value #TOUCH_AHEAD_LEAD_PROPERTY} is not set.
+     */
+    public static final long TOUCH_AHEAD_LEAD_DEFAULT = 1_000_000L;
     /**
      * Name of the system property with the max distance in bytes of adaptive touch-ahead, 0 for the mapping size, as on
      * disk, pages touched far ahead are written back and touched again in vain.
@@ -464,15 +470,15 @@ public enum MappingConfigurations {
     }
 
     /**
-     * Returns the lead time in microseconds of adaptive touch-ahead, read when a run-ahead region mapper is created.
+     * Returns the lead time of adaptive touch-ahead, read when a run-ahead region mapper is created.
      *
-     * @return the value of system property {@value #TOUCH_AHEAD_LEAD_MICROS_PROPERTY} if set, else
-     *         {@link #TOUCH_AHEAD_LEAD_MICROS_DEFAULT}
+     * @return the lead time in nanoseconds given by system property {@value #TOUCH_AHEAD_LEAD_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_LEAD_DEFAULT}
      * @throws IllegalArgumentException if the system property value is invalid
      */
-    public static int defaultTouchAheadLeadMicros() {
-        return intProperty(TOUCH_AHEAD_LEAD_MICROS_PROPERTY, MappingValidations::validateTouchAheadLeadMicros,
-                TOUCH_AHEAD_LEAD_MICROS_DEFAULT);
+    public static long defaultTouchAheadLeadNanos() {
+        return durationNanosProperty(TOUCH_AHEAD_LEAD_PROPERTY, MappingValidations::validateTouchAheadLead,
+                TOUCH_AHEAD_LEAD_DEFAULT);
     }
 
     /**

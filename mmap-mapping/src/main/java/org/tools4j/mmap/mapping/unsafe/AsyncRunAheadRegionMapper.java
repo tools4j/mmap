@@ -542,7 +542,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             this(MappingConfigurations.defaultPreTouchMethod(),
                     adaptive,
                     MappingConfigurations.defaultTouchAheadMax(),
-                    MappingConfigurations.defaultTouchAheadLeadMicros() * 1000L,
+                    MappingConfigurations.defaultTouchAheadLeadNanos(),
                     MappingConfigurations.defaultTouchAheadChunk());
         }
     }
