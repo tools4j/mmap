@@ -11,8 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-shm touch-distance touch-thread sync-rounds sync-rounds-2 stalls
-    jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -42,43 +41,27 @@ Usage:
 
 Topics:
   check          etc/linux-checks/HugePageCheck.java: the kernel's behaviour on this machine (3 min)
-  hugepages      perf-baseline.sh runs on disk (pre-touch through madvise and by touching), /dev/shm, tmpfs with
+  hugepages      perf-baseline.sh runs on disk without background syncing (pre-touch through madvise and by
+                 touching), /dev/shm, tmpfs with
                  huge=always and hugetlbfs (5 runs of 8 min), with the CPU per thread from pidstat if installed
                  (package sysstat), the huge page, page fault and compaction counters of /proc/vmstat and the
                  shmem folios per size per run, and the page faults per thread of the perf JVMs
-  sync-cost      perf-baseline.sh runs on disk syncing at 1 and 10 ms intervals, and with checksums on and off,
-                 compared with the run on disk of hugepages, which runs too if not done (4 runs of 8 min)
+  sync-cost      perf-baseline.sh runs on disk syncing at 1 ms (the default) and 10 ms intervals, and with
+                 checksums on and off without sync, compared with the run on disk of hugepages, which runs too if
+                 not done (4 runs of 8 min)
   sync-latency   bin/mmap-perf-sync, the latency of durable messages (15 min), SyncLatencyPerf (3 min), and
                  SyncedPageTouchPerf, writes and reads after syncs with 0 to 8 pages touched (2 min)
   zerofill       FileExtensionBenchmark on disk and on /dev/shm (2 x 3 min)
   checksums      LongChecksumBenchmark and RangeChecksumBenchmark (6 min)
   touch-ahead    perf-baseline.sh runs of latency, throughput, length-1000 and length-10000 at 30k msg/s on disk
                  touching ahead adaptively (the default there) and whole regions, each through madvise and by
-                 touching (as without madvise), and nothing, both modes syncing every 1 ms, and of length-10000 at
-                 100k msg/s instead on /dev/shm touching whole regions (the default there) through madvise and by
-                 touching, and adaptively, with the distances chosen (10 runs of 8 min)
-  touch-shm      the runs on /dev/shm of touch-ahead touching whole regions and adaptively, the latter also by
-                 touching instead of madvise (3 runs of 8 min)
-  touch-distance the runs on disk of touch-ahead touching ahead adaptively, with a max distance of 256 KB and 512 KB
-                 instead of 1 MB, a lead time of 2 ms instead of 1 ms, and syncing every 1 ms with 256 KB, compared
-                 with the default (6 runs of 8 min)
-  touch-thread   the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
-                 with the mapping runtime busy spinning instead of backing off, and pinned with the sender and
-                 receiver to CPUs 1-3, compared with the default (6 runs of 8 min)
-  sync-rounds    the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
-                 the windows still being written synced in every round, every 2nd and every 8th instead of every
-                 4th, and windows of 128 KB and 512 KB instead of 2 MB (7 runs of 8 min)
-  sync-rounds-2  the runs on disk of touch-ahead syncing every 1 ms, the windows still being written synced in
-                 every 4th, 8th and 16th round with windows of 2 MB, and in every 8th, 16th, 32nd and 64th round
-                 with windows of 512 KB (7 runs of 8 min)
-  stalls         the runs on disk of touch-ahead touching ahead adaptively, without and with syncing every 1 ms,
-                 traced: the times the sender and receiver threads were off the CPU for 1 ms or more, with the
-                 kernel stack where they blocked, the dirty throttling pauses and the JVM safepoints; syncing
-                 also with files zero-filled by writing instead of fallocate, and with the disk remounted with
-                 lazytime (4 runs of 8 min; kernel tracing and remounting need sudo without a password, else only
-                 the safepoints are traced and the lazytime run fails)
+                 touching (as without madvise), and nothing, without background syncing, adaptively and whole
+                 regions also syncing every 1 ms, and of length-10000 at 100k msg/s instead on /dev/shm touching
+                 whole regions (the default there) through madvise and by touching, and adaptively, with the
+                 distances chosen (10 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
-  chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, RUNS times each (5 min)
+  chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, mmap without background syncing,
+                 RUNS times each (5 min)
 
 Options:
   --quick        2 runs per perf-baseline.sh scenario instead of 5, one fork per JMH benchmark: about half the time
@@ -116,16 +99,6 @@ runs_of() {
             checksums) echo long-checksum range-checksum ;;
             touch-ahead) echo ta-adaptive ta-region ta-region-touch ta-adaptive-touch ta-off \
                 ta-adaptive-sync ta-region-sync ta-region-shm ta-region-touch-shm ta-adaptive-shm ;;
-            touch-shm) echo ta-region-shm ta-adaptive-shm ta-adaptive-touch-shm ;;
-            touch-distance) echo ta-adaptive ta-max-256k ta-max-512k ta-lead-2ms ta-adaptive-sync \
-                ta-sync-max-256k ;;
-            touch-thread) echo ta-adaptive ta-adaptive-spin ta-adaptive-pin ta-adaptive-sync ta-sync-spin \
-                ta-sync-pin ;;
-            sync-rounds) echo ta-adaptive ta-adaptive-sync ta-sync-rounds-1 ta-sync-rounds-2 ta-sync-rounds-8 \
-                ta-sync-window-128k ta-sync-window-512k ;;
-            sync-rounds-2) echo ta-adaptive-sync ta-sync-rounds-8 ta-sync-rounds-16 ta-sync-512k-rounds-8 \
-                ta-sync-512k-rounds-16 ta-sync-512k-rounds-32 ta-sync-512k-rounds-64 ;;
-            stalls) echo ta-adaptive-trace ta-sync-trace ta-sync-write-trace ta-sync-lazytime-trace ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) if baseline "$topic" > /dev/null || other "$topic" > /dev/null; then
@@ -141,64 +114,25 @@ runs_of() {
 baseline() {
     local shm="latency throughput length-1000 length-10000" mode="-Dmmap.mapping.touchAhead"
     local disk="latency throughput length-1000 length-10000-30k" touch="-Dmmap.mapping.preTouch=TOUCH"
-    local sync="--sync on --sync-interval 1ms"
-    local max="-Dmmap.mapping.touchAheadMax" lead="-Dmmap.mapping.touchAheadLeadMicros"
-    local spin="--mapping-idler BUSY_SPIN" pin="--pin 1-3" rounds="-Dmmap.queue.activePagesSyncRounds"
-    local window="-Dmmap.queue.activeWindowSize"
+    local sync="--sync on --sync-interval 1ms" nosync="--sync-interval 0"
     case "$1" in
-        ta-adaptive) echo "disk|$TOUCH_LOG||local disk, touching ahead adaptively, the default|$disk" ;;
-        ta-region) echo "disk|$mode=REGION $TOUCH_LOG||local disk, touching whole regions|$disk" ;;
-        ta-region-touch) echo "disk|$mode=REGION $touch $TOUCH_LOG||local disk, touching whole regions $(
+        ta-adaptive) echo "disk|$TOUCH_LOG|$nosync|local disk, touching ahead adaptively, the default|$disk" ;;
+        ta-region) echo "disk|$mode=REGION $TOUCH_LOG|$nosync|local disk, touching whole regions|$disk" ;;
+        ta-region-touch) echo "disk|$mode=REGION $touch $TOUCH_LOG|$nosync|local disk, touching whole regions $(
             )by touching, not madvise|$disk" ;;
-        ta-adaptive-touch) echo "disk|$touch $TOUCH_LOG||local disk, touching ahead adaptively by touching, $(
-            )not madvise|$disk" ;;
-        ta-off) echo "disk|$mode=OFF $TOUCH_LOG||local disk, touching nothing|$disk" ;;
+        ta-adaptive-touch) echo "disk|$touch $TOUCH_LOG|$nosync|local disk, touching ahead adaptively by $(
+            )touching, not madvise|$disk" ;;
+        ta-off) echo "disk|$mode=OFF $TOUCH_LOG|$nosync|local disk, touching nothing|$disk" ;;
         ta-adaptive-sync) echo "disk|$TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing every 1 ms|$(
             )$disk" ;;
         ta-region-sync) echo "disk|$mode=REGION $TOUCH_LOG|$sync|local disk, touching whole regions and again $(
             )after syncs, syncing every 1 ms|$disk" ;;
-        ta-max-256k) echo "disk|$max=262144 $TOUCH_LOG||local disk, touching ahead adaptively up to 256 KB|$disk" ;;
-        ta-max-512k) echo "disk|$max=524288 $TOUCH_LOG||local disk, touching ahead adaptively up to 512 KB|$disk" ;;
-        ta-lead-2ms) echo "disk|$lead=2000 $TOUCH_LOG||local disk, touching ahead adaptively 2 ms ahead|$disk" ;;
-        ta-sync-max-256k) echo "disk|$max=262144 $TOUCH_LOG|$sync|local disk, touching ahead adaptively up to $(
-            )256 KB, syncing every 1 ms|$disk" ;;
-        ta-adaptive-spin) echo "disk|$TOUCH_LOG|$spin|local disk, touching ahead adaptively, the mapping $(
-            )runtime busy spinning|$disk" ;;
-        ta-adaptive-pin) echo "disk|$TOUCH_LOG|$pin|local disk, touching ahead adaptively, pinned to CPUs 1-3|$disk" ;;
-        ta-sync-spin) echo "disk|$TOUCH_LOG|$sync $spin|local disk, touching ahead adaptively, syncing every 1 ms, $(
-            )the mapping runtime busy spinning|$disk" ;;
-        ta-sync-pin) echo "disk|$TOUCH_LOG|$sync $pin|local disk, touching ahead adaptively, syncing every 1 ms, $(
-            )pinned to CPUs 1-3|$disk" ;;
-        ta-sync-rounds-1) echo "disk|$rounds=1 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing $(
-            )every 1 ms, the windows still being written in every round|$disk" ;;
-        ta-sync-rounds-2) echo "disk|$rounds=2 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing $(
-            )every 1 ms, the windows still being written in every 2nd round|$disk" ;;
-        ta-sync-rounds-8) echo "disk|$rounds=8 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing $(
-            )every 1 ms, the windows still being written in every 8th round|$disk" ;;
-        ta-sync-rounds-16) echo "disk|$rounds=16 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing $(
-            )every 1 ms, the windows still being written in every 16th round|$disk" ;;
-        ta-sync-512k-rounds-*) echo "disk|$window=524288 $rounds=${1##*-} $TOUCH_LOG|$sync|local disk, touching $(
-            )ahead adaptively, syncing every 1 ms, windows of 512 KB still being written once in ${1##*-} $(
-            )rounds|$disk" ;;
-        ta-sync-window-128k) echo "disk|$window=131072 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, $(
-            )syncing every 1 ms, windows of 128 KB still being written deferred|$disk" ;;
-        ta-sync-window-512k) echo "disk|$window=524288 $TOUCH_LOG|$sync|local disk, touching ahead adaptively, $(
-            )syncing every 1 ms, windows of 512 KB still being written deferred|$disk" ;;
-        ta-adaptive-trace) echo "disk|$TOUCH_LOG||local disk, touching ahead adaptively, traced|$disk" ;;
-        ta-sync-trace) echo "disk|$TOUCH_LOG|$sync|local disk, touching ahead adaptively, syncing every 1 ms, $(
-            )traced|$disk" ;;
-        ta-sync-write-trace) echo "disk|-Dmmap.mapping.zeroFill=WRITE $TOUCH_LOG|$sync|local disk, touching ahead $(
-            )adaptively, syncing every 1 ms, files zero-filled by writing, traced|$disk" ;;
-        ta-sync-lazytime-trace) echo "disk|$TOUCH_LOG|$sync|local disk remounted with lazytime, touching ahead $(
-            )adaptively, syncing every 1 ms, traced|$disk" ;;
         ta-region-shm) echo "shm|$TOUCH_LOG||/dev/shm, touching whole regions, the default|$shm" ;;
         ta-region-touch-shm) echo "shm|$touch $TOUCH_LOG||/dev/shm, touching whole regions by touching, $(
             )not madvise|$shm" ;;
         ta-adaptive-shm) echo "shm|$mode=ADAPTIVE $TOUCH_LOG||/dev/shm, touching ahead adaptively|$shm" ;;
-        ta-adaptive-touch-shm) echo "shm|$mode=ADAPTIVE $touch $TOUCH_LOG||/dev/shm, touching ahead adaptively $(
-            )by touching|$shm" ;;
-        disk) echo "disk|||local disk" ;;
-        disk-touch) echo "disk|-Dmmap.mapping.preTouch=TOUCH||local disk, pre-touching by touching, not madvise" ;;
+        disk) echo "disk||$nosync|local disk" ;;
+        disk-touch) echo "disk|$touch|$nosync|local disk, pre-touching by touching, not madvise" ;;
         shm) echo "shm|||/dev/shm as mounted" ;;
         thp-always) echo "always|||tmpfs huge=always" ;;
         hugetlbfs) echo "hugetlbfs|||hugetlbfs" ;;
@@ -368,26 +302,9 @@ run_item() {
         local status=0 sampler
         fault_sampler "$dir/faults" &
         sampler=$!
-        TRACE_DIR=""
-        if traced "$item"; then
-            mkdir -p "$dir/safepoints"
-            java_opts+=" -Xlog:safepoint:file=$dir/safepoints/%p.log:uptime"
-            kernel_trace_start "$dir"
-        fi
-        local remounted=""
-        if [[ "$item" == *-lazytime-* ]]; then
-            remounted="$(remount_lazytime "$target" "$dir")" || {
-                if [[ -n "$TRACE_DIR" ]]; then kernel_trace_stop "$TRACE_DIR"; fi
-                kill "$sampler" 2>/dev/null || true
-                if [[ -n "$pidstat" ]]; then kill "$pidstat" 2>/dev/null || true; fi
-                return 1
-            }
-        fi
         vmstat_counters > "$dir/vmstat-before.txt"
         RUNS="$RUNS" QUEUE_DIR="$target" JAVA_OPTS="$java_opts" PERF_OPTS="$(pin_opts) $perf_opts" \
             SELECTED="$selected" "$PERF/perf-baseline.sh" run "$dir/results" > "$dir/console.log" 2>&1 || status=$?
-        if [[ -n "$TRACE_DIR" ]]; then kernel_trace_stop "$TRACE_DIR"; fi
-        if [[ -n "$remounted" ]]; then sudo -n mount -o remount,nolazytime "$remounted" || status=1; fi
         vmstat_counters > "$dir/vmstat-after.txt"
         vmstat_delta "$dir/vmstat-before.txt" "$dir/vmstat-after.txt" > "$dir/vmstat.txt"
         kill "$sampler" 2>/dev/null || true
@@ -485,162 +402,27 @@ thread_fault_totals() {
         END { for (name in minflt) print minflt[name], majflt[name], name }' | sort -k1,1nr || true
 }
 
-#--- tracing stalls ---
-
-# remounts the file system of a directory with lazytime, so that timestamp updates are not journaled, and prints its
-# mount point to remount it with nolazytime afterwards, or prints nothing if it has lazytime already; fails with the
-# reason in <dir>/console.log
-remount_lazytime() {
-    local target=$1 dir=$2 mount options
-    mount="$(findmnt -n -o TARGET -T "$target")"
-    options="$(findmnt -n -o OPTIONS -T "$target")"
-    if [[ ",$options," == *,lazytime,* ]]; then return; fi
-    sudo -n mount -o remount,lazytime "$mount" 2> "$dir/console.log" ||
-        { echo "remounting $mount with lazytime failed" >> "$dir/console.log"; return 1; }
-    echo "$mount: $(findmnt -n -o OPTIONS -T "$target")" > "$dir/mount.txt"
-    echo "$mount"
-}
-
-# the threads whose stalls the runs named *-trace trace, by their names in the kernel
-TRACE_THREADS="sender-0 receiver-0"
-
-traced() { [[ "$1" == *-trace ]]; }
-
-# writes a value to a tracefs file as root
-trace_set() { echo "$2" | sudo -n tee "$1" > /dev/null; }
-
-# the condition that a sched_switch field names one of the traced threads
-trace_condition() {
-    local field=$1 thread condition=""
-    for thread in $TRACE_THREADS; do condition+="${condition:+ || }$field == \"$thread\""; done
-    echo "$condition"
-}
-
-# the stack trace trigger of a traced thread going to sleep, interruptibly or not
-trace_trigger() { echo "stacktrace if ($(trace_condition prev_comm)) && prev_state & 3"; }
-
-# traces the switches of the traced threads with the kernel stack where they sleep, and the dirty throttling pauses,
-# in a tracefs instance of its own, which TRACE_DIR names, filtered by PYTHON_STALLS into <dir>/stalls.txt as they
-# come; without sudo or tracefs, TRACE_DIR stays empty and stalls.txt tells why
-kernel_trace_start() {
-    local dir=$1 tracing instance
-    if ! sudo -n true 2>/dev/null; then
-        echo "kernel tracing skipped: sudo needs a password" > "$dir/stalls.txt"
-        return
-    fi
-    tracing="$(sudo -n sh -c 'for d in /sys/kernel/tracing /sys/kernel/debug/tracing; do
-        if [ -d "$d/instances" ]; then echo "$d"; exit; fi; done')"
-    if [[ -z "$tracing" ]]; then
-        echo "kernel tracing skipped: no tracefs" > "$dir/stalls.txt"
-        return
-    fi
-    instance="$tracing/instances/mmap-perf"
-    sudo -n rmdir "$instance" 2>/dev/null || true
-    local events="$instance/events"
-    if ! { sudo -n mkdir "$instance" &&
-           trace_set "$instance/buffer_size_kb" 16384 &&
-           trace_set "$events/sched/sched_switch/filter" \
-               "$(trace_condition prev_comm) || $(trace_condition next_comm)" &&
-           trace_set "$events/sched/sched_switch/enable" 1 &&
-           trace_set "$events/writeback/balance_dirty_pages/enable" 1; } 2> "$dir/trace-error.txt"; then
-        echo "kernel tracing skipped: $(head -1 "$dir/trace-error.txt")" > "$dir/stalls.txt"
-        kernel_trace_stop "$instance"
-        return
-    fi
-    : > "$dir/stalls.txt"
-    if ! trace_set "$events/sched/sched_switch/trigger" "$(trace_trigger)" 2> "$dir/trace-error.txt"; then
-        echo "kernel stacks skipped: $(head -1 "$dir/trace-error.txt")" > "$dir/stalls.txt"
-    fi
-    rm -f "$dir/trace-error.txt"
-    # shellcheck disable=SC2086 #the thread names are split into words on purpose
-    sudo -n cat "$instance/trace_pipe" | python3 -I -c "$PYTHON_STALLS" $TRACE_THREADS >> "$dir/stalls.txt" &
-    TRACE_READER=$!
-    TRACE_DIR="$instance"
-}
-
-# stops tracing, lets the filter write its totals and removes the instance
-kernel_trace_stop() {
-    local instance=$1 events="$1/events"
-    trace_set "$events/sched/sched_switch/enable" 0 2>/dev/null || true
-    trace_set "$events/writeback/balance_dirty_pages/enable" 0 2>/dev/null || true
-    trace_set "$events/sched/sched_switch/trigger" "!$(trace_trigger)" 2>/dev/null || true
-    sudo -n pkill -f "cat $instance/trace_pipe" 2>/dev/null || true
-    if [[ -n "${TRACE_READER:-}" ]]; then wait "$TRACE_READER" 2>/dev/null || true; fi
-    TRACE_READER=""
-    sudo -n rmdir "$instance" 2>/dev/null || true
-}
-
-# reads the trace and writes the stalls of 1 ms or more of the threads named as arguments, as they end:
-#   offcpu <thread> <tid> <start s> <ms> <state> <kernel frames where it slept, comma separated>
-#   throttle <thread> <tid> <time s> <pause ms>
-# and at the end, per thread throttled: throttles <thread> <events> <pause ms in all>
-PYTHON_STALLS='
-import re, sys
-threads = set(sys.argv[1:])
-line = re.compile(r"^\s*(.*?)-(\d+)\s+\[\d+\](?:\s+\S{4,5})?\s+([\d.]+):\s+([^:]+?)(?::\s?(.*))?$")
-internal = ("__schedule", "schedule", "io_schedule", "preempt_schedule", "trace", "__trace", "do_trace",
-            "event_trigger", "stack_trace", "ftrace", "perf_", "__bpf")
-off, stacks, throttles = {}, {}, {}
-stack = None
-
-def frames(lines):
-    names = [l.split("+")[0] for l in lines]
-    return ",".join([n for n in names if not n.startswith(internal)][:12]) or "-"
-
-for raw in sys.stdin:
-    if raw.startswith(" => "):
-        if stack is not None:
-            stack.append(raw[4:].strip())
-        continue
-    match = line.match(raw)
-    if not match:
-        continue
-    stack = None
-    task, tid, ts, event, rest = match.group(1).replace(" ", "_"), int(match.group(2)), float(match.group(3)), \
-        match.group(4).strip(), match.group(5) or ""
-    if event == "<stack trace>":
-        stack = stacks[tid] = []
-    elif event == "sched_switch":
-        fields = dict(re.findall(r"(\w+)=(\S+)", rest))
-        prev, following = int(fields["prev_pid"]), int(fields["next_pid"])
-        if fields["prev_comm"] in threads:
-            off[prev] = (ts, fields["prev_state"], fields["prev_comm"])
-            stacks.pop(prev, None)
-        if following in off:
-            start, state, name = off.pop(following)
-            ms = (ts - start) * 1000
-            if ms >= 1:
-                print("offcpu", name, following, f"{start:.6f}", f"{ms:.3f}", state,
-                      frames(stacks.pop(following, [])), flush=True)
-    elif event == "balance_dirty_pages":
-        pause = re.search(r"\bpause=(-?\d+)", rest)
-        pause = int(pause.group(1)) if pause else 0
-        count, total = throttles.get(task, (0, 0))
-        throttles[task] = (count + 1, total + max(pause, 0))
-        if pause >= 1:
-            print("throttle", task, tid, f"{ts:.6f}", pause, flush=True)
-for task, (count, total) in sorted(throttles.items()):
-    print("throttles", task, count, total)
-'
-
 jmh() {
     local dir=$1
     shift
     ./gradlew -q :mmap-perf:jmh -Pjmh="$* $(jmh_forks)" > "$dir/console.log" 2>&1
 }
 
-# mmap and Chronicle alternately, named like perf-baseline.sh's results so that its table summarises them
+# mmap and Chronicle alternately, named like perf-baseline.sh's results so that its table summarises them; mmap
+# without background syncing, as Chronicle Queue doesn't sync either
 chronicle() {
-    local dir=$1 target=$2 run queue position
+    local dir=$1 target=$2 run queue position options
     mkdir -p "$dir/results"
     for ((run = 1; run <= RUNS; run++)); do
         position=0
         for queue in mmap chronicle; do
             position=$((position + 1))
             if [[ "$run" -gt 1 || "$position" -gt 1 ]]; then sleep 10; fi
-            # shellcheck disable=SC2046 #the options are split into words on purpose
+            options="$(pin_opts)"
+            if [[ "$queue" == mmap ]]; then options+=" --sync-interval 0"; fi
+            # shellcheck disable=SC2086 #the options are split into words on purpose
             "$(java_cmd)" -jar "$PERF/build/install/mmap-perf/lib/mmap-perf.jar" --queue "$queue" --dir "$target" \
-                $(pin_opts) > "$dir/results/$position-$queue-run$run.txt" 2>&1 || return 1
+                $options > "$dir/results/$position-$queue-run$run.txt" 2>&1 || return 1
         done
     done
     "$PERF/perf-baseline.sh" table "$dir/results" > "$dir/table.txt"
@@ -673,23 +455,6 @@ system_info() {
                 "$(findmnt -n -o FS-OPTIONS -T "$dir" 2>/dev/null || true)"
         fi
     done
-    echo "disk queue: $(disk_queue "$(dir_of disk)")"
-}
-
-# the block device of a directory with its stable writes flag, as writes to pages under writeback then wait, and
-# its readahead, which sizes the page cache folios of mapped files
-disk_queue() {
-    local source name sys
-    source="$(findmnt -n -o SOURCE -T "$1" 2>/dev/null || true)"
-    name="$(basename "$(readlink -f "$source" 2>/dev/null || echo "$source")")"
-    sys="/sys/class/block/$name"
-    if [[ -e "$sys/partition" ]]; then sys="$(readlink -f "$sys/..")"; fi
-    if [[ -r "$sys/queue/stable_writes" ]]; then
-        echo "$name: stable_writes $(cat "$sys/queue/stable_writes"), read_ahead_kb" \
-             "$(cat "$sys/queue/read_ahead_kb" 2>/dev/null || echo n/a)"
-    else
-        echo "${name:-unknown}: no queue settings found"
-    fi
 }
 
 check_prerequisites() {
@@ -835,49 +600,9 @@ COMPARISONS=(
     "ta-off|ta-adaptive|Touch-ahead: nothing (before) and adaptively (after), on disk"
     "ta-region-sync|ta-adaptive-sync|Touch-ahead syncing every 1 ms: whole regions (before) and adaptively $(
         )(after), on disk"
-    "ta-max-256k|ta-adaptive|Touch-ahead adaptively: max distance 256 KB (before) and 1 MB (after), on disk"
-    "ta-max-512k|ta-adaptive|Touch-ahead adaptively: max distance 512 KB (before) and 1 MB (after), on disk"
-    "ta-adaptive|ta-lead-2ms|Touch-ahead adaptively: lead time 1 ms (before) and 2 ms (after), on disk"
-    "ta-sync-max-256k|ta-adaptive-sync|Touch-ahead adaptively syncing every 1 ms: max distance 256 KB (before) and $(
-        )1 MB (after), on disk"
-    "ta-adaptive|ta-adaptive-spin|Touch-ahead adaptively: mapping runtime backing off (before) and busy spinning $(
-        )(after), on disk"
-    "ta-adaptive|ta-adaptive-pin|Touch-ahead adaptively: unpinned (before) and pinned (after), on disk"
-    "ta-adaptive-sync|ta-sync-spin|Touch-ahead adaptively syncing every 1 ms: mapping runtime backing off $(
-        )(before) and busy spinning (after), on disk"
-    "ta-adaptive-sync|ta-sync-pin|Touch-ahead adaptively syncing every 1 ms: unpinned (before) and pinned $(
-        )(after), on disk"
     "ta-adaptive|ta-adaptive-sync|Touch-ahead adaptively: without (before) and with syncing every 1 ms (after), $(
         )on disk"
-    "ta-sync-rounds-1|ta-adaptive-sync|Syncing every 1 ms: the windows still being written in every round $(
-        )(before) and every 4th (after), on disk"
-    "ta-sync-rounds-2|ta-adaptive-sync|Syncing every 1 ms: the windows still being written in every 2nd round $(
-        )(before) and every 4th (after), on disk"
-    "ta-adaptive-sync|ta-sync-rounds-8|Syncing every 1 ms: the windows still being written in every 4th round $(
-        )(before) and every 8th (after), on disk"
-    "ta-sync-window-128k|ta-adaptive-sync|Syncing every 1 ms: windows of 128 KB (before) and 2 MB (after) $(
-        )deferred, on disk"
-    "ta-sync-window-512k|ta-adaptive-sync|Syncing every 1 ms: windows of 512 KB (before) and 2 MB (after) $(
-        )deferred, on disk"
-    "ta-sync-rounds-8|ta-sync-rounds-16|Syncing every 1 ms: the windows still being written in every 8th round $(
-        )(before) and every 16th (after), on disk"
-    "ta-sync-512k-rounds-8|ta-sync-rounds-8|Syncing every 1 ms, the windows still being written in every 8th $(
-        )round: windows of 512 KB (before) and 2 MB (after), on disk"
-    "ta-sync-512k-rounds-8|ta-sync-512k-rounds-16|Syncing every 1 ms, windows of 512 KB: the windows still being $(
-        )written in every 8th round (before) and every 16th (after), on disk"
-    "ta-sync-512k-rounds-16|ta-sync-512k-rounds-32|Syncing every 1 ms, windows of 512 KB: the windows still $(
-        )being written in every 16th round (before) and every 32nd (after), on disk"
-    "ta-sync-512k-rounds-32|ta-sync-512k-rounds-64|Syncing every 1 ms, windows of 512 KB: the windows still $(
-        )being written in every 32nd round (before) and every 64th (after), on disk"
-    "ta-adaptive-trace|ta-sync-trace|Touch-ahead adaptively, traced: without (before) and with syncing every $(
-        )1 ms (after), on disk"
-    "ta-sync-trace|ta-sync-write-trace|Syncing every 1 ms, traced: files zero-filled by fallocate (before) and $(
-        )by writing (after), on disk"
-    "ta-sync-trace|ta-sync-lazytime-trace|Syncing every 1 ms, traced: the disk as mounted (before) and remounted $(
-        )with lazytime (after)"
     "ta-region-shm|ta-adaptive-shm|Touch-ahead: whole regions (before) and adaptively (after), on /dev/shm"
-    "ta-adaptive-shm|ta-adaptive-touch-shm|Touch-ahead adaptively: madvise (before) and touching (after), $(
-        )on /dev/shm"
     "ta-region-shm|ta-region-touch-shm|Touch-ahead whole regions: madvise (before) and touching (after), $(
         )on /dev/shm"
     "shm|thp-always|Small and huge pages: /dev/shm (before) and tmpfs huge=always (after)"
@@ -978,98 +703,6 @@ distance_table() {
     if [[ "$header" == 1 ]]; then echo '```'; fi
 }
 
-# the stalls of the traced runs per scenario and thread, the longest with where they slept, and the safepoints
-stall_table() {
-    local out=$1 items=$2 item traced_items=""
-    for item in $items; do
-        if traced "$item" && [[ -e "$out/$item/.done" ]]; then traced_items+=" $item"; fi
-    done
-    [[ -n "$traced_items" ]] || return 0
-    printf '\n## Stalls\n\n'
-    printf 'The times the traced threads were off the CPU for 1 ms or more (state R preempted, S sleeping, D waiting'
-    printf ' in the kernel), the dirty throttling pauses of all threads, and the JVM safepoints, per scenario.\n\n'
-    # shellcheck disable=SC2086 #the runs are split into words on purpose
-    python3 -I -c "$PYTHON_STALL_TABLE" "$out" $traced_items || true
-}
-
-PYTHON_STALL_TABLE='
-import glob, os, re, sys
-out, items = sys.argv[1], sys.argv[2:]
-order = ["latency", "throughput", "senders-2", "length-1000", "length-10000", "length-10000-30k"]
-
-def scenario(command):
-    if "--length 10000" in command:
-        return "length-10000-30k" if "--rate 30k" in command else "length-10000"
-    if "--length 1000" in command:
-        return "length-1000"
-    if "--senders 2" in command:
-        return "senders-2"
-    return "throughput" if "--rate 0" in command else "latency"
-
-for item in items:
-    run = os.path.join(out, item)
-    scenarios, of_thread = {}, {}
-    for file in glob.glob(os.path.join(run, "faults", "*.cmdline")):
-        pid = os.path.basename(file)[:-len(".cmdline")]
-        scenarios[pid] = scenario(open(file).read())
-        threads = os.path.join(run, "faults", pid)
-        if os.path.exists(threads):
-            for thread in open(threads):
-                of_thread[thread.split()[0]] = scenarios[pid]
-    print(f"### {item}\n\n```")
-    stalls, longest, throttled, totals, notes = {}, [], {}, [], []
-    path = os.path.join(run, "stalls.txt")
-    for entry in open(path) if os.path.exists(path) else []:
-        word = entry.split()
-        if not word:
-            continue
-        if word[0] == "offcpu":
-            key = (of_thread.get(word[2], "?"), word[1])
-            ms, state = float(word[4]), word[5]
-            count, over10, top, top_state = stalls.get(key, (0, 0, 0.0, "-"))
-            stalls[key] = (count + 1, over10 + (ms >= 10), max(top, ms), state if ms > top else top_state)
-            longest.append((ms, key[0], key[1], state, word[6]))
-        elif word[0] == "throttle":
-            key = (of_thread.get(word[2], "?"), word[1])
-            count, top = throttled.get(key, (0, 0))
-            throttled[key] = (count + 1, max(top, int(word[4])))
-        elif word[0] == "throttles":
-            totals.append(f"{word[1]}: {word[2]} events, {word[3]} ms paused")
-        else:
-            notes.append(entry.strip())
-    for note in notes:
-        print(note)
-    rank = lambda key: (order.index(key[0]) if key[0] in order else len(order), key[1])
-    print("{:18} {:16} {:>7} {:>8} {:>9} {:>6}".format("scenario", "thread", "stalls", ">=10 ms", "max ms", "state"))
-    for key in sorted(stalls, key=rank):
-        count, over10, top, state = stalls[key]
-        print(f"{key[0]:18} {key[1]:16} {count:>7} {over10:>8} {top:>9.1f} {state:>6}")
-    print("\nlongest, with the kernel frames where the thread slept:")
-    for ms, name, thread, state, frames in sorted(longest, reverse=True)[:10]:
-        print(f"  {ms:9.1f} ms {name:18} {thread:12} {state:3} {frames}")
-    print("\ndirty throttling pauses of 1 ms or more:" + ("" if throttled else " none"))
-    for key in sorted(throttled, key=rank):
-        count, top = throttled[key]
-        print(f"  {key[0]:18} {key[1]:16} {count:>6} pauses, max {top} ms")
-    for total in totals:
-        print("  in all, " + total)
-    print("\nsafepoints: count, of 1 ms or more, longest in all (operation), longest to reach:")
-    points = {}
-    for file in glob.glob(os.path.join(run, "safepoints", "*.log")):
-        name = scenarios.get(re.sub(r"\D", "", os.path.basename(file)), "?")
-        for entry in open(file):
-            match = re.search(r"Safepoint \"([^\"]+)\".*Reaching safepoint: (\d+) ns.*Total: (\d+) ns", entry)
-            if match:
-                count, over1, top, operation, reach = points.get(name, (0, 0, 0, "-", 0))
-                total, reaching = int(match.group(3)), int(match.group(2))
-                points[name] = (count + 1, over1 + (total >= 1000000), max(top, total),
-                                match.group(1) if total > top else operation, max(reach, reaching))
-    for name in sorted(points, key=lambda n: order.index(n) if n in order else len(order)):
-        count, over1, top, operation, reach = points[name]
-        print(f"  {name:18} {count:>7} {over1:>6} {top / 1e6:>9.1f} ms ({operation}) {reach / 1e6:>8.1f} ms")
-    print("```\n")
-'
-
 summary() {
     local out=$1 items=${2:-}
     if [[ -z "$items" ]]; then
@@ -1127,7 +760,6 @@ summary() {
         done
         vmstat_table "$out" "$items"
         fault_table "$out" "$items"
-        stall_table "$out" "$items"
         distance_table "$out" "$items"
         if [[ -e "$out/disk/pidstat.txt" ]]; then
             printf '\n## CPU per thread\n\nSee <run>/pidstat.txt (pidstat -t, every 10 s).\n'
