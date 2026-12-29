@@ -154,6 +154,11 @@ messages. Populating through `madvise` had lower tails than touching page by pag
 rather than 10.5 µs in the latency scenario. Letting the mapping runtime busy spin, or pinning it with the sender and
 receiver, raised the tails on these four CPUs.
 
+Readers gain from touching ahead too: without it, the receivers had 6 to 9 times as many page faults on disk (about
+460k rather than 50k to 70k over all runs) and 1.5 to 4 times as many on `/dev/shm`, and higher tails at p99.9 in
+most scenarios (e.g. +86 to +126 % on `/dev/shm` in the latency scenario), while medians changed by less than 20 %
+either way.
+
 ## All Linux measurements in one go
 `mmap-perf/linux-perf.sh run` (from source, Linux, Java 25) runs the measurements above that depend on Linux in one
 go: queue latency on disk, `/dev/shm`, `tmpfs` with `huge=always`, and `hugetlbfs` (huge pages, pre-touching), the
