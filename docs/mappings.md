@@ -174,9 +174,11 @@ rest of the region again after each sync of a writable file on disk, while touch
 ahead anyway.
 
 Touching adaptively is tuned by system properties: `mmap.mapping.touchAheadLead` (the lead time, default
-`1ms`), `mmap.mapping.touchAheadMax` (the max distance in bytes, default 1 MB) and `mmap.mapping.touchAheadChunk` (the
-most touched at a time in bytes, default 32 KB, also for touching after a sync). The distance follows the position's
-average rate plus four times its mean deviation.
+`1ms`), `mmap.mapping.touchAheadMin` and `mmap.mapping.touchAheadMax` (the min and max distance in bytes beyond the
+position's page, default 16 KB and 1 MB; a min of 0 touches nothing ahead until the rate asks for it) and
+`mmap.mapping.touchAheadChunk` (the most touched at a time in bytes, default 32 KB, also for touching after a sync), all
+rounded up to whole pages. The distance is the lead time times the position's average rate plus four times its mean
+deviation.
 
 The mapping runtime thread backs off when idle (`mmap.mapping.async.mappingRuntimeIdler`) and is not pinned to a CPU
 (`mmap.mapping.async.mappingRuntimeCpus`). Let it busy spin or pin it only on isolated cores: on a machine with four

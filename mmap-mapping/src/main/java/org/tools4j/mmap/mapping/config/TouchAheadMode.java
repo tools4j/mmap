@@ -46,6 +46,7 @@ public enum TouchAheadMode {
      * Touches ahead of the mapping's position, at its average rate plus four times the rate's mean deviation times a
      * lead time, between a minimum and a maximum distance, at most a chunk at a time; tuned by the system properties
      * {@value MappingConfigurations#TOUCH_AHEAD_LEAD_PROPERTY},
+     * {@value MappingConfigurations#TOUCH_AHEAD_MIN_PROPERTY},
      * {@value MappingConfigurations#TOUCH_AHEAD_MAX_PROPERTY} and
      * {@value MappingConfigurations#TOUCH_AHEAD_CHUNK_PROPERTY}.
      */

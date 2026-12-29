@@ -90,6 +90,7 @@ class MappingConfigurationsTest {
         System.clearProperty(MappingConfigurations.FILE_INITIALISER_PROPERTY);
         System.clearProperty(MappingConfigurations.ZERO_FILL_PROPERTY);
         System.clearProperty(MappingConfigurations.TOUCH_AHEAD_LEAD_PROPERTY);
+        System.clearProperty(MappingConfigurations.TOUCH_AHEAD_MIN_PROPERTY);
     }
 
     @Test
@@ -115,6 +116,15 @@ class MappingConfigurationsTest {
         assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultTouchAheadLeadNanos);
         System.setProperty(MappingConfigurations.TOUCH_AHEAD_LEAD_PROPERTY, "1000");
         assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultTouchAheadLeadNanos);
+    }
+
+    @Test
+    void touchAheadMinPropertyAcceptsZeroDefaultingTo16Kilobytes() {
+        assertEquals(16 * 1024, MappingConfigurations.defaultTouchAheadMin());
+        System.setProperty(MappingConfigurations.TOUCH_AHEAD_MIN_PROPERTY, "0");
+        assertEquals(0, MappingConfigurations.defaultTouchAheadMin());
+        System.setProperty(MappingConfigurations.TOUCH_AHEAD_MIN_PROPERTY, "-1");
+        assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultTouchAheadMin);
     }
 
     @Test
