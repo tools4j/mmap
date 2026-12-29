@@ -94,7 +94,7 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
         assert position >= 0;
         assert length >= 0;
         //NOTE: relying on fileHandle's closed check
-        final FileChannel channel = fileHandle.channel();
+        final FileChannel channel = fileHandle.channelIfExists();
         if (channel == null || !channel.isOpen()) {
             return NULL_ADDRESS;
         }
@@ -150,7 +150,7 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
 
     @Override
     public void close() {
-        fileHandle.closeIfOpened();
+        fileHandle.closeIfOpen();
     }
 
     @Override

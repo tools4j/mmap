@@ -237,7 +237,7 @@ public enum Mappings {
         final long fileSize = length >= 0 ? offset + length : file.length();
         validateFixedMappingLength(offset, fileSize);
         final FileMapper fileMapper = new FixedSizeFileMapper(file, lockFile(file, openMode, fileSize), fileSize,
-                openMode.accessMode(), FileInitialiser.ZERO, lifecycleListener, errorListener);
+                openMode.accessMode(), true, FileInitialiser.ZERO, lifecycleListener, errorListener);
         return new FixedMappingImpl(fileMapper, offset, (int)(fileSize - offset), true);
     }
 

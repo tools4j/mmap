@@ -83,8 +83,8 @@ or written, and released when the process holding them ends, also by a crash:
 | | | exclusive | writer, reader | a try, released at once | tests: try fails ⇔ a writer is alive |
 | | | exclusive | admin | an operation changing the queue | no writer, and so no appender, is alive |
 | reader | `_read.lck` | exclusive | reader | its writer lock test | one test at a time: a test fails another's try |
-| header growth | `_head.lck` | exclusive | appender | creating, initialising or extending a header file | one at a time, for all header files of the queue |
-| payload growth | `_data_<id>.lck` | exclusive | appender | creating, initialising or extending a payload file of its appender ID | one at a time, for all payload files of the ID |
+| header growth | `_head.lck` | exclusive | appender, syncer | creating and initialising, or extending a header file; the syncer opening one | one at a time, for all header files of the queue |
+| payload growth | `_data_<id>.lck` | exclusive | appender, syncer | creating and initialising, or extending a payload file of its appender ID; the syncer opening one | one at a time, for all payload files of the ID |
 | journal growth | `_jrnl.lck` | exclusive | admin | extending the repair journal, during a repair | one at a time |
 
 The open, writer and reader lock files are created with the queue. The open lock also guards creating the queue.
@@ -96,10 +96,12 @@ writer is alive.
 Data files are never locked: on Linux and macOS, closing any descriptor of a file releases all locks of the process on
 it, so a lock on a data file would be lost whenever the process closed the file, also through code reading it. Each
 data file, or stream of rolling files, that grows has its own lock file instead, a growth lock named after it, e.g.
-`_head.lck` for the header files, held exclusively while a file of the stream is created, initialised or extended, and
-created when first needed. The meta file, which also holds the appender IDs in use, and the sync file need none: they
-are created at their full size under the open lock, and never grow. Lock files are kept when the queue is recreated or
-compacted, as other processes may hold or open locks on them.
+`_head.lck` for the header files, held exclusively while a file of the stream is created and initialised, as one step,
+or extended, and created when first needed. Code only syncing or probing an existing file, like the syncer, opens it
+under the same lock, so only once its creator initialised it, and never changes it; a file a crashed creator left
+short is extended by the next appender. The meta file, which also holds the appender IDs in use, and the sync file
+need none: they are created at their full size under the open lock, and never grow. Lock files are kept when the queue
+is recreated or compacted, as other processes may hold or open locks on them.
 
 ## Opening and closing a writer
 A writer is a queue instance opened for writing. It opens:
