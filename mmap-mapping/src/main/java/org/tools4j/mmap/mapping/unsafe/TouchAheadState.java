@@ -222,7 +222,7 @@ public final class TouchAheadState {
         return NULL_ADDRESS;
     }
 
-    /** The position, in the region of {@link #regionAddress()} or a later one */
+    /** The position, in the region of {@link #regionAddress()} or of one moved to since */
     long position() {
         return buffer.getLongOpaque(POSITION_OFFSET);
     }
