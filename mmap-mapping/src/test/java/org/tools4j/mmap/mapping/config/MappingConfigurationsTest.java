@@ -89,6 +89,7 @@ class MappingConfigurationsTest {
         System.clearProperty(MappingConfigurations.MAPPING_RUNTIME_CPUS_PROPERTY);
         System.clearProperty(MappingConfigurations.FILE_INITIALISER_PROPERTY);
         System.clearProperty(MappingConfigurations.ZERO_FILL_PROPERTY);
+        System.clearProperty(MappingConfigurations.TOUCH_AHEAD_LEAD_PROPERTY);
     }
 
     @Test
@@ -101,6 +102,19 @@ class MappingConfigurationsTest {
         }
         System.setProperty(MappingConfigurations.ZERO_FILL_PROPERTY, "ON");
         assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultZeroFillMethod);
+    }
+
+    @Test
+    void touchAheadLeadPropertyIsADurationDefaultingToOneMillisecond() {
+        assertEquals(1_000_000L, MappingConfigurations.defaultTouchAheadLeadNanos());
+        System.setProperty(MappingConfigurations.TOUCH_AHEAD_LEAD_PROPERTY, "500us");
+        assertEquals(500_000L, MappingConfigurations.defaultTouchAheadLeadNanos());
+        System.setProperty(MappingConfigurations.TOUCH_AHEAD_LEAD_PROPERTY, "0");
+        assertEquals(0L, MappingConfigurations.defaultTouchAheadLeadNanos());
+        System.setProperty(MappingConfigurations.TOUCH_AHEAD_LEAD_PROPERTY, "-1ms");
+        assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultTouchAheadLeadNanos);
+        System.setProperty(MappingConfigurations.TOUCH_AHEAD_LEAD_PROPERTY, "1000");
+        assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultTouchAheadLeadNanos);
     }
 
     @Test

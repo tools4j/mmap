@@ -173,8 +173,8 @@ system write-protects the synced pages, so writing to them faults again: touchin
 rest of the region again after each sync of a writable file on disk, while touching adaptively retouches the pages
 ahead anyway.
 
-Touching adaptively is tuned by system properties: `mmap.mapping.touchAheadLeadMicros` (the lead time, default
-1000), `mmap.mapping.touchAheadMax` (the max distance in bytes, default 1 MB) and `mmap.mapping.touchAheadChunk` (the
+Touching adaptively is tuned by system properties: `mmap.mapping.touchAheadLead` (the lead time, default
+`1ms`), `mmap.mapping.touchAheadMax` (the max distance in bytes, default 1 MB) and `mmap.mapping.touchAheadChunk` (the
 most touched at a time in bytes, default 32 KB, also for touching after a sync). The distance follows the position's
 average rate plus four times its mean deviation.
 
