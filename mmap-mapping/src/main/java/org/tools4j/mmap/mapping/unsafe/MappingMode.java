@@ -26,9 +26,8 @@ package org.tools4j.mmap.mapping.unsafe;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 
 /**
- * How a {@link FileMapper} or {@link RegionMapper} maps a region: whether it may create or extend a file to do so, and
- * whether it pre-touches the mapped pages. Read-only mappers map only what exists, creating and extending nothing,
- * and pre-touch only through {@code madvise}, see {@link org.tools4j.mmap.mapping.config.PreTouchMethod}.
+ * How a {@link FileMapper} or {@link RegionMapper} maps a region: whether it may create or extend a file to do so.
+ * Read-only mappers map only what exists, creating and extending nothing.
  */
 @Unsafe
 public enum MappingMode {
@@ -39,13 +38,5 @@ public enum MappingMode {
      */
     MAP_IF_EXISTS,
     /** Maps the region, creating or extending the file if necessary */
-    MAP_OR_CREATE,
-    /**
-     * Maps the region like {@link #MAP_OR_CREATE}, and then pre-touches its pages the first time a position is mapped,
-     * as the {@link org.tools4j.mmap.mapping.config.PreTouchMethod} selects: populates them through {@code madvise},
-     * writable or for reading as the mapping is, or touches every page of a writable mapping, so that the pages fault
-     * in and their file blocks are allocated; to be used only when mapping ahead on a thread other than the one using
-     * the region, as pre-touching on the using thread only bunches the page faults it would take anyway into one stall.
-     */
-    MAP_AND_TOUCH
+    MAP_OR_CREATE
 }

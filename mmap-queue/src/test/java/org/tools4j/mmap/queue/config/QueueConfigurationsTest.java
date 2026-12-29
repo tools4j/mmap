@@ -407,7 +407,7 @@ class QueueConfigurationsTest {
             setProperty(strategyProperty, strategy.name());
             assertStrategy(strategy, getter.get());
         }
-        setProperty(strategyProperty, "AsyncMapAhead");
+        setProperty(strategyProperty, "AsyncMapping");
         assertThrows(IllegalArgumentException.class, getter::get);
     }
 
@@ -421,7 +421,7 @@ class QueueConfigurationsTest {
                                                            final String regionsToMapAheadProperty) {
         setProperty(cacheSizeProperty, 64);
         setProperty(regionsToMapAheadProperty, 7);
-        setProperty(strategyProperty, MappingStrategy.AsyncMapAheadStrategy.name());
+        setProperty(strategyProperty, MappingStrategy.AsyncMappingStrategy.name());
         final MappingStrategyConfig async = getter.get();
         assertEquals(64, async.cacheSize());
         assertEquals(7, async.asyncMapping().orElseThrow().regionsToMapAhead());
@@ -459,8 +459,8 @@ class QueueConfigurationsTest {
         assertSame(MappingStrategyConfig.getDefaultSync(), MappingStrategy.SyncMappingStrategy.mappingStrategyConfig());
         assertSame(MappingStrategyConfig.getDefaultSyncWithAsyncUnmapping(),
                 MappingStrategy.SyncMappingStrategyWithAsyncUnmapping.mappingStrategyConfig());
-        assertSame(MappingStrategyConfig.getDefaultAsyncMapAhead(),
-                MappingStrategy.AsyncMapAheadStrategy.mappingStrategyConfig());
+        assertSame(MappingStrategyConfig.getDefaultAsync(),
+                MappingStrategy.AsyncMappingStrategy.mappingStrategyConfig());
     }
 
     @Test

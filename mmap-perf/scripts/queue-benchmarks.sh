@@ -32,7 +32,7 @@ Runs a matrix of mmap-perf queue benchmarks, one run per set, profile, prefill m
 results as Markdown tables. A full run with the defaults takes several minutes.
 
 Sets:
-  A  latency with the default mapping strategy (async map-ahead)
+  A  latency with the default mapping strategy (async mapping)
   B  latency with SyncMappingStrategy, where the sender extends (and prefills) files itself
   C  throughput at max rate
 

@@ -29,7 +29,6 @@ import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
-import org.tools4j.mmap.mapping.config.PreTouchMethod;
 import org.tools4j.mmap.mapping.config.TouchAheadMode;
 
 import java.io.File;
@@ -40,61 +39,72 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 
 /**
- * Touches the pages ahead of the requester's position on the runtime thread, in the requester's own mapping of its
- * current region, not beyond the mapping: populating them through {@code madvise} as the {@link PreTouchMethod} and
- * platform allow, else touching them. Adaptively, from the page after the position's again after a new region or a
- * move back, and from the position's page after a sync of the file, which write-protects pages, up to the
- * {@linkplain TouchDistance distance} beyond the position's page, following the requester's rate. For whole regions,
- * which are touched as they are mapped ahead, only after a sync, from the position's page to the end of the mapping.
- * At most a chunk per round if limited, so that no single call keeps the requester's pages busy for long.
+ * Touches the pages of a requester's mapping ahead of its use on the runtime thread, through a {@link PageToucher}:
+ * each region {@linkplain #mappedCallback() mapped ahead}, its head adaptively, else whole once, tracked by a forward
+ * high-water mark; then, in the requester's own mapping of its current region, not beyond the mapping, adaptively from
+ * the page after the position's again after a new region or a move back, and from the position's page after a sync of
+ * the file, which write-protects pages, up to the {@linkplain TouchDistance distance} beyond the position's page,
+ * following the requester's rate; for whole regions only after a sync of a writable file on disk, from the position's
+ * page to the end of the mapping. At most a chunk per round if limited, so that no single call keeps the requester's
+ * pages busy for long.
  * <p>
  * The region is {@linkplain TouchAheadState#hold(long) held} while touched, so that the requester leaving it
  * meanwhile unmaps it only once released. State and statistics are plain, runtime thread only, read for describing
  * after the runner stopped.
  */
-final class AheadToucher {
-    final TouchAheadState state = new TouchAheadState();
+final class AheadToucher implements Describable {
+    /** The requester's region and position, null if only whole regions are touched as they are mapped ahead */
+    final TouchAheadState state;
     private final TouchAheadSettings settings;
     private final TouchDistance distance;
     private final TouchWindow window;
     private final int regionMask;
-    private final boolean writable;
-    private final Describable source;
-    private final File file;
-    private final ErrorListener errorListener;
-    /** Whether pages are populated through {@code madvise}, until it cannot be used */
-    private boolean populates;
+    private final int mappingSize;
+    private final PageToucher pageToucher;
+    private final AheadMapper.MappedCallback mappedCallback = this::onMapped;
+    /** The end of the regions touched whole, a forward high-water mark, so that each is touched once */
+    private long touchedEnd;
 
+    /**
+     * Constructor.
+     *
+     * @param settings           the settings
+     * @param clock              the clock the requester's rate is measured with
+     * @param regionMetrics      the region metrics of the mapping
+     * @param retouchesAfterSync for whole regions: whether the rest of the requester's region is touched again after
+     *                           a sync of the file, as for writable files on disk; ignored when touching adaptively
+     * @param pageToucher        touches the pages
+     */
     AheadToucher(final TouchAheadSettings settings, final NanoClock clock, final RegionMetrics regionMetrics,
-                 final boolean writable, final Describable source, final File file,
-                 final ErrorListener errorListener) {
+                 final boolean retouchesAfterSync, final PageToucher pageToucher) {
+        this.state = settings.adaptive() || retouchesAfterSync ? new TouchAheadState() : null;
         this.settings = requireNonNull(settings);
         this.distance = new TouchDistance(settings, clock, regionMetrics.mappingSize());
         this.window = new TouchWindow(settings, regionMetrics.mappingSize());
         this.regionMask = regionMetrics.regionSize() - 1;
-        this.writable = writable;
-        this.source = requireNonNull(source);
-        this.file = requireNonNull(file);
-        this.errorListener = requireNonNull(errorListener);
-        this.populates = settings.preTouchMethod() != PreTouchMethod.TOUCH;
+        this.mappingSize = regionMetrics.mappingSize();
+        this.pageToucher = requireNonNull(pageToucher);
     }
 
     /**
-     * Returns a toucher for the resolved mode with the settings of the system properties: adaptive, or for whole
-     * regions of a writable mapping on disk, retouching after a sync, else null
+     * Returns a toucher for the resolved mode with the settings of the system properties, retouching whole regions
+     * after a sync for a writable mapping on disk, or null if touching ahead is off
      *
-     * @param source the source of warnings
+     * @param writable      whether the mapping is writable
+     * @param file          the mapped file
+     * @param source        the source of warnings
+     * @param errorListener the listener warned when pages are touched instead of populated
      */
     static AheadToucher create(final TouchAheadMode touchAheadMode, final RegionMetrics regionMetrics,
-                               final boolean writable, final Describable source, final File file,
+                               final boolean writable, final File file, final Describable source,
                                final ErrorListener errorListener) {
-        final boolean adaptive = touchAheadMode == TouchAheadMode.ADAPTIVE;
-        if (!adaptive && !(touchAheadMode == TouchAheadMode.REGION && writable &&
-                !FileStores.isInMemory(FileStores.type(file)))) {
+        if (touchAheadMode == TouchAheadMode.OFF) {
             return null;
         }
-        return new AheadToucher(new TouchAheadSettings(adaptive), NanoClock.SYSTEM, regionMetrics, writable, source,
-                file, errorListener);
+        final boolean adaptive = touchAheadMode == TouchAheadMode.ADAPTIVE;
+        final boolean retouchesAfterSync = !adaptive && writable && !FileStores.isInMemory(FileStores.type(file));
+        return new AheadToucher(new TouchAheadSettings(adaptive), NanoClock.SYSTEM, regionMetrics, retouchesAfterSync,
+                new PageToucher(MappingConfigurations.defaultPreTouchMethod(), writable, source, file, errorListener));
     }
 
     /** The distance rounded up to whole pages, at most the mapping size */
@@ -102,15 +112,35 @@ final class AheadToucher {
         return (int) Math.min((distance + PAGE_SIZE - 1) & -PAGE_SIZE, mappingSize);
     }
 
-    /** Touches the head of a region mapped ahead, which no requester uses yet */
-    void touchHead(final long address) {
-        if (distance.bytes() > 0) {
-            touchPages(address, distance.bytes());
+    /** Touches each region mapped ahead before the requester uses it: its head adaptively, else whole once */
+    AheadMapper.MappedCallback mappedCallback() {
+        return mappedCallback;
+    }
+
+    private void onMapped(final long position, final long address) {
+        if (settings.adaptive()) {
+            if (distance.bytes() > 0) {
+                pageToucher.touch(address, distance.bytes());
+            }
+            return;
+        }
+        final long end = position + mappingSize;
+        if (end > touchedEnd) {
+            touchedEnd = end;
+            pageToucher.touch(address, mappingSize);
         }
     }
 
-    /** Returns 1 if pages were touched, else 0, re-touching after a sync counted by the file mapper */
+    /**
+     * Touches ahead of the requester's position, or after a sync of the file counted by the file mapper, unless
+     * touching whole regions only as they are mapped ahead.
+     *
+     * @return 1 if pages were touched, else 0
+     */
     int touch(final FileMapper fileMapper) {
+        if (state == null) {
+            return 0;
+        }
         final long address = state.regionAddress();
         if (address == NULL_ADDRESS) {
             return 0;
@@ -128,7 +158,7 @@ final class AheadToucher {
             return 0;
         }
         try {
-            touchPages(window.start(), window.end() - window.start());
+            pageToucher.touch(window.start(), window.end() - window.start());
         } finally {
             state.release();
         }
@@ -136,32 +166,27 @@ final class AheadToucher {
         return 1;
     }
 
-    /** Populates the pages, or touches them once {@code madvise} cannot be used */
-    private void touchPages(final long address, final long length) {
-        if (populates && PreToucher.populatedOrFailed(address, length, writable, settings.preTouchMethod(), source,
-                file, errorListener)) {
-            return;
-        }
-        populates = false;
-        PreToucher.touch(address, length, writable);
-    }
-
-    StringBuilder describeTo(final StringBuilder sb) {
+    @Override
+    public StringBuilder describeTo(final StringBuilder sb) {
         if (!settings.adaptive()) {
-            return window.describeTo(sb.append("(retouchAfterSync|")).append(')');
+            return state == null ? sb.append("(once)") :
+                    window.describeTo(sb.append("(retouchAfterSync|")).append(')');
         }
         return window.describeTo(distance.describeTo(sb.append('(')).append('|')).append(')');
     }
 
-    record TouchAheadSettings(PreTouchMethod preTouchMethod,
-                              boolean adaptive,
+    @Override
+    public String toString() {
+        return Describable.describe(this);
+    }
+
+    record TouchAheadSettings(boolean adaptive,
                               int minDistance,
                               int maxDistance,
                               long leadNanos,
                               int chunk) {
         TouchAheadSettings(final boolean adaptive) {
-            this(MappingConfigurations.defaultPreTouchMethod(),
-                    adaptive,
+            this(adaptive,
                     MappingConfigurations.defaultTouchAheadMin(),
                     MappingConfigurations.defaultTouchAheadMax(),
                     MappingConfigurations.defaultTouchAheadLeadNanos(),
@@ -173,7 +198,7 @@ final class AheadToucher {
      * The pages to touch next in a region's mapping, from the position's page or the page after it up to the distance
      * beyond the position's page, without those touched already, at most a chunk. Plain state, one thread only.
      */
-    static final class TouchWindow {
+    static final class TouchWindow implements Describable {
         private final boolean adaptive;
         private final int mappingSize;
         /** The most bytes touched per round, 0 for no limit */
@@ -235,8 +260,14 @@ final class AheadToucher {
             touchedEnd = end;
         }
 
-        StringBuilder describeTo(final StringBuilder sb) {
+        @Override
+        public StringBuilder describeTo(final StringBuilder sb) {
             return sb.append("chunk=").append(chunk);
+        }
+
+        @Override
+        public String toString() {
+            return Describable.describe(this);
         }
     }
 
@@ -245,7 +276,7 @@ final class AheadToucher {
      * whole pages between the min and max distance, fixed at the min distance unless adapted, the mapping size for
      * whole regions. Plain state, one thread only.
      */
-    static final class TouchDistance {
+    static final class TouchDistance implements Describable {
         private final ProgressRate rate;
         private final int min;
         private final int max;
@@ -283,12 +314,18 @@ final class AheadToucher {
             adaptations++;
         }
 
-        StringBuilder describeTo(final StringBuilder sb) {
+        @Override
+        public StringBuilder describeTo(final StringBuilder sb) {
             return sb.append("leadNanos=").append(leadNanos)
                     .append("|min=").append(min)
                     .append("|max=").append(max)
                     .append("|maxUsed=").append(maxUsed)
                     .append("|avgUsed=").append(adaptations == 0 ? bytes : sum / adaptations);
+        }
+
+        @Override
+        public String toString() {
+            return Describable.describe(this);
         }
     }
 

@@ -33,7 +33,7 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 
 /**
- * The region a mapping is on, shared with the toucher of its run-ahead mapper: the mapping publishes the region's
+ * The region a mapping is on, shared with the toucher of its async region mapper: the mapping publishes the region's
  * address and its position in it, once per page, and the toucher holds the region on the mapping-ahead thread while
  * touching ahead of the position. A region the mapping leaves while held stays mapped until the toucher released it,
  * and is unmapped by the mapping at a later region change, or on close, which waits for the release. One mapping

@@ -84,7 +84,7 @@ class QueueTest {
 
     @Test
     void appendAndPoll_Async() {
-        appendAndPoll(QueueConfig.configure().mappingStrategy(MappingStrategy.AsyncMapAheadStrategy));
+        appendAndPoll(QueueConfig.configure().mappingStrategy(MappingStrategy.AsyncMappingStrategy));
     }
 
     @Test
@@ -94,7 +94,7 @@ class QueueTest {
 
     @Test
     void appendAndRead_Async() {
-        appendAndRead(QueueConfig.configure().mappingStrategy(MappingStrategy.AsyncMapAheadStrategy));
+        appendAndRead(QueueConfig.configure().mappingStrategy(MappingStrategy.AsyncMappingStrategy));
     }
 
     @Test
@@ -104,7 +104,7 @@ class QueueTest {
 
     @Test
     void appendAndIterate_Async() {
-        appendAndIterate(QueueConfig.configure().mappingStrategy(MappingStrategy.AsyncMapAheadStrategy));
+        appendAndIterate(QueueConfig.configure().mappingStrategy(MappingStrategy.AsyncMappingStrategy));
     }
 
     private void appendAndPoll(final QueueConfig config) {

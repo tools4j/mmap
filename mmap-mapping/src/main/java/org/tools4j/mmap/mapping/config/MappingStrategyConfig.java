@@ -27,7 +27,7 @@ import org.tools4j.mmap.mapping.api.DynamicMapping;
 
 import java.util.Optional;
 
-import static org.tools4j.mmap.mapping.impl.MappingStrategyConfigDefaults.MAPPING_STRATEGY_CONFIG_ASYNC_MAP_AHEAD_DEFAULTS;
+import static org.tools4j.mmap.mapping.impl.MappingStrategyConfigDefaults.MAPPING_STRATEGY_CONFIG_ASYNC_DEFAULTS;
 import static org.tools4j.mmap.mapping.impl.MappingStrategyConfigDefaults.MAPPING_STRATEGY_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.mapping.impl.MappingStrategyConfigDefaults.MAPPING_STRATEGY_CONFIG_SYNC_DEFAULTS;
 import static org.tools4j.mmap.mapping.impl.MappingStrategyConfigDefaults.MAPPING_STRATEGY_CONFIG_SYNC_WITH_ASYNC_UNMAPPING_DEFAULTS;
@@ -149,13 +149,13 @@ public interface MappingStrategyConfig {
     }
 
     /**
-     * Returns the system default config for the asynchronous map-ahead strategy, with both async mapping and async
-     * unmapping.
+     * Returns the system default config for the asynchronous mapping strategy, with both async mapping (regions mapped
+     * ahead on sequential access) and async unmapping.
      *
-     * @return the default mapping strategy config for asynchronous ahead mapping
-     * @see org.tools4j.mmap.mapping.impl.MappingStrategyConfigDefaults#MAPPING_STRATEGY_CONFIG_ASYNC_MAP_AHEAD_DEFAULTS
+     * @return the default mapping strategy config for asynchronous mapping
+     * @see org.tools4j.mmap.mapping.impl.MappingStrategyConfigDefaults#MAPPING_STRATEGY_CONFIG_ASYNC_DEFAULTS
      */
-    static MappingStrategyConfig getDefaultAsyncMapAhead() {
-        return MAPPING_STRATEGY_CONFIG_ASYNC_MAP_AHEAD_DEFAULTS;
+    static MappingStrategyConfig getDefaultAsync() {
+        return MAPPING_STRATEGY_CONFIG_ASYNC_DEFAULTS;
     }
 }

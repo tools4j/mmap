@@ -304,7 +304,7 @@ public record PerfOptions(QueueType queue,
                             "supported for --queue mmap");
         }
         check(mapAhead == 0 || strategy == null || strategy.mappingStrategyConfig().asyncMapping().isPresent(),
-                "--map-ahead requires a strategy with async mapping, e.g. " + MappingStrategy.AsyncMapAheadStrategy);
+                "--map-ahead requires a strategy with async mapping, e.g. " + MappingStrategy.AsyncMappingStrategy);
         check(syncInterval <= 0 || sync != SyncMode.OFF, "--sync-interval requires a sync mode other than off");
         check(syncRequest == 0 || sync != SyncMode.OFF, "--sync-request requires a sync mode other than off");
         check(!durableOnly || sync != SyncMode.OFF, "--durable-only requires a sync mode other than off");

@@ -212,9 +212,9 @@ class ReaderConfiguratorTest {
         assertSame(MappingStrategyConfig.getDefaultSync(), config.headerMappingStrategy());
         assertSame(MappingStrategyConfig.getDefaultSync(), config.payloadMappingStrategy());
 
-        config.headerMappingStrategy(MappingStrategy.AsyncMapAheadStrategy)
+        config.headerMappingStrategy(MappingStrategy.AsyncMappingStrategy)
                 .payloadMappingStrategy(MappingStrategy.SyncMappingStrategyWithAsyncUnmapping);
-        assertSame(MappingStrategyConfig.getDefaultAsyncMapAhead(), config.headerMappingStrategy());
+        assertSame(MappingStrategyConfig.getDefaultAsync(), config.headerMappingStrategy());
         assertSame(MappingStrategyConfig.getDefaultSyncWithAsyncUnmapping(), config.payloadMappingStrategy());
     }
 

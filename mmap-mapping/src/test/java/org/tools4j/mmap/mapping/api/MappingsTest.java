@@ -117,22 +117,22 @@ class MappingsTest {
     }
 
     /**
-     * Rolling files with async map-ahead (the async mapping thread maps via its own per-thread file mapper of the concurrent rolling
+     * Rolling files with async mapping (the async mapping thread maps via its own per-thread file mapper of the concurrent rolling
      * file mapper) or with async unmapping only (single-threaded rolling file mapper, unmapped from another thread),
      * writing more files than can be open at a time.
      */
-    @ParameterizedTest(name = "asyncMapAhead={0}")
+    @ParameterizedTest(name = "asyncMapping={0}")
     @ValueSource(booleans = {true, false})
-    void dynamicMappingWithRollingFilesAndAsyncStrategy(final boolean asyncMapAhead) {
+    void dynamicMappingWithRollingFilesAndAsyncStrategy(final boolean asyncMapping) {
         final int files = 6;
         final int regionsPerFile = 2;
         final MappingConfig config = MappingConfig.configure()
                 .rollFiles(true)
                 .maxFileSize((long) regionsPerFile * REGION_SIZE)
-                .maxOpenFiles(asyncMapAhead ? 2 : 1)
-                .filesToCreateAhead(asyncMapAhead ? 1 : 0)
-                .mappingStrategy(asyncMapAhead
-                        ? MappingStrategyConfig.getDefaultAsyncMapAhead()
+                .maxOpenFiles(asyncMapping ? 2 : 1)
+                .filesToCreateAhead(asyncMapping ? 1 : 0)
+                .mappingStrategy(asyncMapping
+                        ? MappingStrategyConfig.getDefaultAsync()
                         : MappingStrategyConfig.getDefaultSyncWithAsyncUnmapping());
         final File file = tempDir.resolve("rolling.map").toFile();
         try (final DynamicMutableMapping mapping = Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE,
@@ -198,7 +198,7 @@ class MappingsTest {
         return Stream.of(
                 Arguments.of("sync", MappingStrategyConfig.getDefaultSync()),
                 Arguments.of("syncWithAsyncUnmapping", MappingStrategyConfig.getDefaultSyncWithAsyncUnmapping()),
-                Arguments.of("asyncMapAhead", MappingStrategyConfig.getDefaultAsyncMapAhead()));
+                Arguments.of("asyncMapping", MappingStrategyConfig.getDefaultAsync()));
     }
 
     @Test
@@ -326,15 +326,15 @@ class MappingsTest {
      * The overlap of the last region of every rolling file is the tail of that file, not continued in the next file,
      * with the single-threaded and the concurrent rolling file mapper.
      */
-    @ParameterizedTest(name = "asyncMapAhead={0}")
+    @ParameterizedTest(name = "asyncMapping={0}")
     @ValueSource(booleans = {true, false})
-    void overlapOfLastRegionIsTailOfRollingFile(final boolean asyncMapAhead) {
+    void overlapOfLastRegionIsTailOfRollingFile(final boolean asyncMapping) {
         final MappingConfig config = MappingConfig.configure()
                 .rollFiles(true)
                 .maxFileSize(2L * REGION_SIZE)
                 .maxOpenFiles(2)
-                .mappingStrategy(asyncMapAhead
-                        ? MappingStrategyConfig.getDefaultAsyncMapAhead()
+                .mappingStrategy(asyncMapping
+                        ? MappingStrategyConfig.getDefaultAsync()
                         : MappingStrategyConfig.getDefaultSync());
         final File file = tempDir.resolve("rolling-overlap.map").toFile();
         try (final DynamicMutableMapping mapping = Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE,

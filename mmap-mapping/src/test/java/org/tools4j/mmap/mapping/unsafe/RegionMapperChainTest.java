@@ -110,7 +110,7 @@ class RegionMapperChainTest {
                                              final int lruCacheSize,
                                              final boolean deferUnmapping) {
         if (asyncMapping) {
-            return "AsyncRunAheadRegionMapper:";
+            return "AsyncRegionMapper:";
         }
         if (lruCacheSize > 0) {
             return cacheSize > 1 ? "RingCacheRegionMapper:" : "LruCacheRegionMapper:";

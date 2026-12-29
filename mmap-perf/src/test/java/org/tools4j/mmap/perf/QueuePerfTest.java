@@ -54,7 +54,7 @@ public class QueuePerfTest {
     @ValueSource(strings = {
             "--queue mmap --senders 2 --receivers 2",
             "--queue mmap --strategy SyncMappingStrategy --region-size 64k --reader iterator",
-            "--queue mmap --strategy AsyncMapAheadStrategy --rate 0 --reader iterator",
+            "--queue mmap --strategy AsyncMappingStrategy --rate 0 --reader iterator",
             "--queue mmap --senders 3 --receivers 2 --reader iterator",
             "--queue mmap --map-ahead 5 --mapping-idler busy_spin --region-size 64k",
             "--queue mmap --prefill both --region-size 64k",

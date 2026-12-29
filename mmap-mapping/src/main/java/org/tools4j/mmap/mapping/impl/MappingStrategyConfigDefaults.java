@@ -46,7 +46,7 @@ public enum MappingStrategyConfigDefaults implements MappingStrategyConfig {
     MAPPING_STRATEGY_CONFIG_DEFAULTS(defaultAsyncMapping(), defaultAsyncUnmapping()),
     MAPPING_STRATEGY_CONFIG_SYNC_DEFAULTS(false, false),
     MAPPING_STRATEGY_CONFIG_SYNC_WITH_ASYNC_UNMAPPING_DEFAULTS(false, true),
-    MAPPING_STRATEGY_CONFIG_ASYNC_MAP_AHEAD_DEFAULTS(true, true);
+    MAPPING_STRATEGY_CONFIG_ASYNC_DEFAULTS(true, true);
 
     private final Optional<AsyncMappingConfig> asyncMapping;
     private final Optional<AsyncUnmappingConfig> asyncUnmapping;

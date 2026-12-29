@@ -49,14 +49,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 
 /**
- * Unit test for {@link PreToucher}.
+ * Unit test for {@link PageToucher}.
  */
-class PreToucherTest {
+class PageToucherTest {
 
     private static final int PAGES = 4;
     private static final int LENGTH = PAGES * PAGE_SIZE;
     private static final long MAX_WAIT_MILLIS = 10_000;
-    private static final Describable OWNER = sb -> sb.append("PreToucherTest");
+    private static final Describable OWNER = sb -> sb.append("PageToucherTest");
     private static final File FILE = new File("pre-touched.map");
 
     @TempDir
@@ -66,19 +66,19 @@ class PreToucherTest {
     private final long address = buffer.address();
 
     @Test
-    void preTouchLeavesDataUnchanged() {
+    void touchLeavesDataUnchanged() {
         for (int offset = 0; offset < LENGTH; offset += Long.BYTES) {
             //every other page has data, including the first word that is touched
             buffer.putLong(offset, (offset / PAGE_SIZE) % 2 == 0 ? offset + 1 : 0);
         }
-        touchingPreToucher().preTouch(0, LENGTH, address);
+        touchingPageToucher().touch(address, LENGTH);
         for (int offset = 0; offset < LENGTH; offset += Long.BYTES) {
             assertEquals((offset / PAGE_SIZE) % 2 == 0 ? offset + 1 : 0, buffer.getLong(offset), "offset=" + offset);
         }
     }
 
     @Test
-    void preTouchLosesNoValueWrittenConcurrently() throws InterruptedException {
+    void touchLosesNoValueWrittenConcurrently() throws InterruptedException {
         final int writes = 100_000;
         final AtomicReference<Throwable> error = new AtomicReference<>();
         final Thread writer = new Thread(() -> {
@@ -92,11 +92,10 @@ class PreToucherTest {
                 error.set(t);
             }
         }, "writer");
-        final PreToucher preToucher = touchingPreToucher();
+        final PageToucher pageToucher = touchingPageToucher();
         writer.start();
         while (writer.isAlive()) {
-            preToucher.reset();
-            preToucher.preTouch(0, LENGTH, address);
+            pageToucher.touch(address, LENGTH);
         }
         writer.join(MAX_WAIT_MILLIS);
         assertFalse(writer.isAlive(), "writer still running");
@@ -108,7 +107,7 @@ class PreToucherTest {
 
     @ParameterizedTest(name = "preTouch={0}")
     @EnumSource(PreTouchMethod.class)
-    void preTouchOfFileMappingsLeavesDataUnchanged(final PreTouchMethod preTouchMethod) throws IOException {
+    void touchOfFileMappingsLeavesDataUnchanged(final PreTouchMethod preTouchMethod) throws IOException {
         final File fileName = tempDir.resolve(preTouchMethod + ".map").toFile();
         try (final RandomAccessFile file = new RandomAccessFile(fileName, "rw")) {
             file.setLength(LENGTH);
@@ -120,9 +119,9 @@ class PreToucherTest {
                 for (int offset = 0; offset < LENGTH; offset += PAGE_SIZE) {
                     mapping.putLong(offset, offset + 1);
                 }
-                new PreToucher(OWNER, FILE, true, preTouchMethod, ErrorListener.NO_OP).preTouch(0, LENGTH, writable);
-                //touching a read-only mapping would crash the JVM
-                new PreToucher(OWNER, FILE, false, preTouchMethod, ErrorListener.NO_OP).preTouch(0, LENGTH, readOnly);
+                new PageToucher(preTouchMethod, true, OWNER, FILE, ErrorListener.NO_OP).touch(writable, LENGTH);
+                //touching a read-only mapping by writing would crash the JVM
+                new PageToucher(preTouchMethod, false, OWNER, FILE, ErrorListener.NO_OP).touch(readOnly, LENGTH);
                 mapping.wrap(readOnly, LENGTH);
                 for (int offset = 0; offset < LENGTH; offset += PAGE_SIZE) {
                     assertEquals(offset + 1, mapping.getLong(offset), "offset=" + offset);
@@ -137,15 +136,15 @@ class PreToucherTest {
     @Test
     void preTouchMethodsWarnAboutNotUsingMadviseAsDocumented() {
         for (final PageAdviceResult population : PageAdviceResult.values()) {
-            assertFalse(PreToucher.warns(PreTouchMethod.TOUCH, population), "TOUCH, " + population);
+            assertFalse(PageToucher.warns(PreTouchMethod.TOUCH, population), "TOUCH, " + population);
             assertEquals(population == PageAdviceResult.NATIVE_ACCESS_DISABLED,
-                    PreToucher.warns(PreTouchMethod.AUTO, population), "AUTO, " + population);
-            assertEquals(population.unsupported(), PreToucher.warns(PreTouchMethod.MADVISE, population),
+                    PageToucher.warns(PreTouchMethod.AUTO, population), "AUTO, " + population);
+            assertEquals(population.unsupported(), PageToucher.warns(PreTouchMethod.MADVISE, population),
                     "MADVISE, " + population);
         }
     }
 
-    private static PreToucher touchingPreToucher() {
-        return new PreToucher(OWNER, FILE, true, PreTouchMethod.TOUCH, ErrorListener.NO_OP);
+    private static PageToucher touchingPageToucher() {
+        return new PageToucher(PreTouchMethod.TOUCH, true, OWNER, FILE, ErrorListener.NO_OP);
     }
 }

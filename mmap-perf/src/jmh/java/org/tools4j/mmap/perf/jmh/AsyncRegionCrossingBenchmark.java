@@ -59,7 +59,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /**
- * The cost of a dynamic mapping moving to the next region while the run-ahead region mapper maps the regions ahead on
+ * The cost of a dynamic mapping moving to the next region while the async region mapper maps the regions ahead on
  * its own thread, as the queue's appenders and pollers do, with some work between crossings so that the mapping
  * thread keeps up; {@code work} alone is the baseline to subtract. The mapper's statistics are printed at the end of
  * each trial: crossings served by a region mapped ahead (async), mapped by the moving thread (sync), and requests
@@ -71,7 +71,7 @@ import java.util.stream.Stream;
 @Warmup(iterations = 5, time = 1)
 @Measurement(iterations = 5, time = 2)
 @Fork(value = 2, jvmArgsAppend = "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED")
-public class RunAheadCrossingBenchmark {
+public class AsyncRegionCrossingBenchmark {
     private static final int REGION_SIZE = 64 * 1024;
     private static final int REGIONS = 1024;//64 MB, crossed in turn
     private static final RegionMetrics REGION_METRICS = new RegionMetricsImpl(REGION_SIZE, 0);
@@ -90,8 +90,8 @@ public class RunAheadCrossingBenchmark {
 
     @Setup(Level.Trial)
     public void setup() throws IOException {
-        directory = Files.createTempDirectory("run-ahead-crossing");
-        final File file = directory.resolve("run-ahead.map").toFile();
+        directory = Files.createTempDirectory("async-region-crossing");
+        final File file = directory.resolve("async-region.map").toFile();
         final MappingConfig config = MappingConfig.configure()
                 .regionSize(REGION_SIZE)
                 .overlapSize(REGION_METRICS.overlapSize())
@@ -99,7 +99,7 @@ public class RunAheadCrossingBenchmark {
                 .expandFile(false)
                 .rollFiles(false)
                 .toImmutableConfig();
-        regionMapper = RegionMappers.createAsyncRunAheadRegionMapper(
+        regionMapper = RegionMappers.createAsyncRegionMapper(
                 FileMappers.create(file, AccessMode.READ_WRITE, config), REGION_METRICS, CACHE_SIZE, 0, true,
                 AsyncRuntimeInstances.newMappingRuntime(Idler.busySpin(), true), REGIONS_TO_MAP_AHEAD, 0,
                 AsyncRuntimeInstances.newUnmappingRuntime(Idler.busySpin(), true), UNMAP_CACHE_SIZE,

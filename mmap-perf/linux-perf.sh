@@ -21,8 +21,8 @@ HUGETLBFS_DIR="${HUGETLBFS_DIR:-/mnt/mmap-huge}"
 PIN_SET="${PIN+set}"
 PIN="${PIN-2-}"
 SETUP_HINT="run sudo mmap-perf/linux-perf-setup.sh setup"
-#logs the run-ahead mappers' statistics when closed, with the touch-ahead distances
-TOUCH_LOG="-Dorg.slf4j.simpleLogger.log.org.tools4j.mmap.mapping.unsafe.AsyncRunAheadRegionMapper=debug"
+#logs the async region mappers' statistics when closed, with the touch-ahead distances
+TOUCH_LOG="-Dorg.slf4j.simpleLogger.log.org.tools4j.mmap.mapping.unsafe.AsyncRegionMapper=debug"
 
 usage() {
     cat <<EOF
@@ -662,7 +662,8 @@ fault_table() {
     if [[ "$header" == 1 ]]; then echo '```'; fi
 }
 
-# the touch-ahead distances of the run-ahead mappers closed, per run, scenario and mapping: max of maxUsed, mean avgUsed
+# the touch-ahead distances of the async region mappers closed, per run, scenario and mapping: max of maxUsed,
+# mean avgUsed
 distance_table() {
     local out=$1 items=$2 item header=0
     for item in $items; do
@@ -670,7 +671,7 @@ distance_table() {
         grep -h -l "touchAhead=ADAPTIVE(" "$out/$item"/results/*-run*.txt > /dev/null 2>&1 || continue
         if [[ "$header" == 0 ]]; then
             printf '\n## Touch-ahead distances\n\n'
-            printf 'Distances in KB the run-ahead mappers touched ahead at, over all runs: the largest used, and'
+            printf 'Distances in KB the async region mappers touched ahead at, over all runs: the largest used, and'
             printf ' the mean of their averages.\n\n```\n'
             printf '%-14s %-14s %-24s %8s %8s\n' run scenario mapping max avg
             header=1
@@ -681,7 +682,7 @@ distance_table() {
             scenario="$(basename "$file" .txt)"
             scenario="${scenario#*-}"
             scenario="${scenario%-run*}"
-            grep -o 'Closed AsyncRunAheadRegionMapper.*' "$file" | grep 'touchAhead=ADAPTIVE(' | awk -v s="$scenario" '{
+            grep -o 'Closed AsyncRegionMapper.*' "$file" | grep 'touchAhead=ADAPTIVE(' | awk -v s="$scenario" '{
                 kind = $0 ~ /_head[_.]/ ? "header" : "payload"
                 mode = $0 ~ /accessMode=READ_ONLY/ ? "read" : "write"
                 match($0, /maxUsed=[0-9]+/); max = substr($0, RSTART + 8, RLENGTH - 8)
