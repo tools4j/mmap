@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-distance touch-thread sync-rounds sync-rounds-2 stalls
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-shm touch-distance touch-thread sync-rounds sync-rounds-2 stalls
     jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
@@ -57,6 +57,8 @@ Topics:
                  touching (as without madvise), and nothing, both modes syncing every 1 ms, and of length-10000 at
                  100k msg/s instead on /dev/shm touching whole regions (the default there) through madvise and by
                  touching, and adaptively, with the distances chosen (10 runs of 8 min)
+  touch-shm      the runs on /dev/shm of touch-ahead touching whole regions and adaptively, the latter also by
+                 touching instead of madvise (3 runs of 8 min)
   touch-distance the runs on disk of touch-ahead touching ahead adaptively, with a max distance of 256 KB and 512 KB
                  instead of 1 MB, a lead time of 2 ms instead of 1 ms, and syncing every 1 ms with 256 KB, compared
                  with the default (6 runs of 8 min)
@@ -114,6 +116,7 @@ runs_of() {
             checksums) echo long-checksum range-checksum ;;
             touch-ahead) echo ta-adaptive ta-region ta-region-touch ta-adaptive-touch ta-off \
                 ta-adaptive-sync ta-region-sync ta-region-shm ta-region-touch-shm ta-adaptive-shm ;;
+            touch-shm) echo ta-region-shm ta-adaptive-shm ta-adaptive-touch-shm ;;
             touch-distance) echo ta-adaptive ta-max-256k ta-max-512k ta-lead-2ms ta-adaptive-sync \
                 ta-sync-max-256k ;;
             touch-thread) echo ta-adaptive ta-adaptive-spin ta-adaptive-pin ta-adaptive-sync ta-sync-spin \
@@ -192,6 +195,8 @@ baseline() {
         ta-region-touch-shm) echo "shm|$touch $TOUCH_LOG||/dev/shm, touching whole regions by touching, $(
             )not madvise|$shm" ;;
         ta-adaptive-shm) echo "shm|$mode=ADAPTIVE $TOUCH_LOG||/dev/shm, touching ahead adaptively|$shm" ;;
+        ta-adaptive-touch-shm) echo "shm|$mode=ADAPTIVE $touch $TOUCH_LOG||/dev/shm, touching ahead adaptively $(
+            )by touching|$shm" ;;
         disk) echo "disk|||local disk" ;;
         disk-touch) echo "disk|-Dmmap.mapping.preTouch=TOUCH||local disk, pre-touching by touching, not madvise" ;;
         shm) echo "shm|||/dev/shm as mounted" ;;
@@ -871,6 +876,8 @@ COMPARISONS=(
     "ta-sync-trace|ta-sync-lazytime-trace|Syncing every 1 ms, traced: the disk as mounted (before) and remounted $(
         )with lazytime (after)"
     "ta-region-shm|ta-adaptive-shm|Touch-ahead: whole regions (before) and adaptively (after), on /dev/shm"
+    "ta-adaptive-shm|ta-adaptive-touch-shm|Touch-ahead adaptively: madvise (before) and touching (after), $(
+        )on /dev/shm"
     "ta-region-shm|ta-region-touch-shm|Touch-ahead whole regions: madvise (before) and touching (after), $(
         )on /dev/shm"
     "shm|thp-always|Small and huge pages: /dev/shm (before) and tmpfs huge=always (after)"
