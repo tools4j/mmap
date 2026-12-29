@@ -203,11 +203,10 @@ entries: later entries need a new request, so that a request far ahead does not 
 `Durability.sync(..)` requests its index again while it waits, syncing every entry right away as it is appended until
 the index is durable or the time elapsed; to sync only the entries appended so far, pass an index already appended.
 
-A queue instance that can append syncs on request by default, and also at an interval if one is configured
-(`DurabilityConfigurator.syncInterval(..)`, or system property `mmap.queue.syncInterval`, e.g. `10ms`; default `0`,
-on request only). Requests are served right away also with an interval. Syncing starts with the first request, or
-when the queue is opened if it syncs at an interval; `Durability.startSyncing()` starts it up front, as starting
-allocates once.
+A queue instance that can append syncs in the background at an interval, every millisecond by default
+(`DurabilityConfigurator.syncInterval(..)`, or system property `mmap.queue.syncInterval`, e.g. `10ms`; `0` syncs on
+request only), and right away on request. Syncing starts when the queue is opened, or with the first request if it
+syncs on request only; `Durability.startSyncing()` starts it up front then, as starting allocates once.
 
 Syncing at an interval leaves out the pages the appenders are likely still writing, unless a requested entry is in
 them: the aligned window around each appender's last payload, and the one around the header of the next entry.

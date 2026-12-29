@@ -622,7 +622,8 @@ class DurabilityTest {
                 return effective;
             };
             final DurabilityImpl durability = new DurabilityImpl(new QueueFiles(dir()), AccessMode.READ_WRITE,
-                    Index.NULL, DurabilityConfigurator.configure().syncerRuntimeSupplier(runtimeSupplier), config,
+                    Index.NULL, DurabilityConfigurator.configure().syncInterval(0, TimeUnit.SECONDS)
+                    .syncerRuntimeSupplier(runtimeSupplier), config,
                     LifecycleListener.NO_OP, errorListener, NanoClock.SYSTEM);
             try {
                 assertEquals(SyncState.OK, durability.syncState());

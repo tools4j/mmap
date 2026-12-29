@@ -192,7 +192,7 @@ public record PerfOptions(QueueType queue,
                                          unless set by system property: on on disk)
               --sync-interval <time>     sync the messages appended so far in the background at this interval,
                                          e.g. 10ms, with unit ns, us, ms or s; 0 syncs only on request, i.e. when
-                                         senders close (default: system default, 0 unless set by system property)
+                                         senders close (default: system default, 1ms unless set by system property)
               --sync-request <n>         senders request a sync after every n messages, 1 for each message, 0
                                          for none (default: 0)
               --durable-only             receivers read durable messages only, so that the latency includes

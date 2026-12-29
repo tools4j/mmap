@@ -219,10 +219,10 @@ public enum QueueConfigurations {
      */
     public static final String SYNC_INTERVAL_PROPERTY = "mmap.queue.syncInterval";
     /**
-     * The default {@linkplain DurabilityConfig#syncIntervalNanos() sync interval} in nanoseconds, zero to sync only on
-     * request, used if system property {@value #SYNC_INTERVAL_PROPERTY} is not set.
+     * The default {@linkplain DurabilityConfig#syncIntervalNanos() sync interval} in nanoseconds, 1 millisecond, used
+     * if system property {@value #SYNC_INTERVAL_PROPERTY} is not set.
      */
-    public static final long SYNC_INTERVAL_DEFAULT = 0;
+    public static final long SYNC_INTERVAL_DEFAULT = 1_000_000L;
     /**
      * Name of the system property to override the default {@linkplain DurabilityConfig#activeWindowSyncIntervalNanos()
      * active window sync interval}, a whole number with one of the units {@code ns}, {@code us}, {@code ms} or
