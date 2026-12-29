@@ -75,7 +75,7 @@ public enum ConfigPrinter {
     }
 
     private static String strategyName(final MappingStrategyConfig config) {
-        if (config.asyncMapping().isPresent()) return "async map-ahead";
+        if (config.asyncMapping().isPresent()) return "async mapping";
         return config.asyncUnmapping().isPresent() ? "sync with async unmapping" : "sync";
     }
 

@@ -74,11 +74,11 @@ class FileMappersTest {
     void createUsesConcurrentRollingFileMapperOnlyForAsyncMapping() {
         final File file = tempDir.resolve("create.map").toFile();
         try (final FileMapper mapper = FileMappers.create(file, AccessMode.READ_WRITE,
-                rollingConfig(MappingStrategyConfig.getDefaultAsyncMapAhead(), 2))) {
+                rollingConfig(MappingStrategyConfig.getDefaultAsync(), 2))) {
             assertInstanceOf(ConcurrentRollingFileMapper.PerThreadFileMapper.class, mapper);
         }
         try (final FileMapper mapper = FileMappers.create(file, AccessMode.READ_ONLY,
-                rollingConfig(MappingStrategyConfig.getDefaultAsyncMapAhead(), 2))) {
+                rollingConfig(MappingStrategyConfig.getDefaultAsync(), 2))) {
             assertInstanceOf(ConcurrentRollingFileMapper.PerThreadFileMapper.class, mapper);
         }
         //async unmapping only: unmapping is thread-safe, and a single open file suffices
@@ -114,7 +114,7 @@ class FileMappersTest {
             assertEquals(Long.MAX_VALUE, mapper.mappingLimit());
         }
         for (final MappingStrategyConfig strategy : new MappingStrategyConfig[] {
-                MappingStrategyConfig.getDefaultSync(), MappingStrategyConfig.getDefaultAsyncMapAhead()}) {
+                MappingStrategyConfig.getDefaultSync(), MappingStrategyConfig.getDefaultAsync()}) {
             for (final AccessMode accessMode : AccessMode.values()) {
                 try (final FileMapper mapper = FileMappers.create(file, accessMode,
                         rollingConfig(strategy, 2))) {
@@ -127,7 +127,7 @@ class FileMappersTest {
     @Test
     void createRejectsSingleOpenFileForAsyncMapping() {
         assertThrows(IllegalArgumentException.class, () -> FileMappers.create(tempDir.resolve("one.map").toFile(),
-                AccessMode.READ_WRITE, rollingConfig(MappingStrategyConfig.getDefaultAsyncMapAhead(), 1)));
+                AccessMode.READ_WRITE, rollingConfig(MappingStrategyConfig.getDefaultAsync(), 1)));
     }
 
     @Test

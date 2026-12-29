@@ -55,7 +55,6 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
     private final long fileSize;
     private final AccessMode accessMode;
     private final FileHandle fileHandle;
-    private final PreToucher preToucher;
 
     public FixedSizeFileMapper(final File file, 
                                final long fileSize, 
@@ -101,8 +100,6 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
         this.file = requireNonNull(file);
         this.fileSize = fileSize;
         this.accessMode = requireNonNull(accessMode);
-        this.preToucher = new PreToucher(this, file, accessMode != AccessMode.READ_ONLY,
-                MappingConfigurations.defaultPreTouchMethod(), errorListener);
         this.fileHandle = new FileHandle(this, accessMode, file, lockFile, fileInitialiser, fileSize,
                 MappingConfigurations.defaultZeroFillMethod(),
                 lifecycleListener, errorListener);
@@ -159,11 +156,7 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
         if (channel == null) {
             throw new IllegalStateException("Failed to open file channel for file " + file);
         }
-        final long address = FileChannels.map(channel, accessMode.mapMode(), position, length);
-        if (mode == MappingMode.MAP_AND_TOUCH) {
-            preToucher.preTouch(position, length, address);
-        }
-        return address;
+        return FileChannels.map(channel, accessMode.mapMode(), position, length);
     }
 
     /** Returns whether the file is at least the given length, as a creator that crashed may have left it shorter */

@@ -90,13 +90,15 @@ Notable changes per release. Entries are curated from the commits since the prev
   `BUSY_SPIN`, `YIELDING` or `BACKOFF` (the default) besides the class name of an idler, instantiated once per
   property value, and `MappingConfigurations.default(Un)mappingRuntimeIdleStrategySupplier()` is replaced by
   `default(Un)mappingRuntimeIdler()`.
+- The mapping strategy `MappingStrategy.AsyncMapAheadStrategy` is renamed to `AsyncMappingStrategy`, also as the
+  value of the `mmap.queue.*MappingStrategy` system properties, and `MappingStrategyConfig.getDefaultAsyncMapAhead()`
+  to `getDefaultAsync()`, like the sync strategies.
 - Agrona is no longer a dependency of `mmap-mapping` and `mmap-queue`: applications using Agrona themselves need
   their own dependency on it. It remains an optional dependency of `mmap-core` for CPU pinning on Java 17 to 21.
 - The `@Unsafe` `FileMapper.map(..)`, `RegionMapper.map(..)` and `RegionMapper.mapInternal(..)` take a `MappingMode`
-  (replacing the pre-touch flag; `RegionMapper.map(position)` has no overload without it): `MAP_OR_CREATE` creates or
-  extends the file as needed, `MAP_AND_TOUCH` also touches the pages (the former pre-touch), and the new
-  `MAP_IF_EXISTS` maps only what exists, returning `NULL_ADDRESS` instead of creating or extending the file; read-only
-  mappers ignore it.
+  (replacing the pre-touch flag, as touching pages is up to the async region mapper now; `RegionMapper.map(position)`
+  has no overload without it): `MAP_OR_CREATE` creates or extends the file as needed, and the new `MAP_IF_EXISTS` maps
+  only what exists, returning `NULL_ADDRESS` instead of creating or extending the file; read-only mappers ignore it.
 - Queues that sync, the default on a disk, are recovered after a crash (see Added): with the default recovery mode
   `MANUAL`, **opening a queue for writing after a crash fails with `RecoveryRequiredException`** if invalid entries
   would have to be removed, until the queue is repaired with `QueueAdmin` or `mmap-admin`, or opened with an automatic

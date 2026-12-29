@@ -461,7 +461,7 @@ public enum MappingConfigurations {
     }
 
     /**
-     * Returns the lead time of adaptive touch-ahead, read when a run-ahead region mapper is created.
+     * Returns the lead time of adaptive touch-ahead, read when an async region mapper is created.
      *
      * @return the lead time in nanoseconds given by system property {@value #TOUCH_AHEAD_LEAD_PROPERTY} if set, else
      *         {@link #TOUCH_AHEAD_LEAD_DEFAULT}
@@ -473,7 +473,7 @@ public enum MappingConfigurations {
     }
 
     /**
-     * Returns the min distance in bytes of adaptive touch-ahead, read when a run-ahead region mapper is created.
+     * Returns the min distance in bytes of adaptive touch-ahead, read when an async region mapper is created.
      *
      * @return the value of system property {@value #TOUCH_AHEAD_MIN_PROPERTY} if set, else
      *         {@link #TOUCH_AHEAD_MIN_DEFAULT}
@@ -485,7 +485,7 @@ public enum MappingConfigurations {
     }
 
     /**
-     * Returns the max distance in bytes of adaptive touch-ahead, 0 for the mapping size, read when a run-ahead region
+     * Returns the max distance in bytes of adaptive touch-ahead, 0 for the mapping size, read when an async region
      * mapper is created.
      *
      * @return the value of system property {@value #TOUCH_AHEAD_MAX_PROPERTY} if set, else
@@ -498,7 +498,7 @@ public enum MappingConfigurations {
     }
 
     /**
-     * Returns the most bytes adaptive touch-ahead touches at a time, 0 for no limit, read when a run-ahead region
+     * Returns the most bytes adaptive touch-ahead touches at a time, 0 for no limit, read when an async region
      * mapper is created.
      *
      * @return the value of system property {@value #TOUCH_AHEAD_CHUNK_PROPERTY} if set, else

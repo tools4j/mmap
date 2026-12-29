@@ -60,7 +60,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
-import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_AND_TOUCH;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 
 /**
@@ -189,7 +188,7 @@ class FixedMappingImplTest {
     }
 
     @Test
-    void mapsWithoutPreTouch() {
+    void mapsOrCreatesTheFile() {
         final MutableMemoryBuffer data = MemoryBuffers.allocateDirect((int) REGION_SIZE_GRANULARITY);
         final FileMapper fileMapper = mock(FileMapper.class);
         when(fileMapper.map(anyLong(), anyInt(), any(MappingMode.class))).thenReturn(data.address());
@@ -197,7 +196,6 @@ class FixedMappingImplTest {
             assertTrue(mapping.isMapped());
         }
         verify(fileMapper).map(anyLong(), anyInt(), eq(MAP_OR_CREATE));
-        verify(fileMapper, never()).map(anyLong(), anyInt(), eq(MAP_AND_TOUCH));
     }
 
     @Test

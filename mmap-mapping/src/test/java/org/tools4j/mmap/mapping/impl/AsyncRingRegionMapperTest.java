@@ -62,7 +62,7 @@ import static org.tools4j.mmap.mapping.config.MappingConfigurations.TOUCH_AHEAD_
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 
 /**
- * Unit test for {@link org.tools4j.mmap.mapping.unsafe.AsyncRunAheadRegionMapper AsyncRunAheadRegionMapper}, created
+ * Unit test for {@link org.tools4j.mmap.mapping.unsafe.AsyncRegionMapper AsyncRegionMapper}, created
  * through {@link RegionMappers}.
  */
 @SuppressWarnings("FieldCanBeLocal")
@@ -122,7 +122,7 @@ public class AsyncRingRegionMapperTest {
         //NOTE: no touching ahead, which reads the file mapper's sync count every round
         System.setProperty(TOUCH_AHEAD_PROPERTY, TouchAheadMode.OFF.name());
         try {
-            regionMapper = new LoggingRegionMapper(RegionMappers.createAsyncRunAheadRegionMapper(
+            regionMapper = new LoggingRegionMapper(RegionMappers.createAsyncRegionMapper(
                     new LoggingFileMapper(fileMapper), regionMetrics, cacheSize, lruCacheSize, deferUnmap,
                     asyncRuntime, regionsToMapAhead, mapAheadCacheSize, asyncRuntime, unmapCacheSize,
                     LifecycleListener.NO_OP

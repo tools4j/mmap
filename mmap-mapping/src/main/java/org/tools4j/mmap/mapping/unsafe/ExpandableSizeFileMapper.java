@@ -63,7 +63,6 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
     private final long maxFileSize;
     private final int overlapSize;
     private final FileHandle fileHandle;
-    private final PreToucher preToucher;
     private final AtomicLong fileLengthCache = new AtomicLong();
     private final AtomicBoolean fileSizeExtensionLatch = new AtomicBoolean();
 
@@ -140,8 +139,6 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
         this.fileHandle = new FileHandle(this, AccessMode.READ_WRITE, file, lockFile, fileInitialiser,
                 minFileSize == 0 ? 0 : minFileSize + overlapSize, MappingConfigurations.defaultZeroFillMethod(),
                 lifecycleListener, errorListener);
-        this.preToucher = new PreToucher(this, file, true, MappingConfigurations.defaultPreTouchMethod(),
-                errorListener);
     }
 
     @Override
@@ -178,11 +175,7 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
         } else {
             ensureFileLength(position + length);
         }
-        final long address = FileChannels.map(channel, AccessMode.READ_WRITE.mapMode(), position, length);
-        if (mode == MappingMode.MAP_AND_TOUCH) {
-            preToucher.preTouch(position, length, address);
-        }
-        return address;
+        return FileChannels.map(channel, AccessMode.READ_WRITE.mapMode(), position, length);
     }
 
     /**
@@ -269,9 +262,7 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
 
     @Override
     public void close() {
-        if (fileHandle.closeIfOpen()) {
-            preToucher.reset();
-        }
+        fileHandle.closeIfOpen();
     }
 
     @Override

@@ -38,7 +38,7 @@ import org.tools4j.mmap.core.base.LifecycleListener;
  * QueueConfig config = QueueConfig.configure()
  *         .maxAppenders(1)
  *         .payloadRegionSize(1 << 20)
- *         .pollerConfig(cfg -> cfg.payloadMappingStrategy(MappingStrategy.AsyncMapAheadStrategy));
+ *         .pollerConfig(cfg -> cfg.payloadMappingStrategy(MappingStrategy.AsyncMappingStrategy));
  * }</pre>
  */
 public interface QueueConfig extends QueueLayoutConfig {

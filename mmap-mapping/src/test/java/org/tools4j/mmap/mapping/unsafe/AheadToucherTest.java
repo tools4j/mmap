@@ -45,7 +45,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
@@ -71,7 +75,12 @@ class AheadToucherTest {
 
     private static TouchAheadSettings settings(final boolean adaptive, final int minDistance, final int maxDistance,
                                                final int chunk) {
-        return new TouchAheadSettings(PreTouchMethod.AUTO, adaptive, minDistance, maxDistance, MILLIS, chunk);
+        return new TouchAheadSettings(adaptive, minDistance, maxDistance, MILLIS, chunk);
+    }
+
+    private static PageToucher pageToucher() {
+        return new PageToucher(PreTouchMethod.AUTO, true, mock(Describable.class),
+                new File(System.getProperty("java.io.tmpdir")), CoreConfigurations.defaultErrorListener());
     }
 
     /** A clock the test advances */
@@ -306,9 +315,13 @@ class AheadToucherTest {
         private final MutableMemoryBuffer memory = MemoryBuffers.allocateDirect(REGION_SIZE, P);
         private final FileMapper fileMapper = mock(FileMapper.class);
         private final RegionMapper regionMapper = mock(RegionMapper.class);
-        private final AheadToucher toucher = new AheadToucher(settings(true, 0, 0), new TestClock(),
-                new RegionMetricsImpl(REGION_SIZE, 0), true, mock(Describable.class),
-                new File(System.getProperty("java.io.tmpdir")), CoreConfigurations.defaultErrorListener());
+        private final AheadToucher toucher = toucher(settings(true, 0, 0), false, pageToucher());
+
+        private AheadToucher toucher(final TouchAheadSettings settings, final boolean retouchesAfterSync,
+                                     final PageToucher pageToucher) {
+            return new AheadToucher(settings, new TestClock(), new RegionMetricsImpl(REGION_SIZE, 0),
+                    retouchesAfterSync, pageToucher);
+        }
 
         private void fill() {
             for (int i = 0; i < REGION_SIZE; i += 8) {
@@ -338,47 +351,79 @@ class AheadToucherTest {
             when(fileMapper.syncCount()).thenReturn(1L);
             assertEquals(1, toucher.touch(fileMapper), "after a sync");
             assertEquals(0, toucher.touch(fileMapper));
-            toucher.touchHead(memory.address());
+            toucher.mappedCallback().onMapped(REGION_SIZE, memory.address());
             assertUnchanged();
         }
 
         @Test
         void touchesNothingAheadWithoutMinDistanceUntilAdapted() {
-            final AheadToucher noMin = new AheadToucher(settings(true, 0, 0, 0), new TestClock(),
-                    new RegionMetricsImpl(REGION_SIZE, 0), true, mock(Describable.class),
-                    new File(System.getProperty("java.io.tmpdir")), CoreConfigurations.defaultErrorListener());
+            final PageToucher pageToucher = mock(PageToucher.class);
+            final AheadToucher noMin = toucher(settings(true, 0, 0, 0), false, pageToucher);
             noMin.state.regionChanged(8, 0, memory.address(), NULL_POSITION, NULL_ADDRESS, regionMapper);
             assertEquals(0, noMin.touch(fileMapper));
-            noMin.touchHead(memory.address());
+            noMin.mappedCallback().onMapped(REGION_SIZE, memory.address());
+            verify(pageToucher, never()).touch(anyLong(), anyLong());
+        }
+
+        @Test
+        void touchesTheHeadOfRegionsMappedAheadAdaptively() {
+            final PageToucher pageToucher = mock(PageToucher.class);
+            final AheadToucher adaptive = toucher(settings(true, 0, 0), false, pageToucher);
+            adaptive.mappedCallback().onMapped(REGION_SIZE, A);
+            adaptive.mappedCallback().onMapped(REGION_SIZE, A);
+            verify(pageToucher, times(2)).touch(A, MIN_DISTANCE);
+        }
+
+        @Test
+        void touchesRegionsMappedAheadWholeOnceForward() {
+            final PageToucher pageToucher = mock(PageToucher.class);
+            final AheadToucher wholeRegions = toucher(settings(false, 0, 0), false, pageToucher);
+            final AheadMapper.MappedCallback callback = wholeRegions.mappedCallback();
+            callback.onMapped(2L * REGION_SIZE, A);
+            callback.onMapped(REGION_SIZE, B);
+            callback.onMapped(2L * REGION_SIZE, A);
+            callback.onMapped(3L * REGION_SIZE, B);
+            verify(pageToucher).touch(A, REGION_SIZE);
+            verify(pageToucher).touch(B, REGION_SIZE);
+        }
+
+        @Test
+        void touchesWholeRegionsAheadOfThePositionOnlyIfRetouchingAfterSyncs() {
+            final AheadToucher once = toucher(settings(false, 0, 0), false, pageToucher());
+            assertNull(once.state);
+            assertEquals(0, once.touch(fileMapper));
+            final AheadToucher retouching = toucher(settings(false, 0, 0), true, pageToucher());
+            retouching.state.regionChanged(8, 0, memory.address(), NULL_POSITION, NULL_ADDRESS, regionMapper);
+            assertEquals(0, retouching.touch(fileMapper), "touched as mapped ahead");
+            when(fileMapper.syncCount()).thenReturn(1L);
+            assertEquals(1, retouching.touch(fileMapper), "after a sync");
         }
 
         @Test
         void describesItsSettings() {
             final String adaptive = toucher.describeTo(new StringBuilder()).toString();
             assertTrue(adaptive.startsWith("(leadNanos=1000000|min=") && adaptive.endsWith("|chunk=0)"), adaptive);
-            final AheadToucher wholeRegions = new AheadToucher(settings(false, 0, 0), new TestClock(),
-                    new RegionMetricsImpl(REGION_SIZE, 0), true, mock(Describable.class),
-                    new File(System.getProperty("java.io.tmpdir")), CoreConfigurations.defaultErrorListener());
-            assertEquals("(retouchAfterSync|chunk=0)", wholeRegions.describeTo(new StringBuilder()).toString());
+            assertEquals("(retouchAfterSync|chunk=0)", toucher(settings(false, 0, 0), true, pageToucher()).toString());
+            assertEquals("(once)", toucher(settings(false, 0, 0), false, pageToucher()).toString());
         }
 
         @Test
-        void createsATouchForAdaptiveAndForWholeWritableRegionsOnDiskOnly() {
+        void createsATouchUnlessOffFollowingThePositionAdaptivelyOrForWholeWritableRegionsOnDisk() {
             final File disk = new File(System.getProperty("user.dir"), "build");
-            assertNotNull(create(TouchAheadMode.ADAPTIVE, true, disk));
-            assertNotNull(create(TouchAheadMode.ADAPTIVE, false, disk));
-            assertNotNull(create(TouchAheadMode.REGION, true, disk));
-            assertNull(create(TouchAheadMode.REGION, false, disk));
+            assertNotNull(create(TouchAheadMode.ADAPTIVE, true, disk).state);
+            assertNotNull(create(TouchAheadMode.ADAPTIVE, false, disk).state);
+            assertNotNull(create(TouchAheadMode.REGION, true, disk).state);
+            assertNull(create(TouchAheadMode.REGION, false, disk).state);
             assertNull(create(TouchAheadMode.OFF, true, disk));
             final File shm = new File("/dev/shm");
             if (shm.isDirectory()) {
-                assertNull(create(TouchAheadMode.REGION, true, shm));
+                assertNull(create(TouchAheadMode.REGION, true, shm).state);
             }
         }
 
         private AheadToucher create(final TouchAheadMode mode, final boolean writable, final File file) {
-            return AheadToucher.create(mode, new RegionMetricsImpl(REGION_SIZE, 0), writable,
-                    mock(Describable.class), file, CoreConfigurations.defaultErrorListener());
+            return AheadToucher.create(mode, new RegionMetricsImpl(REGION_SIZE, 0), writable, file,
+                    mock(Describable.class), CoreConfigurations.defaultErrorListener());
         }
     }
 }

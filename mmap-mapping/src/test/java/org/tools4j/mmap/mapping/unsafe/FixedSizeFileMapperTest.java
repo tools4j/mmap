@@ -41,7 +41,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
-import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_AND_TOUCH;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_IF_EXISTS;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 
@@ -54,27 +53,6 @@ class FixedSizeFileMapperTest {
 
     @TempDir
     Path tempDir;
-
-    @Test
-    void readOnlyMappingIgnoresPreTouch() throws IOException {
-        final File file = tempDir.resolve("data.map").toFile();
-        final ByteBuffer content = ByteBuffer.allocate(LENGTH).order(ByteOrder.nativeOrder());
-        for (int offset = 0; offset < LENGTH; offset += Long.BYTES) {
-            content.putLong(offset, offset + 1);
-        }
-        Files.write(file.toPath(), content.array());
-        try (final FixedSizeFileMapper mapper = new FixedSizeFileMapper(file, LENGTH, AccessMode.READ_ONLY,
-                FileInitialiser.LAZY)) {
-            //pre-touching writes, which would crash the JVM on a read-only mapping
-            final long address = mapper.map(0, LENGTH, MAP_AND_TOUCH);
-            assertNotEquals(NULL_ADDRESS, address);
-            final MutableMemoryBuffer buffer = TestBuffers.wrap(address, LENGTH);
-            for (int offset = 0; offset < LENGTH; offset += Long.BYTES) {
-                assertEquals(offset + 1, buffer.getLong(offset), "offset=" + offset);
-            }
-            mapper.unmap(0, address, LENGTH);
-        }
-    }
 
     @Test
     void mapIfExistsBeyondFileSizeIsNotAvailableUnlessReadOnly() {

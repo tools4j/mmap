@@ -59,7 +59,7 @@ class MappingStrategyConfigDefaultsTest {
 
     @Test
     void asyncMapAheadDefaultsAreFullyAsynchronous() {
-        final MappingStrategyConfig config = MappingStrategyConfig.getDefaultAsyncMapAhead();
+        final MappingStrategyConfig config = MappingStrategyConfig.getDefaultAsync();
         assertTrue(config.asyncMapping().isPresent());
         assertTrue(config.asyncUnmapping().isPresent());
     }

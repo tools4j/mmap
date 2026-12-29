@@ -277,7 +277,7 @@ class QueueConfiguratorTest {
     @Test
     void mappingStrategiesApplyToAllAccessorsKeepingOtherDefaults() {
         final MappingStrategyConfig sync = MappingStrategyConfig.getDefaultSync();
-        final MappingStrategyConfig async = MappingStrategyConfig.getDefaultAsyncMapAhead();
+        final MappingStrategyConfig async = MappingStrategyConfig.getDefaultAsync();
         final QueueConfigurator config = QueueConfig.configure(customDefaults())
                 .mappingStrategy(MappingStrategy.SyncMappingStrategy);
         assertEquals(new AppenderConfigImpl(0, sync, sync, 11, 12, 1, 2, true, true),
@@ -289,7 +289,7 @@ class QueueConfiguratorTest {
                 config.entryIteratorConfig().toImmutableReaderConfig());
         assertEquals(new IndexReaderConfigImpl(sync, 51), config.indexReaderConfig().toImmutableIndexReaderConfig());
 
-        config.headerMappingStrategy(MappingStrategy.AsyncMapAheadStrategy);
+        config.headerMappingStrategy(MappingStrategy.AsyncMappingStrategy);
         assertEquals(new AppenderConfigImpl(0, async, sync, 11, 12, 1, 2, true, true),
                 config.appenderConfig().toImmutableAppenderConfig());
         assertEquals(new ReaderConfigImpl(false, async, sync, 21, 22), config.pollerConfig().toImmutableReaderConfig());
@@ -299,7 +299,7 @@ class QueueConfiguratorTest {
                 config.entryIteratorConfig().toImmutableReaderConfig());
         assertEquals(new IndexReaderConfigImpl(async, 51), config.indexReaderConfig().toImmutableIndexReaderConfig());
 
-        config.payloadMappingStrategy(MappingStrategy.AsyncMapAheadStrategy);
+        config.payloadMappingStrategy(MappingStrategy.AsyncMappingStrategy);
         assertEquals(new AppenderConfigImpl(0, async, async, 11, 12, 1, 2, true, true),
                 config.appenderConfig().toImmutableAppenderConfig());
         assertEquals(new ReaderConfigImpl(false, async, async, 21, 22),

@@ -46,7 +46,7 @@ import static org.tools4j.mmap.core.internal.SystemProperties.enumProperty;
 import static org.tools4j.mmap.core.internal.SystemProperties.intProperty;
 import static org.tools4j.mmap.core.internal.SystemProperties.longProperty;
 import static org.tools4j.mmap.core.internal.SystemProperties.namedOrClassInstanceProperty;
-import static org.tools4j.mmap.queue.config.MappingStrategy.AsyncMapAheadStrategy;
+import static org.tools4j.mmap.queue.config.MappingStrategy.AsyncMappingStrategy;
 import static org.tools4j.mmap.queue.config.MappingStrategy.SyncMappingStrategyWithAsyncUnmapping;
 import static org.tools4j.mmap.queue.impl.AppenderConfigDefaults.APPENDER_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
@@ -512,7 +512,7 @@ public enum QueueConfigurations {
      * The default {@linkplain ReaderConfig#headerMappingStrategy() header mapping strategy} of pollers, used if system
      * property {@value #POLLER_HEADER_MAPPING_STRATEGY_PROPERTY} is not set.
      */
-    public static final MappingStrategy POLLER_HEADER_MAPPING_STRATEGY_DEFAULT = AsyncMapAheadStrategy;
+    public static final MappingStrategy POLLER_HEADER_MAPPING_STRATEGY_DEFAULT = AsyncMappingStrategy;
     /**
      * Name of the system property to override the region cache size of the default payload mapping strategy of pollers.
      */
@@ -532,7 +532,7 @@ public enum QueueConfigurations {
      * The default {@linkplain ReaderConfig#payloadMappingStrategy() payload mapping strategy} of pollers, used if
      * system property {@value #POLLER_PAYLOAD_MAPPING_STRATEGY_PROPERTY} is not set.
      */
-    public static final MappingStrategy POLLER_PAYLOAD_MAPPING_STRATEGY_DEFAULT = AsyncMapAheadStrategy;
+    public static final MappingStrategy POLLER_PAYLOAD_MAPPING_STRATEGY_DEFAULT = AsyncMappingStrategy;
     /**
      * Name of the system property to override the region cache size of the default header mapping strategy of entry
      * readers.
@@ -595,7 +595,7 @@ public enum QueueConfigurations {
      * The default {@linkplain ReaderConfig#headerMappingStrategy() header mapping strategy} of entry iterators, used if
      * system property {@value #ENTRY_ITERATOR_HEADER_MAPPING_STRATEGY_PROPERTY} is not set.
      */
-    public static final MappingStrategy ENTRY_ITERATOR_HEADER_MAPPING_STRATEGY_DEFAULT = AsyncMapAheadStrategy;
+    public static final MappingStrategy ENTRY_ITERATOR_HEADER_MAPPING_STRATEGY_DEFAULT = AsyncMappingStrategy;
     /**
      * Name of the system property to override the region cache size of the default payload mapping strategy of entry
      * iterators.
@@ -616,7 +616,7 @@ public enum QueueConfigurations {
      * The default {@linkplain ReaderConfig#payloadMappingStrategy() payload mapping strategy} of entry iterators, used
      * if system property {@value #ENTRY_ITERATOR_PAYLOAD_MAPPING_STRATEGY_PROPERTY} is not set.
      */
-    public static final MappingStrategy ENTRY_ITERATOR_PAYLOAD_MAPPING_STRATEGY_DEFAULT = AsyncMapAheadStrategy;
+    public static final MappingStrategy ENTRY_ITERATOR_PAYLOAD_MAPPING_STRATEGY_DEFAULT = AsyncMappingStrategy;
     /**
      * Name of the system property to override the region cache size of the default header mapping strategy of index
      * readers.
@@ -659,7 +659,7 @@ public enum QueueConfigurations {
      * The default {@linkplain AppenderConfig#headerMappingStrategy() header mapping strategy} of appenders, used if
      * system property {@value #APPENDER_HEADER_MAPPING_STRATEGY_PROPERTY} is not set.
      */
-    public static final MappingStrategy APPENDER_HEADER_MAPPING_STRATEGY_DEFAULT = AsyncMapAheadStrategy;
+    public static final MappingStrategy APPENDER_HEADER_MAPPING_STRATEGY_DEFAULT = AsyncMappingStrategy;
     /**
      * Name of the system property to override the region cache size of the default payload mapping strategy of
      * appenders.
@@ -680,7 +680,7 @@ public enum QueueConfigurations {
      * The default {@linkplain AppenderConfig#payloadMappingStrategy() payload mapping strategy} of appenders, used if
      * system property {@value #APPENDER_PAYLOAD_MAPPING_STRATEGY_PROPERTY} is not set.
      */
-    public static final MappingStrategy APPENDER_PAYLOAD_MAPPING_STRATEGY_DEFAULT = AsyncMapAheadStrategy;
+    public static final MappingStrategy APPENDER_PAYLOAD_MAPPING_STRATEGY_DEFAULT = AsyncMappingStrategy;
 
     /**
      * Returns the default {@linkplain QueueConfig#maxAppenders() maximum number of appenders}.

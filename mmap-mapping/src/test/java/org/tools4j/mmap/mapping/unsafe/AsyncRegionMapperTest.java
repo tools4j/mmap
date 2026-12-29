@@ -56,23 +56,22 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
-import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_AND_TOUCH;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_IF_EXISTS;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 
 /**
- * Unit test for {@link AsyncRunAheadRegionMapper} mapping ahead at the file mapper's mapping limit and when mapping
+ * Unit test for {@link AsyncRegionMapper} mapping ahead at the file mapper's mapping limit and when mapping
  * fails; the async mapper is executed by the test thread.
  */
-class AsyncRunAheadRegionMapperTest {
+class AsyncRegionMapperTest {
 
     private static final int REGION_SIZE = (int) Constants.REGION_SIZE_GRANULARITY;
     private static final int REGIONS = 4;
 
-    private final MutableMemoryBuffer data = MemoryBuffers.allocateDirect((REGIONS + 1) * REGION_SIZE);
+    private final MutableMemoryBuffer data = MemoryBuffers.allocateDirect((REGIONS + 1) * REGION_SIZE, REGION_SIZE);
     private final List<Recurring> recurring = new ArrayList<>();
     private final FileMapper fileMapper = mock(FileMapper.class);
-    private AsyncRunAheadRegionMapper regionMapper;
+    private AsyncRegionMapper regionMapper;
 
     private RegionMapper regionMapper(final long mappingLimit, final int mapAhead, final int mapAheadCacheSize) {
         return regionMapper(mappingLimit, mapAhead, mapAheadCacheSize, 0, TouchAheadMode.REGION);
@@ -89,10 +88,10 @@ class AsyncRunAheadRegionMapperTest {
         when(asyncRuntime.isRunning()).thenReturn(true);
         when(fileMapper.mappingLimit()).thenReturn(mappingLimit);
         //NOTE: the file's file system decides whether whole regions are retouched, the file itself is never opened
-        when(fileMapper.file()).thenReturn(new File(System.getProperty("java.io.tmpdir"), "run-ahead.mmap"));
+        when(fileMapper.file()).thenReturn(new File(System.getProperty("java.io.tmpdir"), "async-region.mmap"));
         when(fileMapper.map(anyLong(), eq(REGION_SIZE + overlapSize), any(MappingMode.class)))
                 .thenAnswer(invocation -> address(invocation.getArgument(0)));
-        regionMapper = new AsyncRunAheadRegionMapper(asyncRuntime,
+        regionMapper = new AsyncRegionMapper(asyncRuntime,
                 new SyncRegionMapper(fileMapper, new RegionMetricsImpl(REGION_SIZE, overlapSize)),
                 self -> new RingCacheRegionMapper(self, 4, true), mapAhead, mapAheadCacheSize,
                 touchAheadMode, MappingConfigurations.defaultMappingCloseTimeoutNanos(),
@@ -148,29 +147,29 @@ class AsyncRunAheadRegionMapperTest {
         }
         verify(fileMapper, never()).map(longThat(position -> position > lastRegion), anyInt(), any(MappingMode.class));
         verify(fileMapper, fileCoversOverlap ? times(1) : never())
-                .map(lastRegion, REGION_SIZE + overlapSize, MAP_AND_TOUCH);
+                .map(lastRegion, REGION_SIZE + overlapSize, MAP_OR_CREATE);
     }
 
     @Test
-    void requesterMapsWithoutPreTouchAndMapAheadWithPreTouch() {
+    void requesterMapsSynchronouslyUntilMappedAhead() {
         final RegionMapper mapper = regionMapper(REGIONS * REGION_SIZE, 2, 0);
         assertEquals(address(0), mapper.map(0, MAP_OR_CREATE));
         verify(fileMapper).map(0L, REGION_SIZE, MAP_OR_CREATE);
-        //map-ahead requested but not executed yet: the requester maps synchronously, without pre-touch
+        //map-ahead requested but not executed yet: the requester maps synchronously
         assertEquals(address(REGION_SIZE), mapper.map(REGION_SIZE, MAP_OR_CREATE));
         verify(fileMapper).map((long) REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
         executeAsyncMapper();
-        verify(fileMapper).map(2L * REGION_SIZE, REGION_SIZE, MAP_AND_TOUCH);
-        verify(fileMapper, never()).map(0L, REGION_SIZE, MAP_AND_TOUCH);
+        verify(fileMapper).map(2L * REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
+        assertEquals(address(2L * REGION_SIZE), mapper.map(2L * REGION_SIZE, MAP_OR_CREATE));
+        verify(fileMapper).map(2L * REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
     }
 
     @Test
-    void mapAheadWithoutTouchingAheadDoesNotPreTouch() {
+    void mapsAheadWithoutTouchingAhead() {
         final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0, 0, TouchAheadMode.OFF);
         assertEquals(address(0), mapper.map(0, MAP_OR_CREATE));
         executeAsyncMapper();
         verify(fileMapper).map(REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
-        verify(fileMapper, never()).map(anyLong(), anyInt(), eq(MAP_AND_TOUCH));
         assertTrue(regionMapper.toString().contains("|touchAhead=OFF"), regionMapper.toString());
     }
 
@@ -202,6 +201,6 @@ class AsyncRunAheadRegionMapperTest {
         assertEquals(address(0), mapper.map(0, MAP_IF_EXISTS));
         verify(fileMapper).map(0L, REGION_SIZE, MAP_IF_EXISTS);
         assertEquals(0, executeAsyncMapper(), "nothing to map ahead");
-        verify(fileMapper, never()).map(anyLong(), anyInt(), eq(MAP_AND_TOUCH));
+        verify(fileMapper, never()).map(anyLong(), anyInt(), eq(MAP_OR_CREATE));
     }
 }

@@ -101,7 +101,7 @@ public interface AppenderConfig {
      * allocated by the file system when first written through the mapping.
      * <p>
      * Prefilling is done by the thread extending the file: the async mapping thread with an async mapping strategy
-     * such as {@link MappingStrategy#AsyncMapAheadStrategy}, and otherwise the appending thread itself, which then
+     * such as {@link MappingStrategy#AsyncMappingStrategy}, and otherwise the appending thread itself, which then
      * stalls while the new space is filled. The space filled at once is the
      * {@linkplain QueueLayoutConfig#minHeaderFileSize() min header file size} if the header file is
      * {@linkplain QueueLayoutConfig#expandHeaderFile() expanded}, and otherwise the
@@ -119,7 +119,7 @@ public interface AppenderConfig {
      * allocated by the file system when first written through the mapping.
      * <p>
      * Prefilling is done by the thread extending the file: the async mapping thread with an async mapping strategy
-     * such as {@link MappingStrategy#AsyncMapAheadStrategy}, and otherwise the appending thread itself, which then
+     * such as {@link MappingStrategy#AsyncMappingStrategy}, and otherwise the appending thread itself, which then
      * stalls while the new space is filled. The space filled at once is the
      * {@linkplain QueueLayoutConfig#minPayloadFileSize() min payload file size} if payload files are
      * {@linkplain QueueLayoutConfig#expandPayloadFiles() expanded}, and otherwise the

@@ -46,7 +46,7 @@ the latency percentiles of each receiver are printed after the first million (wa
 | `--receivers <n>`               | receiver threads, each receiving all messages                | `2`                |
 | `--dir <path>`                  | parent directory of the temporary queue files                | `java.io.tmpdir`   |
 | `--pin [<cpus>]`                | pin senders, receivers, then mapper threads to CPUs, one each | unpinned; `2-`    |
-| `--strategy <name>`             | mmap mapping strategy, e.g. `AsyncMapAheadStrategy`          | per accessor kind  |
+| `--strategy <name>`             | mmap mapping strategy, e.g. `AsyncMappingStrategy`           | per accessor kind  |
 | `--map-ahead <n>`               | mmap regions to map ahead (async mapping strategies only)    | `4`                |
 | `--mapping-idler <mode>`        | mmap only: how the mapping runtimes idle, e.g. `BUSY_SPIN`   | `BACKOFF`          |
 | `--reader poller\|iterator`     | mmap only: receivers use a poller or continuous iterator     | `poller`           |

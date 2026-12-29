@@ -46,9 +46,9 @@ public enum MappingStrategy {
      * Regions are mapped ahead asynchronously by a mapping thread when sequential access is detected, and unmapped
      * asynchronously by an unmapping thread.
      *
-     * @see MappingStrategyConfig#getDefaultAsyncMapAhead()
+     * @see MappingStrategyConfig#getDefaultAsync()
      */
-    AsyncMapAheadStrategy;
+    AsyncMappingStrategy;
 
     /**
      * Returns the system default mapping strategy configuration for this strategy.
@@ -59,7 +59,7 @@ public enum MappingStrategy {
         return switch (this) {
             case SyncMappingStrategy -> MappingStrategyConfig.getDefaultSync();
             case SyncMappingStrategyWithAsyncUnmapping -> MappingStrategyConfig.getDefaultSyncWithAsyncUnmapping();
-            case AsyncMapAheadStrategy -> MappingStrategyConfig.getDefaultAsyncMapAhead();
+            case AsyncMappingStrategy -> MappingStrategyConfig.getDefaultAsync();
             default -> throw new RuntimeException("unsupported mapping strategy:" + this);
         };
     }
