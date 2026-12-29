@@ -26,12 +26,14 @@ package org.tools4j.mmap.queue.impl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.EntryHandler;
 import org.tools4j.mmap.queue.api.Index;
 import org.tools4j.mmap.queue.api.Move;
 import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
+import org.tools4j.mmap.queue.config.QueueConfig;
 
 import java.io.File;
 import java.io.IOException;
@@ -42,6 +44,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -307,7 +310,11 @@ class PollerTest {
     }
 
     private void pollHeaderFileOfLength(final int length, final int expectedResult) throws IOException {
-        try (final Queue queue = Queue.open(queueDir)) {
+        //syncing on request only, so that no syncer maps the header file overwritten under it
+        final QueueConfig config = QueueConfig.configure()
+                .durabilityConfig(cfg -> cfg.syncInterval(0, TimeUnit.SECONDS))
+                .toImmutableQueueConfig();
+        try (final Queue queue = Queue.open(queueDir, OpenMode.OPEN_OR_CREATE, config)) {
             final File headerFile = new QueueFiles(queueDir).headerFile();
             //write both the plain and the first rolled header file, so the test works with or without file rolling
             final String rolledName = headerFile.getName().replace(".mmq", "_0.mmq");

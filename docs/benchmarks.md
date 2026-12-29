@@ -52,8 +52,8 @@ the latency percentiles of each receiver are printed after the first million (wa
 | `--prefill <mode>`              | mmap only: prefill `none`, `header`, `payload` or `both`     | `none`             |
 | `--checksums <mode>`            | mmap only: store a checksum per message, `on`, `off`, `auto` | `auto`, on on disk |
 | `--sync <mode>`                 | mmap only: sync messages to disk, `on`, `off`, `auto`        | `auto`, on on disk |
-| `--sync-interval <time>`        | mmap only: background sync interval, e.g. `10ms`; `0` syncs only when senders close | `0` |
-| `--sync-request <n>`           | mmap only: senders request a sync after every n messages, `0` for none | `0` |
+| `--sync-interval <time>`        | mmap only: background sync interval, e.g. `10ms`; `0` syncs only when senders close | `1ms` |
+| `--sync-request <n>`            | mmap only: senders request a sync after every n messages, `0` for none | `0` |
 | `--durable-only`                | mmap only: receivers read durable messages only, so the latency includes syncing | off |
 | `--syncer-idler <mode>`         | mmap only: how the syncer runtime idles, e.g. `BUSY_SPIN`    | `BACKOFF`          |
 

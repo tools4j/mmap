@@ -70,6 +70,8 @@ class QueueSyncerTest {
             .maxPayloadFileSize(4L * REGION_SIZE)
             .rollHeaderFile(true)
             .rollPayloadFiles(true)
+            //no syncer of the queue besides the tested one
+            .durabilityConfig(cfg -> cfg.syncInterval(0, TimeUnit.SECONDS))
             .lifecycleListener(LifecycleListener.NO_OP)
             .errorListener(ErrorListener.NO_OP)
             .toImmutableQueueConfig();
