@@ -407,17 +407,14 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
      * after the runner stopped.
      */
     private static final class AheadToucher {
-        private static final int MIN_DISTANCE = 16 * 1024;
         final TouchAheadState state = new TouchAheadState();
-        /** Whether the distance adapts to the rate, else whole regions are retouched after a sync */
-        private final boolean adaptive;
+        private final TouchAheadSettings settings;
         private final TouchDistance distance;
         /** The most bytes touched per round, 0 for no limit */
         private final int chunk;
         private final int regionMask;
         private final int mappingSize;
         private final boolean writable;
-        private final PreTouchMethod preTouchMethod;
         private final Describable source;
         private final File file;
         private final ErrorListener errorListener;
@@ -428,22 +425,19 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         private long touchedEnd;
         private long syncCount;
 
-        private AheadToucher(final boolean adaptive, final int maxDistance, final long leadNanos, final int chunk,
-                             final RegionMetrics regionMetrics, final boolean writable,
-                             final PreTouchMethod preTouchMethod, final Describable source, final File file,
+        private AheadToucher(final TouchAheadSettings settings, final RegionMetrics regionMetrics,
+                             final boolean writable, final Describable source, final File file,
                              final ErrorListener errorListener) {
-            this.adaptive = adaptive;
+            this.settings = requireNonNull(settings);
             this.mappingSize = regionMetrics.mappingSize();
-            this.distance = new TouchDistance(adaptive ? pages(MIN_DISTANCE, mappingSize) : mappingSize,
-                    pages(maxDistance == 0 ? mappingSize : maxDistance, mappingSize), leadNanos);
-            this.chunk = chunk == 0 ? 0 : pages(chunk, mappingSize);
+            this.distance = new TouchDistance(settings, mappingSize);
+            this.chunk = settings.chunk() == 0 ? 0 : pages(settings.chunk(), mappingSize);
             this.regionMask = regionMetrics.regionSize() - 1;
             this.writable = writable;
-            this.preTouchMethod = requireNonNull(preTouchMethod);
             this.source = requireNonNull(source);
             this.file = requireNonNull(file);
             this.errorListener = requireNonNull(errorListener);
-            this.populates = preTouchMethod != PreTouchMethod.TOUCH;
+            this.populates = settings.preTouchMethod() != PreTouchMethod.TOUCH;
         }
 
         /**
@@ -460,10 +454,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
                     !FileStores.isInMemory(FileStores.type(file)))) {
                 return null;
             }
-            return new AheadToucher(adaptive, MappingConfigurations.defaultTouchAheadMax(),
-                    MappingConfigurations.defaultTouchAheadLeadMicros() * 1000L,
-                    MappingConfigurations.defaultTouchAheadChunk(), regionMetrics, writable,
-                    MappingConfigurations.defaultPreTouchMethod(), source, file, errorListener);
+            return new AheadToucher(new TouchAheadSettings(adaptive), regionMetrics, writable, source, file,
+                    errorListener);
         }
 
         /** The distance in whole pages, at least one page, at most the mapping size */
@@ -487,7 +479,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             if (position < 0) {
                 return 0;
             }
-            if (adaptive) {
+            if (settings.adaptive()) {
                 distance.adapt(position);
             }
             //NOTE: a position of a later region (racing) still gives a window within this region's mapping
@@ -500,7 +492,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
             if (address != touchedAddress || from < touchedFrom || synced) {
                 touchedAddress = address;
                 //NOTE: whole regions were touched as they were mapped ahead
-                touchedEnd = adaptive || synced ? from : to;
+                touchedEnd = settings.adaptive() || synced ? from : to;
                 syncCount = sync;
             }
             touchedFrom = from;
@@ -523,8 +515,8 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
 
         /** Populates the pages, or touches them once {@code madvise} cannot be used */
         private void touchPages(final long address, final long length) {
-            if (populates && PreToucher.populatedOrFailed(address, length, writable, preTouchMethod, source, file,
-                    errorListener)) {
+            if (populates && PreToucher.populatedOrFailed(address, length, writable, settings.preTouchMethod(), source,
+                    file, errorListener)) {
                 return;
             }
             populates = false;
@@ -532,10 +524,24 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         }
 
         StringBuilder describeTo(final StringBuilder sb) {
-            if (!adaptive) {
+            if (!settings.adaptive()) {
                 return sb.append("(retouchAfterSync|chunk=").append(chunk).append(')');
             }
             return distance.describeTo(sb.append('(')).append("|chunk=").append(chunk).append(')');
+        }
+    }
+
+    private record TouchAheadSettings(PreTouchMethod preTouchMethod,
+                                      boolean adaptive,
+                                      int maxDistance,
+                                      long leadNanos,
+                                      int chunk) {
+        TouchAheadSettings(final boolean adaptive) {
+            this(MappingConfigurations.defaultPreTouchMethod(),
+                    adaptive,
+                    MappingConfigurations.defaultTouchAheadMax(),
+                    MappingConfigurations.defaultTouchAheadLeadMicros() * 1000L,
+                    MappingConfigurations.defaultTouchAheadChunk());
         }
     }
 
@@ -544,6 +550,7 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
      * between the min and max distance, fixed at the min distance unless adapted. Plain state, one thread only.
      */
     private static final class TouchDistance {
+        private static final int MIN_DISTANCE = 16 * 1024;
         private final ProgressRate rate = new ProgressRate(NanoClock.SYSTEM, 8L * PAGE_SIZE);
         private final int min;
         private final int max;
@@ -552,6 +559,12 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         private int maxUsed;
         private long sum;
         private long adaptations;
+
+        TouchDistance(final TouchAheadSettings settings, final int mappingSize) {
+            this(settings.adaptive() ? AheadToucher.pages(MIN_DISTANCE, mappingSize) : mappingSize,
+                    AheadToucher.pages(settings.maxDistance() == 0 ? mappingSize : settings.maxDistance(), mappingSize),
+                    settings.leadNanos());
+        }
 
         TouchDistance(final int min, final int max, final long leadNanos) {
             this.min = min;
