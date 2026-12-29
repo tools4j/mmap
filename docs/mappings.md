@@ -4,6 +4,7 @@ Contents:
 * [Quick example](#quick-example)
 * [Region overlap](#region-overlap)
 * [Huge pages](#huge-pages)
+* [Touching ahead](#touching-ahead)
 * [Syncing to disk](#syncing-to-disk)
 * [Monitoring](#monitoring)
 * [Concurrent Access](#concurrent-access)
@@ -113,9 +114,8 @@ try (var mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY, config)) {
 The full example is in
 [MappingIntroTest](../mmap-mapping/src/test/java/org/tools4j/mmap/mapping/api/MappingIntroTest.java).
 
-Mapping ahead also pre-touches the pages of the regions it maps, so that the thread using them later takes no page
-faults: through `madvise` on Linux 5.14 or later with Java 22 or later, also for mappings read only, otherwise by
-touching the pages of writable mappings, see [Pre-touching](jvm-options.md#pre-touching).
+Mapping ahead also touches the pages ahead of the mapping's position, so that the thread using them takes no page
+faults, see [Touching ahead](#touching-ahead).
 
 ## Region overlap
 Dynamic mappings map the file in regions of the region size, and every region with an overlap beyond its end: the
@@ -154,6 +154,34 @@ Mappings use huge pages where the file system provides them, on Linux:
 
 Mappings are not advised to use transparent huge pages through `madvise`, so `tmpfs` mounted with `huge=advise`, like
 `/dev/shm`, uses small pages.
+
+## Touching ahead
+A mapping strategy mapping ahead asynchronously also touches the pages ahead of the mapping's position on its mapping
+runtime thread, so that the thread writing or reading them takes no page faults. How far ahead is the touch-ahead mode
+(`AsyncMappingConfigurator.touchAheadMode(..)`, or system property `mmap.mapping.touchAhead`):
+
+| Mode | Touches | Chosen by `AUTO` (default) | Why |
+|---|---|---|---|
+| `ADAPTIVE` | ahead of the position by the distance it moves in a lead time at its rate, 16 KB to 1 MB, at most 32 KB at a time | on disk | pages touched far ahead, long before they are written, hold up writeback: near the disk's limit, touching whole regions had tails of milliseconds |
+| `REGION` | whole regions as they are mapped ahead; on disk, writable mappings also the rest of the region after each sync | in memory: `tmpfs`, `ramfs`, `hugetlbfs` | no writeback to hold up; medians the same as adaptively, tails lower on ARM and mixed on x86-64, and simpler |
+| `OFF` | nothing | | |
+
+Writable mappings are touched for writing, read-only ones for reading. Pages are populated through `madvise` on Linux
+5.14 or later with Java 22 or later, otherwise touched one by one, writing to writable ones and reading read-only ones
+(see [Pre-touching](jvm-options.md#pre-touching)); `madvise` is faster and had lower tails. After a sync, the operating
+system write-protects the synced pages, so writing to them faults again: touching whole regions therefore touches the
+rest of the region again after each sync of a writable file on disk, while touching adaptively retouches the pages
+ahead anyway.
+
+Touching adaptively is tuned by system properties: `mmap.mapping.touchAheadLeadMicros` (the lead time, default
+1000), `mmap.mapping.touchAheadMax` (the max distance in bytes, default 1 MB) and `mmap.mapping.touchAheadChunk` (the
+most touched at a time in bytes, default 32 KB, also for touching after a sync). The distance follows the position's
+average rate plus four times its mean deviation.
+
+The mapping runtime thread backs off when idle (`mmap.mapping.async.mappingRuntimeIdler`) and is not pinned to a CPU
+(`mmap.mapping.async.mappingRuntimeCpus`). Let it busy spin or pin it only on isolated cores: on a machine with four
+cores, both made the latency tails of the threads using the mappings worse. [Benchmarks](benchmarks.md#touching-ahead)
+has the measurements.
 
 ## Syncing to disk
 Data written to a mapping is in the operating system's page cache: it survives a crash of the JVM, as the operating

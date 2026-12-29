@@ -4,6 +4,7 @@ Contents:
 * [Durability](#durability)
 * [Before and after a change](#before-and-after-a-change)
 * [Microbenchmarks](#microbenchmarks)
+* [Touching ahead](#touching-ahead)
 * [All Linux measurements in one go](#all-linux-measurements-in-one-go)
 
 
@@ -130,12 +131,35 @@ writes zeros as well:
 ./gradlew :mmap-perf:jmh -Pjmh='FileExtensionBenchmark'
 ```
 
+## Touching ahead
+The defaults of [touching ahead](mappings.md#touching-ahead) come from `linux-perf.sh` runs (topic `touch-ahead`, see
+below) on GitHub's runners with four CPUs, x86-64 and ARM (Neoverse-N2), Java 25, five runs per scenario of
+`perf-baseline.sh`; their disk is ext4 mounted with `nobarrier` and `data=writeback`, so syncs do not wait for the
+storage to persist the data, and durable latencies there are lower than on a disk that does. Latency in microseconds,
+medians over all receivers of all runs, ARM:
+
+| Scenario | Touching | p50 | p99 | p99.9 | p99.99 |
+|---|---|---|---|---|---|
+| on disk, 1000-byte messages near the disk's limit | whole regions | 0.42 | 103 | 10953 | 12198 |
+| | adaptively | 0.42 | 7.9 | 84 | 501 |
+| on disk, 10000-byte messages at 30k msg/s | whole regions | 0.97 | 3.2 | 18 | 51 |
+| | adaptively | 1.03 | 1.3 | 13 | 55 |
+| on `/dev/shm`, 10000-byte messages at 100k msg/s | whole regions | 0.64 | 1.1 | 14 | 101 |
+| | adaptively | 0.66 | 4.0 | 17 | 355 |
+
+On disk, touching whole regions touches pages long before they are written, which holds up writeback once the disk is
+near its limit; touching adaptively avoids it, with medians up to 7 % higher. In memory there is no writeback: medians
+were the same, and the tails lower with whole regions on ARM, mixed on x86-64, where adaptively was lower with longer
+messages. Populating through `madvise` had lower tails than touching page by page, e.g. on `/dev/shm` at p99.9 4.5
+rather than 10.5 µs in the latency scenario. Letting the mapping runtime busy spin, or pinning it with the sender and
+receiver, raised the tails on these four CPUs.
+
 ## All Linux measurements in one go
 `mmap-perf/linux-perf.sh run` (from source, Linux, Java 25) runs the measurements above that depend on Linux in one
 go: queue latency on disk, `/dev/shm`, `tmpfs` with `huge=always`, and `hugetlbfs` (huge pages, pre-touching), the
-cost of syncing and checksums, the latency of durable messages, zero fill and checksums; the JMH matrix and mmap
-against Chronicle Queue only when named. It writes the results, a `summary.md` comparing the runs, and an archive
-of both to `mmap-perf/results/linux-perf/<timestamp>`:
+cost of syncing and checksums, the latency of durable messages, zero fill and checksums; touching ahead, the JMH matrix
+and mmap against Chronicle Queue only when named. It writes the results, a `summary.md` comparing the runs, and an
+archive of both to `mmap-perf/results/linux-perf/<timestamp>`:
 ```
 sudo mmap-perf/linux-perf-setup.sh setup        # huge pages, the tmpfs mounts and SMT off, needs root
 mmap-perf/linux-perf.sh run                     # about 2.5 hours, --quick about half

@@ -90,8 +90,9 @@ Warnings go to the error listener once per JVM, the one about the file system on
 `fallocate` is detected on the first extension of a file, which is then filled with zeros without trying again.
 
 ### Pre-touching
-A mapping strategy mapping ahead asynchronously pre-touches the pages of each region it maps ahead, so that the thread
-using the region later takes no page faults. On Linux 5.14 or later with Java 22 or later, it populates the pages
+A mapping strategy mapping ahead asynchronously touches the pages ahead of the mapping's position, so that the thread
+using them takes no page faults; how far ahead is described in [Touching ahead](mappings.md#touching-ahead). On Linux
+5.14 or later with Java 22 or later, it populates the pages
 with one `madvise` call through FFM: `MADV_POPULATE_WRITE` for writable mappings, `MADV_POPULATE_READ` for read-only
 ones. Otherwise it touches every page, writing to writable ones and reading read-only ones. On a disk, populating
 64 MB took about a third of the time of touching it. The system property `mmap.mapping.preTouch` selects the method:
