@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-read jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -59,9 +59,6 @@ Topics:
                  regions also syncing every 1 ms, and of length-10000 at 100k msg/s instead on /dev/shm touching
                  whole regions (the default there) through madvise and by touching, and adaptively, with the
                  distances chosen (10 runs of 8 min)
-  touch-read     the runs of touch-ahead touching adaptively on disk and whole regions on /dev/shm, the defaults
-                 there, and the same with the receivers touching nothing ahead, as an experiment on what touching
-                 ahead for reading gains (4 runs of 8 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, mmap without background syncing,
                  RUNS times each (5 min)
@@ -102,7 +99,6 @@ runs_of() {
             checksums) echo long-checksum range-checksum ;;
             touch-ahead) echo ta-adaptive ta-region ta-region-touch ta-adaptive-touch ta-off \
                 ta-adaptive-sync ta-region-sync ta-region-shm ta-region-touch-shm ta-adaptive-shm ;;
-            touch-read) echo ta-adaptive ta-adaptive-noread ta-region-shm ta-region-noread-shm ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) if baseline "$topic" > /dev/null || other "$topic" > /dev/null; then
@@ -119,7 +115,6 @@ baseline() {
     local shm="latency throughput length-1000 length-10000" mode="-Dmmap.mapping.touchAhead"
     local disk="latency throughput length-1000 length-10000-30k" touch="-Dmmap.mapping.preTouch=TOUCH"
     local sync="--sync on --sync-interval 1ms" nosync="--sync-interval 0"
-    local noread="-Dmmap.mapping.touchAheadReadOnly=false"
     case "$1" in
         ta-adaptive) echo "disk|$TOUCH_LOG|$nosync|local disk, touching ahead adaptively, the default|$disk" ;;
         ta-region) echo "disk|$mode=REGION $TOUCH_LOG|$nosync|local disk, touching whole regions|$disk" ;;
@@ -135,10 +130,6 @@ baseline() {
         ta-region-shm) echo "shm|$TOUCH_LOG||/dev/shm, touching whole regions, the default|$shm" ;;
         ta-region-touch-shm) echo "shm|$touch $TOUCH_LOG||/dev/shm, touching whole regions by touching, $(
             )not madvise|$shm" ;;
-        ta-adaptive-noread) echo "disk|$noread $TOUCH_LOG|$nosync|local disk, touching ahead adaptively, the $(
-            )receivers nothing|$disk" ;;
-        ta-region-noread-shm) echo "shm|$noread $TOUCH_LOG||/dev/shm, touching whole regions, the receivers $(
-            )nothing|$shm" ;;
         ta-adaptive-shm) echo "shm|$mode=ADAPTIVE $TOUCH_LOG||/dev/shm, touching ahead adaptively|$shm" ;;
         disk) echo "disk||$nosync|local disk" ;;
         disk-touch) echo "disk|$touch|$nosync|local disk, pre-touching by touching, not madvise" ;;
@@ -612,9 +603,6 @@ COMPARISONS=(
     "ta-adaptive|ta-adaptive-sync|Touch-ahead adaptively: without (before) and with syncing every 1 ms (after), $(
         )on disk"
     "ta-region-shm|ta-adaptive-shm|Touch-ahead: whole regions (before) and adaptively (after), on /dev/shm"
-    "ta-adaptive|ta-adaptive-noread|Touch-ahead adaptively: the receivers too (before) and not (after), on disk"
-    "ta-region-shm|ta-region-noread-shm|Touch-ahead whole regions: the receivers too (before) and not (after), $(
-        )on /dev/shm"
     "ta-region-shm|ta-region-touch-shm|Touch-ahead whole regions: madvise (before) and touching (after), $(
         )on /dev/shm"
     "shm|thp-always|Small and huge pages: /dev/shm (before) and tmpfs huge=always (after)"

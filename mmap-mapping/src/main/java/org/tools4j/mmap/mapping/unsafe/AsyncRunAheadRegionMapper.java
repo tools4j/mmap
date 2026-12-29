@@ -139,12 +139,10 @@ final class AsyncRunAheadRegionMapper implements RegionMapper, Describable {
         this.cachingMapper = cacheFactory.apply(new AheadMapper());
         final RegionMetrics regionMetrics = baseMapper.regionMetrics();
         final File file = baseMapper.fileMapper().file();
-        final boolean writable = baseMapper.accessMode() != AccessMode.READ_ONLY;
-        final TouchAheadMode resolvedTouchAheadMode = writable || MappingConfigurations.defaultTouchAheadReadOnly() ?
-                touchAheadMode.resolve(file) : TouchAheadMode.OFF;
+        final TouchAheadMode resolvedTouchAheadMode = touchAheadMode.resolve(file);
         this.sharedState = new SharedState(cacheSize, regionMetrics, resolvedTouchAheadMode);
-        final AheadToucher toucher = AheadToucher.create(resolvedTouchAheadMode, regionMetrics, writable, this, file,
-                errorListener);
+        final AheadToucher toucher = AheadToucher.create(resolvedTouchAheadMode, regionMetrics,
+                baseMapper.accessMode() != AccessMode.READ_ONLY, this, file, errorListener);
         this.touchAheadMode = resolvedTouchAheadMode;
         this.touchAheadState = toucher == null ? null : toucher.state;
         this.asyncMapper = new AsyncMapper(FileMappers.forThread(baseMapper.fileMapper()), sharedState, toucher);

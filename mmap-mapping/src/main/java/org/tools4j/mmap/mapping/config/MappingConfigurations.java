@@ -294,13 +294,6 @@ public enum MappingConfigurations {
     /** The default touch-ahead mode, used if the touch-ahead property is not set. */
     public static final TouchAheadMode TOUCH_AHEAD_DEFAULT = TouchAheadMode.AUTO;
     /**
-     * Name of the system property telling whether read-only mappings touch ahead as the touch-ahead mode says, or touch
-     * nothing if {@code false}; experimental, to measure what touching ahead for reading gains, and may be removed.
-     */
-    public static final String TOUCH_AHEAD_READ_ONLY_PROPERTY = "mmap.mapping.touchAheadReadOnly";
-    /** The default for read-only mappings touching ahead, true. */
-    public static final boolean TOUCH_AHEAD_READ_ONLY_DEFAULT = true;
-    /**
      * Name of the system property with the lead time of adaptive touch-ahead, as a duration with unit {@code ns},
      * {@code us}, {@code ms} or {@code s}, for instance {@code 500us}.
      */
@@ -457,16 +450,6 @@ public enum MappingConfigurations {
      */
     public static TouchAheadMode defaultTouchAheadMode() {
         return enumProperty(TOUCH_AHEAD_PROPERTY, TouchAheadMode.class, TOUCH_AHEAD_DEFAULT);
-    }
-
-    /**
-     * Returns whether read-only mappings touch ahead, read when a run-ahead region mapper is created; experimental.
-     *
-     * @return the value of system property {@value #TOUCH_AHEAD_READ_ONLY_PROPERTY} if set, else
-     *         {@link #TOUCH_AHEAD_READ_ONLY_DEFAULT}
-     */
-    public static boolean defaultTouchAheadReadOnly() {
-        return booleanProperty(TOUCH_AHEAD_READ_ONLY_PROPERTY, TOUCH_AHEAD_READ_ONLY_DEFAULT);
     }
 
     /**
@@ -725,6 +708,7 @@ public enum MappingConfigurations {
                 value -> mappingRuntimeThreadFactory(MAPPING_RUNTIME_CPUS_PROPERTY, value));
     }
 
+    @SuppressWarnings("SameParameterValue")
     private static ThreadFactory mappingRuntimeThreadFactory(final String propName, final String propVal) {
         try {
             return CpuPinning.threadFactory(MAPPING_RUNTIME_THREAD_NAME_PREFIX, true, CpuLists.parse(propVal),
