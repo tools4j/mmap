@@ -160,7 +160,7 @@ final class AsyncRegionMapper implements RegionMapper, Describable {
 
     @Override
     public TouchAheadState touchAheadState() {
-        return toucher == null ? null : toucher.state;
+        return toucher == null ? null : toucher.state();
     }
 
     @Override

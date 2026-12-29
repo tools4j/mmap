@@ -166,6 +166,10 @@ runtime thread, so that the thread writing or reading them takes no page faults.
 | `REGION` | whole regions as they are mapped ahead; on disk, writable mappings also the rest of the region after each sync | in memory: `tmpfs`, `ramfs`, `hugetlbfs` | no writeback to hold up; medians the same as adaptively, tails lower on ARM and mixed on x86-64, and simpler |
 | `OFF` | nothing | | |
 
+Ahead means in the direction the position moves, so backward iteration is touched ahead too: adaptively, regions
+mapped ahead are touched at the end the position enters them from, their tail when moving backward. A region mapped
+again, after its mapping was released, is touched again, as a new mapping faults on every page.
+
 Writable mappings are touched for writing, read-only ones for reading. Pages are populated through `madvise` on Linux
 5.14 or later with Java 22 or later, otherwise touched one by one, writing to writable ones and reading read-only ones
 (see [Pre-touching](jvm-options.md#pre-touching)); `madvise` is faster and had lower tails. After a sync, the operating
