@@ -304,15 +304,23 @@ public enum MappingConfigurations {
      */
     public static final long TOUCH_AHEAD_LEAD_DEFAULT = 1_000_000L;
     /**
-     * Name of the system property with the max distance in bytes of adaptive touch-ahead, 0 for the mapping size, as on
-     * disk, pages touched far ahead are written back and touched again in vain.
+     * Name of the system property with the min distance in bytes of adaptive touch-ahead, beyond the mapping position's
+     * page, rounded up to whole pages; 0 touches nothing ahead until the position's rate asks for it.
+     */
+    public static final String TOUCH_AHEAD_MIN_PROPERTY = "mmap.mapping.touchAheadMin";
+    /** The default min distance of adaptive touch-ahead, 16 KB. */
+    public static final int TOUCH_AHEAD_MIN_DEFAULT = 16 * 1024;
+    /**
+     * Name of the system property with the max distance in bytes of adaptive touch-ahead, beyond the mapping position's
+     * page, rounded up to whole pages and at least the min distance, 0 for the mapping size, as on disk, pages touched
+     * far ahead are written back and touched again in vain.
      */
     public static final String TOUCH_AHEAD_MAX_PROPERTY = "mmap.mapping.touchAheadMax";
     /** The default max distance of adaptive touch-ahead, 1 MB. */
     public static final int TOUCH_AHEAD_MAX_DEFAULT = 1024 * 1024;
     /**
-     * Name of the system property with the most bytes adaptive touch-ahead touches at a time, 0 for no limit, so that
-     * no single touch keeps the mapping's pages busy for long.
+     * Name of the system property with the most bytes adaptive touch-ahead touches at a time, rounded up to whole
+     * pages, 0 for no limit, so that no single touch keeps the mapping's pages busy for long.
      */
     public static final String TOUCH_AHEAD_CHUNK_PROPERTY = "mmap.mapping.touchAheadChunk";
     /** The default most bytes adaptive touch-ahead touches at a time, 32 KB. */
@@ -462,6 +470,18 @@ public enum MappingConfigurations {
     public static long defaultTouchAheadLeadNanos() {
         return durationNanosProperty(TOUCH_AHEAD_LEAD_PROPERTY, MappingValidations::validateTouchAheadLead,
                 TOUCH_AHEAD_LEAD_DEFAULT);
+    }
+
+    /**
+     * Returns the min distance in bytes of adaptive touch-ahead, read when a run-ahead region mapper is created.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_MIN_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_MIN_DEFAULT}
+     * @throws IllegalArgumentException if the system property value is invalid
+     */
+    public static int defaultTouchAheadMin() {
+        return intProperty(TOUCH_AHEAD_MIN_PROPERTY, MappingValidations::validateTouchAheadMin,
+                TOUCH_AHEAD_MIN_DEFAULT);
     }
 
     /**

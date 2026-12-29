@@ -264,6 +264,10 @@ public enum MappingValidations {
         validateNonNegative("Touch-ahead lead time", leadNanos);
     }
 
+    public static void validateTouchAheadMin(final int minDistance) {
+        validateNonNegative("Touch-ahead min distance", minDistance);
+    }
+
     public static void validateTouchAheadMax(final int maxDistance) {
         validateNonNegative("Touch-ahead max distance", maxDistance);
     }
