@@ -151,7 +151,7 @@ options() {
     fi
     result="${result} --sync on --durable-only --syncer-idler ${idler}"
     case "${sync}" in
-        request:*) echo "${result} --sync-request ${sync#request:}" ;;
+        request:*) echo "${result} --sync-request ${sync#request:} --sync-interval 0" ;;
         interval:*) echo "${result} --sync-interval ${sync#interval:}" ;;
         *) echo "Invalid sync of a scenario: ${sync}" >&2; exit 1 ;;
     esac
