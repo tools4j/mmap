@@ -30,6 +30,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.config.CoreConfigurations;
+import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.AsyncRuntime.Recurring;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
@@ -172,6 +173,31 @@ class AsyncRunAheadRegionMapperTest {
         verify(fileMapper).map(REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
         verify(fileMapper, never()).map(anyLong(), anyInt(), eq(MAP_AND_TOUCH));
         assertTrue(regionMapper.toString().contains("|touchAhead=OFF"), regionMapper.toString());
+    }
+
+    @Test
+    void readOnlyMapAheadTouchesUnlessReadOnlyTouchAheadIsOff() {
+        when(fileMapper.accessMode()).thenReturn(AccessMode.READ_ONLY);
+        final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0);
+        assertEquals(address(0), mapper.map(0, MAP_OR_CREATE));
+        executeAsyncMapper();
+        verify(fileMapper).map(REGION_SIZE, REGION_SIZE, MAP_AND_TOUCH);
+    }
+
+    @Test
+    void readOnlyMapAheadTouchesNothingWithReadOnlyTouchAheadOff() {
+        when(fileMapper.accessMode()).thenReturn(AccessMode.READ_ONLY);
+        System.setProperty(MappingConfigurations.TOUCH_AHEAD_READ_ONLY_PROPERTY, "false");
+        try {
+            final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0);
+            assertEquals(address(0), mapper.map(0, MAP_OR_CREATE));
+            executeAsyncMapper();
+            verify(fileMapper).map(REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
+            verify(fileMapper, never()).map(anyLong(), anyInt(), eq(MAP_AND_TOUCH));
+            assertTrue(regionMapper.toString().contains("|touchAhead=OFF"), regionMapper.toString());
+        } finally {
+            System.clearProperty(MappingConfigurations.TOUCH_AHEAD_READ_ONLY_PROPERTY);
+        }
     }
 
     @Test
