@@ -36,7 +36,7 @@ import java.util.function.Supplier;
 import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNanos;
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultActivePagesSyncRounds;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultActiveWindowSyncIntervalNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxSyncLagNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxSyncRoundTimeNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultRecoveryMode;
@@ -44,7 +44,7 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncClose
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncIntervalNanos;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultSyncerRuntimeSupplier;
 import static org.tools4j.mmap.queue.impl.DurabilityConfigDefaults.DURABILITY_CONFIG_DEFAULTS;
-import static org.tools4j.mmap.queue.impl.QueueValidations.validateActivePagesSyncRounds;
+import static org.tools4j.mmap.queue.impl.QueueValidations.validateActiveWindowSyncInterval;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxSyncLag;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxSyncRoundTime;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateSyncInterval;
@@ -52,7 +52,7 @@ import static org.tools4j.mmap.queue.impl.QueueValidations.validateSyncInterval;
 public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     private final DurabilityConfig defaults;
     private long syncIntervalNanos;
-    private int activePagesSyncRounds;
+    private long activeWindowSyncIntervalNanos;
     private Supplier<? extends AsyncRuntime> syncerRuntimeSupplier;
     private long maxSyncLagNanos;
     private long maxSyncRoundTimeNanos;
@@ -71,7 +71,7 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     @Override
     public DurabilityConfigurator reset() {
         syncIntervalNanos = -1;
-        activePagesSyncRounds = 0;
+        activeWindowSyncIntervalNanos = -1;
         syncerRuntimeSupplier = null;
         maxSyncLagNanos = -1;
         maxSyncRoundTimeNanos = -1;
@@ -100,20 +100,21 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     }
 
     @Override
-    public int activePagesSyncRounds() {
-        if (activePagesSyncRounds <= 0) {
-            activePagesSyncRounds = defaults.activePagesSyncRounds();
+    public long activeWindowSyncIntervalNanos() {
+        if (activeWindowSyncIntervalNanos < 0) {
+            activeWindowSyncIntervalNanos = defaults.activeWindowSyncIntervalNanos();
         }
-        if (activePagesSyncRounds <= 0) {
-            activePagesSyncRounds = defaultActivePagesSyncRounds();
+        if (activeWindowSyncIntervalNanos < 0) {
+            activeWindowSyncIntervalNanos = defaultActiveWindowSyncIntervalNanos();
         }
-        return activePagesSyncRounds;
+        return activeWindowSyncIntervalNanos;
     }
 
     @Override
-    public DurabilityConfigurator activePagesSyncRounds(final int rounds) {
-        validateActivePagesSyncRounds(rounds);
-        this.activePagesSyncRounds = rounds;
+    public DurabilityConfigurator activeWindowSyncInterval(final long interval, final TimeUnit unit) {
+        final long nanos = unit.toNanos(interval);
+        validateActiveWindowSyncInterval(nanos);
+        this.activeWindowSyncIntervalNanos = nanos;
         return this;
     }
 
@@ -234,7 +235,8 @@ public class DurabilityConfiguratorImpl implements DurabilityConfigurator {
     public String toString() {
         return "DurabilityConfiguratorImpl" +
                 ":syncInterval=" + (syncIntervalNanos < 0 ? "unset" : formatDurationNanos(syncIntervalNanos)) +
-                "|activePagesSyncRounds=" + (activePagesSyncRounds <= 0 ? "unset" : activePagesSyncRounds) +
+                "|activeWindowSyncInterval=" + (activeWindowSyncIntervalNanos < 0 ? "unset" :
+                formatDurationNanos(activeWindowSyncIntervalNanos)) +
                 "|syncerRuntimeSupplier=" + syncerRuntimeSupplier +
                 "|maxSyncLag=" + (maxSyncLagNanos < 0 ? "unset" : formatDurationNanos(maxSyncLagNanos)) +
                 "|maxSyncRoundTime=" + (maxSyncRoundTimeNanos < 0 ? "unset" :

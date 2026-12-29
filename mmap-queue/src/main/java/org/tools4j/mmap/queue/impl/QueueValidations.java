@@ -63,10 +63,10 @@ public enum QueueValidations {
         }
     }
 
-    public static void validateActivePagesSyncRounds(final int activePagesSyncRounds) {
-        if (activePagesSyncRounds < 1) {
-            throw new IllegalArgumentException("Active pages sync rounds must be at least 1 but was " +
-                    activePagesSyncRounds);
+    public static void validateActiveWindowSyncInterval(final long activeWindowSyncIntervalNanos) {
+        if (activeWindowSyncIntervalNanos < 0) {
+            throw new IllegalArgumentException("Active window sync interval must not be negative but was " +
+                    activeWindowSyncIntervalNanos + " nanoseconds");
         }
     }
 
