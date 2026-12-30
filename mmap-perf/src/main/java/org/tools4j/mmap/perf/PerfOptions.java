@@ -26,6 +26,7 @@ package org.tools4j.mmap.perf;
 import org.tools4j.mmap.core.idle.IdleMode;
 import org.tools4j.mmap.core.internal.SystemProperties;
 import org.tools4j.mmap.core.pinning.CpuLists;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.MappingStrategy;
 import org.tools4j.mmap.queue.config.SyncMode;
@@ -51,6 +52,7 @@ import java.util.stream.Collectors;
  * @param strategy    the mmap mapping strategy, or null for the system default
  * @param regionSize  the mmap region size, or zero for the system default
  * @param mapAhead    the mmap regions to map ahead by accessors with async mapping, or zero for the system default
+ * @param touchAhead  the mmap touch-ahead mode of accessors with async mapping, or null for the system default
  * @param mappingIdler the idle mode of the mmap mapping runtimes, or null for the system default
  * @param reader      the mmap reader used by receivers
  * @param prefill     the mmap prefill mode of new header and payload file space, or null for the system default
@@ -77,6 +79,7 @@ public record PerfOptions(QueueType queue,
                           MappingStrategy strategy,
                           int regionSize,
                           int mapAhead,
+                          TouchAheadMode touchAhead,
                           IdleMode mappingIdler,
                           ReaderType reader,
                           PrefillMode prefill,
@@ -180,6 +183,9 @@ public record PerfOptions(QueueType queue,
               --region-size <n>          header and payload region size, power of two (default: system default)
               --map-ahead <n>            regions to map ahead by accessors with async mapping, the ahead-mapping
                                          cache size is raised to fit (default: system default)
+              --touch-ahead <mode>       how accessors with async mapping touch pages ahead: %s
+                                         (default: system default, AUTO unless set by system property: ADAPTIVE
+                                         on disk, REGION in memory)
               --mapping-idler <mode>     how the mapping runtimes idle, also touching ahead: %s
                                          (default: system default, BACKOFF unless set by system property)
               --reader <poller|iterator> receivers read with a poller or a continuous entry iterator
@@ -200,6 +206,7 @@ public record PerfOptions(QueueType queue,
               --syncer-idler <mode>      how the syncer runtime idles: %s (default: system
                                          default, BACKOFF unless set by system property)
             """.formatted(MessageCodec.MIN_MESSAGE_LENGTH, DEFAULT_PIN_CPUS, Arrays.stream(MappingStrategy.values())
+                    .map(Enum::name).collect(Collectors.joining(", ")), Arrays.stream(TouchAheadMode.values())
                     .map(Enum::name).collect(Collectors.joining(", ")), IDLE_MODES, IDLE_MODES);
 
     /**
@@ -223,6 +230,7 @@ public record PerfOptions(QueueType queue,
         MappingStrategy strategy = null;
         int regionSize = 0;
         int mapAhead = 0;
+        TouchAheadMode touchAhead = null;
         IdleMode mappingIdler = null;
         ReaderType reader = ReaderType.POLLER;
         PrefillMode prefill = null;
@@ -264,6 +272,7 @@ public record PerfOptions(QueueType queue,
                         case "--strategy" -> strategy = enumValue(MappingStrategy.class, option, value);
                         case "--region-size" -> regionSize = intSize(option, value);
                         case "--map-ahead" -> mapAhead = intNumber(option, value);
+                        case "--touch-ahead" -> touchAhead = enumValue(TouchAheadMode.class, option, value);
                         case "--mapping-idler" -> mappingIdler = enumValue(IdleMode.class, option, value);
                         case "--reader" -> reader = enumValue(ReaderType.class, option, value);
                         case "--prefill" -> prefill = enumValue(PrefillMode.class, option, value);
@@ -278,8 +287,8 @@ public record PerfOptions(QueueType queue,
             }
         }
         return new PerfOptions(queue, messages, warmup, rate, length, senders, receivers, dir, keep, timeout,
-                strategy, regionSize, mapAhead, mappingIdler, reader, prefill, checksums, sync, syncInterval,
-                syncRequest, durableOnly, syncerIdler, pinCpus).validate();
+                strategy, regionSize, mapAhead, touchAhead, mappingIdler, reader, prefill, checksums, sync,
+                syncInterval, syncRequest, durableOnly, syncerIdler, pinCpus).validate();
     }
 
     private PerfOptions validate() {
@@ -295,13 +304,13 @@ public record PerfOptions(QueueType queue,
         check(mapAhead >= 0, "--map-ahead must not be negative");
         check(syncRequest >= 0, "--sync-request must not be negative");
         if (queue != QueueType.MMAP) {
-            check(strategy == null && regionSize == 0 && mapAhead == 0 && mappingIdler == null
+            check(strategy == null && regionSize == 0 && mapAhead == 0 && touchAhead == null && mappingIdler == null
                             && reader == ReaderType.POLLER && prefill == null && checksums == null && sync == null
                             && syncInterval == DEFAULT_SYNC_INTERVAL && syncRequest == 0 && !durableOnly
                             && syncerIdler == null,
-                    "--strategy, --region-size, --map-ahead, --mapping-idler, --reader, --prefill, --checksums, " +
-                            "--sync, --sync-interval, --sync-request, --durable-only and --syncer-idler are only " +
-                            "supported for --queue mmap");
+                    "--strategy, --region-size, --map-ahead, --touch-ahead, --mapping-idler, --reader, --prefill, " +
+                            "--checksums, --sync, --sync-interval, --sync-request, --durable-only and --syncer-idler " +
+                            "are only supported for --queue mmap");
         }
         check(mapAhead == 0 || strategy == null || strategy.mappingStrategyConfig().asyncMapping().isPresent(),
                 "--map-ahead requires a strategy with async mapping, e.g. " + MappingStrategy.AsyncMappingStrategy);

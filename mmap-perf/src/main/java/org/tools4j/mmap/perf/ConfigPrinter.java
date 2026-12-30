@@ -28,7 +28,9 @@ import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.ReaderConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 
+import java.io.File;
 import java.util.Arrays;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
@@ -43,17 +45,20 @@ public enum ConfigPrinter {
     /**
      * Appends the appender and poller header and payload settings of the given config, one line per setting.
      *
-     * @param config the queue config to describe
-     * @param layout the layout of the queue, with the payload overlap size chosen
-     * @param sb     the string builder to append to
+     * @param config    the queue config to describe
+     * @param layout    the layout of the queue, with the payload overlap size chosen
+     * @param directory the queue directory, resolving the touch-ahead mode
+     * @param sb        the string builder to append to
      */
-    public static void describeConfig(final QueueConfig config, final QueueLayoutConfig layout, final StringBuilder sb) {
+    public static void describeConfig(final QueueConfig config, final QueueLayoutConfig layout, final File directory,
+                                      final StringBuilder sb) {
         sb.append("regionSize            : ").append(regionSize(config)).append('\n');
         sb.append("payloadOverlapSize    : ").append(size(layout.payloadOverlapSize())).append('\n');
         sb.append("mappingStrategy       : ").append(mappingStrategy(config)).append('\n');
         sb.append("cacheSize             : ").append(cacheSize(config)).append('\n');
         sb.append("regionsToMapAhead     : ").append(regionsToMapAhead(config)).append('\n');
         sb.append("aheadMappingCacheSize : ").append(aheadMappingCacheSize(config)).append('\n');
+        sb.append("touchAhead            : ").append(touchAhead(config, directory)).append('\n');
         sb.append("maxHeaderFileSize     : ").append(size(config.maxHeaderFileSize())).append(' ')
                 .append(fileMapperType(config, true)).append('\n');
         sb.append("maxPayloadFileSize    : ").append(size(config.maxPayloadFileSize())).append(' ')
@@ -67,16 +72,32 @@ public enum ConfigPrinter {
     }
 
     private static String mappingStrategy(final QueueConfig config) {
-        final String[] strategies = Arrays.stream(strategies(config.appenderConfig(), config.pollerConfig()))
+        return values(Arrays.stream(strategies(config.appenderConfig(), config.pollerConfig()))
                 .map(ConfigPrinter::strategyName)
-                .toArray(String[]::new);
-        if (Arrays.stream(strategies).allMatch(s -> s.equals(strategies[0]))) return strategies[0];
-        return '[' + names(strategies.length, NAMES) + "] = [" + String.join(" / ", strategies) + ']';
+                .toArray(String[]::new));
     }
 
     private static String strategyName(final MappingStrategyConfig config) {
         if (config.asyncMapping().isPresent()) return "async mapping";
         return config.asyncUnmapping().isPresent() ? "sync with async unmapping" : "sync";
+    }
+
+    private static String touchAhead(final QueueConfig config, final File directory) {
+        return values(Arrays.stream(strategies(config.appenderConfig(), config.pollerConfig()))
+                .map(strategy -> touchAhead(strategy, directory))
+                .toArray(String[]::new));
+    }
+
+    private static String touchAhead(final MappingStrategyConfig config, final File directory) {
+        if (config.asyncMapping().isEmpty()) return "n/a";
+        final TouchAheadMode mode = config.asyncMapping().get().touchAheadMode();
+        final TouchAheadMode resolved = mode.resolve(directory);
+        return resolved == mode ? mode.name() : resolved + " (" + mode + ")";
+    }
+
+    private static String values(final String[] values) {
+        if (Arrays.stream(values).allMatch(s -> s.equals(values[0]))) return values[0];
+        return '[' + names(values.length, NAMES) + "] = [" + String.join(" / ", values) + ']';
     }
 
     private static String fileMapperType(final QueueConfig config, final boolean header) {

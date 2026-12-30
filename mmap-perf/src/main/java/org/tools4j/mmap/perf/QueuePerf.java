@@ -113,12 +113,15 @@ public enum QueuePerf {
         //read when mapping runtimes are created; the shared runtime is pinned and idles so only if not created before
         final String mapperCpus = setProperty(MappingConfigurations.MAPPING_RUNTIME_CPUS_PROPERTY,
                 cpus.mapper().length > 0 ? CpuLists.format(cpus.mapper()) : null);
+        final String touchAhead = setProperty(MappingConfigurations.TOUCH_AHEAD_PROPERTY,
+                options.touchAhead() != null ? options.touchAhead().name() : null);
         final String mappingIdler = setProperty(MappingConfigurations.MAPPING_RUNTIME_IDLER_PROPERTY,
                 options.mappingIdler() != null ? options.mappingIdler().name() : null);
         try {
             run(options, cpus);
         } finally {
             restoreProperty(MappingConfigurations.MAPPING_RUNTIME_IDLER_PROPERTY, mappingIdler);
+            restoreProperty(MappingConfigurations.TOUCH_AHEAD_PROPERTY, touchAhead);
             restoreProperty(MappingConfigurations.MAPPING_RUNTIME_CPUS_PROPERTY, mapperCpus);
         }
     }
