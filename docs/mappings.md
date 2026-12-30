@@ -172,10 +172,11 @@ again, after its mapping was released, is touched again, as a new mapping faults
 
 Writable mappings are touched for writing, read-only ones for reading. Pages are populated through `madvise` on Linux
 5.14 or later with Java 22 or later, otherwise touched one by one, writing to writable ones and reading read-only ones
-(see [Pre-touching](jvm-options.md#pre-touching)); `madvise` is faster and had lower tails. After a sync, the operating
-system write-protects the synced pages, so writing to them faults again: touching whole regions therefore touches the
-rest of the region again after each sync of a writable file on disk, while touching adaptively retouches the pages
-ahead anyway.
+(see [Pre-touching](jvm-options.md#pre-touching)); `madvise` is faster and had lower tails on ARM, while on x86-64 in
+memory with long messages touching page by page had lower tails (see [Benchmarks](benchmarks.md#touching-ahead)). After
+a sync, the operating system write-protects the synced pages, so writing to them faults again: touching whole regions
+therefore touches the rest of the region again after each sync of a writable file on disk, while touching adaptively
+retouches the pages ahead anyway.
 
 Touching adaptively is tuned by system properties: `mmap.mapping.touchAheadLead` (the lead time, default
 `1ms`), `mmap.mapping.touchAheadMin` and `mmap.mapping.touchAheadMax` (the min and max distance in bytes beyond the
