@@ -150,9 +150,17 @@ Notable changes per release. Entries are curated from the commits since the prev
   property `mmap.mapping.zeroFill` selects the method: `AUTO` (the default, allocating if native access is enabled),
   `FALLOCATE` (allocating whenever the JVM allows it, warning when writing zeros instead) or `WRITE` (always writing
   zeros), see [Zero fill](docs/jvm-options.md#zero-fill). A file system without `fallocate` is detected once per file.
-- Mapping ahead pre-touches pages with one `madvise` call on 64-bit Linux 5.14 or later with Java 22 or later instead
-  of touching every page: `MADV_POPULATE_WRITE` for writable mappings, about three times as fast on a disk, and
-  `MADV_POPULATE_READ` for read-only ones, which were not pre-touched before; it needs native access, enabled with
+- **Touching ahead:** with async mapping, the mapping thread touches the pages ahead of each mapping's position, so
+  that appenders and readers hardly take page faults, also moving backward, e.g. iterating backward. `TouchAheadMode`
+  `ADAPTIVE` (a distance ahead following the rate the position moves at), `REGION` (every region mapped ahead whole),
+  `OFF`, or `AUTO` (the default: `ADAPTIVE` on disk, `REGION` on a file system in memory), set with
+  `AsyncMappingConfigurator.touchAheadMode(..)` or `mmap.mapping.touchAhead`; adaptive touching is tuned with
+  `mmap.mapping.touchAheadLead`, `touchAheadMin`, `touchAheadMax` and `touchAheadChunk`. Writable files on disk are
+  touched again after a sync, which write-protects the synced pages. See
+  [Touching ahead](docs/mappings.md#touching-ahead).
+- Pages are touched with one `madvise` call on 64-bit Linux 5.14 or later with Java 22 or later instead of touching
+  every page: `MADV_POPULATE_WRITE` for writable mappings, about three times as fast on a disk, and
+  `MADV_POPULATE_READ` for read-only ones, which were not touched before; it needs native access, enabled with
   `--enable-native-access=ALL-UNNAMED`. The system property `mmap.mapping.preTouch` selects the method: `AUTO` (the
   default, through `madvise` if native access is enabled), `MADVISE` (whenever the JVM allows it, warning when
   touching instead) or `TOUCH` (always touching), see [Pre-touching](docs/jvm-options.md#pre-touching).
@@ -177,17 +185,19 @@ Notable changes per release. Entries are curated from the commits since the prev
   created, before closing any of them: that thread should have closed it, and closing one still in use can crash the
   JVM, which the warning then precedes.
 - **Durability:** queues sync their entries to disk, so that they survive a crash of the machine, see
-  [Durability](docs/queues.md#durability). Whether a queue syncs is part of its layout: `SyncMode` `ON`, `OFF` or
-  `AUTO` (the default, off only on a file system in memory such as tmpfs; `SyncMode.resolve(directory)` tells how it
-  resolves), set with `QueueConfigurator.syncMode(..)` or `mmap.queue.syncMode`. `Queue.durability()` returns the
-  queue's `Durability`: `durableIndex()`, `syncState()` (`OFF`, `OK`, `ABORTED` or `FAILED`), `requestSync(index)` and
+  [Durability](docs/queues.md#durability). Whether a queue syncs is part of its layout: `SyncMode` `ON`, `OFF` or `AUTO`
+  (the default, off only on a file system in memory such as tmpfs; `SyncMode.resolve(directory)` tells how it resolves),
+  set with `QueueConfigurator.syncMode(..)` or `mmap.queue.syncMode`. `Queue.durability()` returns the queue's
+  `Durability`: `durableIndex()`, `syncState()` (`OFF`, `OK`, `ABORTED` or `FAILED`), `requestSync(index)` and
   `sync(index, maxWait, unit)`; a syncer syncs the entries of all appenders of all processes in rounds, on request and
-  at an optional interval. `Appender.requestSync()`, `sync(maxWait, unit)`, `isSynced()` and `lastAppendedIndex()`
-  sync the entries appended through an appender; closing an appender requests them, and closing the queue syncs the
-  requested entries, waiting up to a close timeout. Appenders and readers implement `DurabilityStatus`. Configured with
-  `QueueConfigurator.durabilityConfig(..)`: the sync interval, the syncer runtime and its idler, the close timeout, and
-  the thresholds of the warnings that syncing falls behind, lags behind (`maxSyncLag`, default 1 s) or stalls in a
-  round (`maxSyncRoundTime`, default 200 ms); system properties `mmap.queue.syncInterval`,
+  at an interval, 1 ms by default (0 syncs on request only); the pages appenders are still writing are synced less
+  often, every 10 ms by default, as syncing write-protects them. `Appender.requestSync()`, `sync(maxWait, unit)`,
+  `isSynced()` and `lastAppendedIndex()` sync the entries appended through an appender; closing an appender requests
+  them, and closing the queue syncs the requested entries, waiting up to a close timeout. Appenders and readers
+  implement `DurabilityStatus`. Configured with `QueueConfigurator.durabilityConfig(..)`: the sync interval, the syncer
+  runtime and its idler, the close timeout, and the thresholds of the warnings that syncing falls behind, lags behind
+  (`maxSyncLag`, default 1 s) or stalls in a round (`maxSyncRoundTime`, default 200 ms); system properties
+  `mmap.queue.syncInterval`, `mmap.queue.activeWindowSyncInterval`, `mmap.queue.activeWindowSize`,
   `mmap.queue.syncerRuntimeIdler`, `mmap.queue.syncerRuntimeSharingPolicy`, `mmap.queue.syncCloseTimeout`,
   `mmap.queue.maxSyncLag` and `mmap.queue.maxSyncRoundTime`.
 - Readers of durable entries only: `ReaderConfigurator.durableOnly(true)`, or `mmap.queue.pollerDurableOnly`,
@@ -234,8 +244,8 @@ Notable changes per release. Entries are curated from the commits since the prev
   `mmap.mapping.async.mappingCloseTimeout` and `mmap.mapping.async.unmappingCloseTimeout`.
 - `mmap-perf` options for the mmap queue: `--checksums`, `--sync`, `--sync-interval`, `--sync-request <n>` (senders
   request a sync after every n messages), `--durable-only` (receivers read durable messages only, so that the latency
-  includes syncing) and `--syncer-idler`; the script `mmap-perf-sync` in its distribution runs a matrix of durable
-  message latencies, see [Benchmarks](docs/benchmarks.md#durability).
+  includes syncing), `--syncer-idler` and `--touch-ahead`; the script `mmap-perf-sync` in its distribution runs a matrix
+  of durable message latencies, see [Benchmarks](docs/benchmarks.md#durability).
 
 ### Changed
 - The only JVM option needed is `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED` (or `--add-opens`):
@@ -249,6 +259,9 @@ Notable changes per release. Entries are curated from the commits since the prev
   same file in the JVM holds at the time, as the handles of a lock file in the JVM share its channels.
 - `AppendingContext.commit(length)` with an invalid length throws without closing the context, so that the entry can
   still be committed with a valid length or aborted; it used to abort the entry.
+- Regions mapped ahead on a disk are no longer touched whole when mapped, which dirtied pages long before they were
+  written and held up writeback near the disk's limit: touching ahead (see Added) touches adaptively there by default.
+  Mapping ahead no longer touches pages itself, only touching ahead does.
 - An appender that fell behind other appenders catches up with a galloping search for the end of the queue, reading
   about 2·log2(n) headers for n entries appended meanwhile instead of all n.
 
