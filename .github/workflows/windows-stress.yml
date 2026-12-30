@@ -1,17 +1,11 @@
 name: windows-stress
-# Reruns the mmap-mapping tests on Windows to catch an intermittent JVM crash, keeping the crash reports. By hand, or
-# on a push to touch-ahead changing this workflow (temporary, until it is on master and can be started by hand there).
+# Reruns the mmap-mapping tests on Windows to catch an intermittent JVM crash, keeping the crash reports. By hand.
 on:
   workflow_dispatch:
     inputs:
       runs:
         description: 'Test runs per job'
         default: '40'
-  push:
-    branches:
-      - touch-ahead
-    paths:
-      - '.github/workflows/windows-stress.yml'
 
 env:
   GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.warning.mode=summary'
