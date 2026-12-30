@@ -32,8 +32,8 @@ public enum ContiguousMappingSupport {
     SUPPORTED("supported"),
     /** Contiguous mappings need Java 22 or later, and mmap-core built with it. */
     JDK_UNSUPPORTED("contiguous mappings need Java 22 or later, and mmap-core built with it"),
-    /** Contiguous mappings need 64-bit Linux or macOS. */
-    PLATFORM_UNSUPPORTED("contiguous mappings need 64-bit Linux or macOS"),
+    /** Contiguous mappings need 64-bit Linux, macOS or Windows. */
+    PLATFORM_UNSUPPORTED("contiguous mappings need 64-bit Linux, macOS or Windows"),
     /** Native access is not enabled with {@code --enable-native-access}, and mapping without it was not allowed. */
     NATIVE_ACCESS_DISABLED("contiguous mappings need native access, enable it with " +
             "--enable-native-access=ALL-UNNAMED"),
