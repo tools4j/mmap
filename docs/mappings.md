@@ -162,9 +162,13 @@ runtime thread, so that the thread writing or reading them takes no page faults.
 
 | Mode | Touches | Chosen by `AUTO` (default) | Why |
 |---|---|---|---|
-| `ADAPTIVE` | ahead of the position by the distance it moves in a lead time at its rate, 16 KB to 1 MB, at most 32 KB at a time | on disk | pages touched far ahead, long before they are written, hold up writeback: near the disk's limit, touching whole regions had tails of milliseconds |
-| `REGION` | whole regions as they are mapped ahead; on disk, writable mappings also the rest of the region after each sync | in memory: `tmpfs`, `ramfs`, `hugetlbfs` | no writeback to hold up; medians the same as adaptively, tails lower on ARM and mixed on x86-64, and simpler |
+| `ADAPTIVE` | ahead of the position by the distance it moves in a lead time at its rate, 16 KB to 1 MB, at most 32 KB at a time | on disk, and in memory if pages are touched one by one | pages touched far ahead, long before they are written, hold up writeback: near the disk's limit, touching whole regions had tails of milliseconds |
+| `REGION` | whole regions as they are mapped ahead; on disk, writable mappings also the rest of the region after each sync | in memory (`tmpfs`, `ramfs`, `hugetlbfs`) if pages are populated through `madvise` | no writeback to hold up; medians the same as adaptively, tails lower on ARM and mixed on x86-64, and simpler |
 | `OFF` | nothing | | |
+
+Pages are populated through `madvise` on 64-bit Linux with Java 22 or later and native access, unless the pre-touch
+method is `TOUCH` (see below); touching whole regions one page at a time had higher tails than touching adaptively on
+ARM, so `AUTO` touches adaptively in memory there.
 
 Ahead means in the direction the position moves, so backward iteration is touched ahead too: adaptively, regions
 mapped ahead are touched at the end the position enters them from, their tail when moving backward. A region mapped

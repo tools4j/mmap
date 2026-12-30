@@ -23,17 +23,20 @@
  */
 package org.tools4j.mmap.mapping.config;
 
+import org.tools4j.mmap.core.internal.Pages;
+
 /**
  * How mapping ahead pre-touches the pages of a region, faulting them in before the thread using the region gets
  * there: through {@code madvise}, populating the pages with one system call, writable ones with
- * {@code MADV_POPULATE_WRITE} and read-only ones with {@code MADV_POPULATE_READ}, or by touching each page, which
- * writes and therefore works for writable mappings only. {@code madvise} needs 64-bit Linux 5.14 or later, Java 22 or
- * later, and native access, enabled with {@code --enable-native-access=ALL-UNNAMED}; writable pages are touched where
- * it cannot be used, read-only ones left alone. Selected by the system property
- * {@value MappingConfigurations#PRE_TOUCH_PROPERTY}, see {@link MappingConfigurations#defaultPreTouchMethod()}.
+ * {@code MADV_POPULATE_WRITE} and read-only ones with {@code MADV_POPULATE_READ}, or by touching each page, writing to
+ * writable ones without changing them and reading read-only ones. {@code madvise} needs 64-bit Linux 5.14 or later,
+ * Java 22 or later, and native access, enabled with {@code --enable-native-access=ALL-UNNAMED}; pages are touched
+ * where it cannot be used. Selected by the system property {@value MappingConfigurations#PRE_TOUCH_PROPERTY}, see
+ * {@link MappingConfigurations#defaultPreTouchMethod()}.
  * <p>
  * Pre-touching happens only on the thread mapping ahead, that is, with a mapping strategy that maps ahead
- * asynchronously. Warnings go to the error listener once per JVM.
+ * asynchronously. Warnings go to the error listener once per JVM. Whether pages are {@linkplain #populates()
+ * populated} also decides what the touch-ahead mode {@link TouchAheadMode#AUTO} chooses in memory.
  */
 public enum PreTouchMethod {
     /**
@@ -47,6 +50,21 @@ public enum PreTouchMethod {
      * before 5.14, and once the JVM denies native access.
      */
     MADVISE,
-    /** Always touches, never warning; read-only mappings are not pre-touched. */
-    TOUCH
+    /**
+     * Always touches each page, also where {@code madvise} could be used, writing to writable pages without changing
+     * them and reading read-only ones; a fault per page on the thread touching ahead instead of one system call per
+     * range.
+     */
+    TOUCH;
+
+    /**
+     * Returns whether this method populates pages through {@code madvise} in this JVM, as far as known without
+     * populating: false for {@link #TOUCH}, on Java 21 or earlier, on other platforms than Linux, and for {@link #AUTO}
+     * without native access; true otherwise, also if the kernel turns out not to support it, before Linux 5.14.
+     *
+     * @return true if pages are populated
+     */
+    public boolean populates() {
+        return this != TOUCH && Pages.populateAvailable(this == MADVISE);
+    }
 }

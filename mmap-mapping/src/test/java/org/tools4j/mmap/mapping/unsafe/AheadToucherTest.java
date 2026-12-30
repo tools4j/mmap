@@ -26,6 +26,7 @@ package org.tools4j.mmap.mapping.unsafe;
 import org.junit.jupiter.api.Test;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.config.CoreConfigurations;
+import org.tools4j.mmap.mapping.config.PreTouchMethod;
 import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.mapping.impl.RegionMetricsImpl;
 
@@ -38,15 +39,15 @@ import static org.mockito.Mockito.mock;
 import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
 
 /**
- * Unit test for {@link AheadToucher#create(TouchAheadMode, org.tools4j.mmap.mapping.api.RegionMetrics, boolean, File,
- * Describable, org.tools4j.mmap.core.base.ErrorListener)}.
+ * Unit test for {@link AheadToucher#create(TouchAheadMode, PreTouchMethod, org.tools4j.mmap.mapping.api.RegionMetrics,
+ * boolean, File, Describable, org.tools4j.mmap.core.base.ErrorListener)}.
  */
 class AheadToucherTest {
 
     private static final int REGION_SIZE = 64 * PAGE_SIZE;
 
     private static AheadToucher create(final TouchAheadMode mode, final boolean writable, final File file) {
-        return AheadToucher.create(mode, new RegionMetricsImpl(REGION_SIZE, 0), writable, file,
+        return AheadToucher.create(mode, PreTouchMethod.AUTO, new RegionMetricsImpl(REGION_SIZE, 0), writable, file,
                 mock(Describable.class), CoreConfigurations.defaultErrorListener());
     }
 

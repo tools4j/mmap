@@ -65,6 +65,19 @@ public enum Pages {
         return advise(address, length, writable ? MADV_POPULATE_WRITE : MADV_POPULATE_READ, withoutNativeAccess);
     }
 
+    /**
+     * Returns whether pages may be populated, as far as known without populating: false on Java 21 or earlier, on
+     * other platforms than Linux, and without native access unless populating without it; true otherwise, also if the
+     * kernel turns out not to support it, before Linux 5.14.
+     *
+     * @param withoutNativeAccess true to populate also if native access is not enabled, as in
+     *                            {@link #populate(long, long, boolean, boolean)}
+     * @return true if pages may be populated
+     */
+    public static boolean populateAvailable(final boolean withoutNativeAccess) {
+        return Support.UNSUPPORTED == null && (withoutNativeAccess || Support.NATIVE_ACCESS_ENABLED);
+    }
+
     private static PageAdviceResult advise(final long address, final long length, final int advice,
                                            final boolean withoutNativeAccess) {
         final PageAdviceResult unsupported = Support.UNSUPPORTED;

@@ -134,10 +134,10 @@ writes zeros as well:
 
 ## Touching ahead
 The defaults of [touching ahead](mappings.md#touching-ahead) come from `linux-perf.sh` runs (topic `touch-ahead`, see
-below) on GitHub's runners with four CPUs, x86-64 and ARM (Neoverse-N2), Java 25, five runs per scenario of
-`perf-baseline.sh`; their disk is ext4 mounted with `nobarrier` and `data=writeback`, so syncs do not wait for the
-storage to persist the data, and durable latencies there are lower than on a disk that does. Latency in microseconds,
-medians over all receivers of all runs, ARM:
+below) on GitHub's runners with four CPUs, x86-64 (two cores with two threads each) and ARM (Neoverse-N2, four cores),
+Java 25, five runs per scenario of `perf-baseline.sh`; their disk is ext4 mounted with `nobarrier` and `data=writeback`,
+so syncs do not wait for the storage to persist the data, and durable latencies there are lower than on a disk that
+does. Latency in microseconds, medians over all receivers of all runs, ARM:
 
 | Scenario | Touching | p50 | p99 | p99.9 | p99.99 |
 |---|---|---|---|---|---|
@@ -151,11 +151,15 @@ medians over all receivers of all runs, ARM:
 On disk, touching whole regions touches pages long before they are written, which holds up writeback once the disk is
 near its limit; touching adaptively avoids it, with medians up to 7 % higher. In memory there is no writeback: medians
 were the same, and the tails lower with whole regions on ARM, mixed on x86-64, where adaptively was lower with longer
-messages. Populating through `madvise` had lower tails than touching page by page on ARM, e.g. on `/dev/shm` at
-p99.9 2.5 rather than 5.5 µs in the latency scenario, but not on x86-64 with longer messages on `/dev/shm`, where
-populating whole regions had tails at p99.9 of about 1 ms with 1000- and 10000-byte messages, touching page by page
-about 12 µs, in repeated runs. Letting the mapping runtime busy spin, or pinning it with the sender and
-receiver, raised the tails on these four CPUs.
+messages. Populating through `madvise` had lower tails than touching page by page on ARM, e.g. on `/dev/shm` at p99.9
+2.5 rather than 5.5 µs in the latency scenario, but not on x86-64 with longer messages on `/dev/shm`, where populating
+whole regions had tails at p99.9 of about 1 ms with 1000- and 10000-byte messages, touching page by page about 12 µs, in
+repeated runs. Without populating, touching whole regions page by page had higher tails than touching adaptively on ARM,
+e.g. on `/dev/shm` at p99.9 7946 rather than 306 µs in the throughput scenario and 11.7 rather than 7.1 µs with
+1000-byte messages, hence `AUTO` touches adaptively in memory where pages are not populated. On x86-64 it had the lowest
+tails of all, but there the mapping runtime shares a core with the sender or receiver, and touching adaptively keeps it
+busier. Letting the mapping runtime busy spin, or pinning it with the sender and receiver, raised the tails on these
+four CPUs.
 
 Readers gain from touching ahead too: without it, the receivers had 6 to 9 times as many page faults on disk (about
 460k rather than 50k to 70k over all runs) and 1.5 to 4 times as many on `/dev/shm`, and higher tails at p99.9 in

@@ -27,7 +27,9 @@ import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.ReaderConfig;
+import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.mapping.config.PreTouchMethod;
 import org.tools4j.mmap.mapping.config.TouchAheadMode;
 
 import java.io.File;
@@ -59,6 +61,7 @@ public enum ConfigPrinter {
         sb.append("regionsToMapAhead     : ").append(regionsToMapAhead(config)).append('\n');
         sb.append("aheadMappingCacheSize : ").append(aheadMappingCacheSize(config)).append('\n');
         sb.append("touchAhead            : ").append(touchAhead(config, directory)).append('\n');
+        sb.append("preTouch              : ").append(preTouch()).append('\n');
         sb.append("maxHeaderFileSize     : ").append(size(config.maxHeaderFileSize())).append(' ')
                 .append(fileMapperType(config, true)).append('\n');
         sb.append("maxPayloadFileSize    : ").append(size(config.maxPayloadFileSize())).append(' ')
@@ -91,8 +94,14 @@ public enum ConfigPrinter {
     private static String touchAhead(final MappingStrategyConfig config, final File directory) {
         if (config.asyncMapping().isEmpty()) return "n/a";
         final TouchAheadMode mode = config.asyncMapping().get().touchAheadMode();
-        final TouchAheadMode resolved = mode.resolve(directory);
+        final TouchAheadMode resolved = mode.resolve(directory, MappingConfigurations.defaultPreTouchMethod());
         return resolved == mode ? mode.name() : resolved + " (" + mode + ")";
+    }
+
+    private static String preTouch() {
+        final PreTouchMethod method = MappingConfigurations.defaultPreTouchMethod();
+        final PreTouchMethod resolved = method.populates() ? PreTouchMethod.MADVISE : PreTouchMethod.TOUCH;
+        return resolved == method ? method.name() : resolved + " (" + method + ")";
     }
 
     private static String values(final String[] values) {

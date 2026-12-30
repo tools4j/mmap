@@ -25,6 +25,8 @@ package org.tools4j.mmap.mapping.config;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.tools4j.mmap.core.internal.OS;
 
 import java.io.File;
@@ -34,24 +36,37 @@ import java.nio.file.Path;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
- * Unit test for {@link TouchAheadMode}.
+ * Unit test for {@link TouchAheadMode} and {@link PreTouchMethod#populates()}.
  */
 class TouchAheadModeTest {
     @TempDir
     Path tempDir;
 
     @Test
-    void autoTouchesRegionsInMemoryAndAdaptivelyOtherwise() throws IOException {
+    void pagesArePopulatedOnLinuxWithJava22OrLater() {
+        final boolean populates = OS.LINUX && Runtime.version().feature() >= 22;
+        assertEquals(populates, PreTouchMethod.MADVISE.populates());
+        assertEquals(populates, PreTouchMethod.AUTO.populates(), "native access enabled for tests");
+        assertFalse(PreTouchMethod.TOUCH.populates());
+    }
+
+    @ParameterizedTest(name = "preTouch={0}")
+    @EnumSource(PreTouchMethod.class)
+    void autoTouchesRegionsInMemoryIfPopulatingAndAdaptivelyOtherwise(final PreTouchMethod preTouchMethod)
+            throws IOException {
         final boolean inMemory = Set.of("tmpfs", "ramfs", "hugetlbfs").contains(Files.getFileStore(tempDir).type());
-        final TouchAheadMode expected = inMemory ? TouchAheadMode.REGION : TouchAheadMode.ADAPTIVE;
-        assertEquals(expected, TouchAheadMode.AUTO.resolve(tempDir.resolve("file.mmap").toFile()));
-        assertEquals(expected, TouchAheadMode.AUTO.resolve(tempDir.resolve("missing/file.mmap").toFile()),
-                "through the nearest existing ancestor");
+        final TouchAheadMode expected = inMemory && preTouchMethod.populates() ? TouchAheadMode.REGION
+                : TouchAheadMode.ADAPTIVE;
+        assertEquals(expected, TouchAheadMode.AUTO.resolve(tempDir.resolve("file.mmap").toFile(), preTouchMethod));
+        assertEquals(expected, TouchAheadMode.AUTO.resolve(tempDir.resolve("missing/file.mmap").toFile(),
+                preTouchMethod), "through the nearest existing ancestor");
         final File shm = new File("/dev/shm");
         if (OS.LINUX && shm.isDirectory()) {
-            assertEquals(TouchAheadMode.REGION, TouchAheadMode.AUTO.resolve(new File(shm, "file.mmap")), "tmpfs");
+            assertEquals(preTouchMethod.populates() ? TouchAheadMode.REGION : TouchAheadMode.ADAPTIVE,
+                    TouchAheadMode.AUTO.resolve(new File(shm, "file.mmap"), preTouchMethod), "tmpfs");
         }
     }
 
@@ -59,7 +74,7 @@ class TouchAheadModeTest {
     void otherModesAreResolvedAsTheyAre() {
         for (final TouchAheadMode mode : new TouchAheadMode[] {TouchAheadMode.ADAPTIVE, TouchAheadMode.REGION,
                 TouchAheadMode.OFF}) {
-            assertEquals(mode, mode.resolve(null), "without reading the file system");
+            assertEquals(mode, mode.resolve(null, PreTouchMethod.AUTO), "without reading the file system");
         }
     }
 }

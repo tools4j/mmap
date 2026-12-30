@@ -29,6 +29,7 @@ import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
+import org.tools4j.mmap.mapping.config.PreTouchMethod;
 import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.mapping.unsafe.AdaptiveAheadToucher.DistanceSettings;
 
@@ -41,10 +42,11 @@ import java.io.File;
  */
 interface AheadToucher extends Describable {
     /**
-     * Returns a toucher for the resolved touch-ahead mode with the settings of the system properties, retouching
+     * Returns a toucher for the resolved touch-ahead mode with the other settings of the system properties, retouching
      * whole regions after a sync for a writable mapping on disk, or null if touching ahead is off.
      *
      * @param touchAheadMode the resolved touch-ahead mode
+     * @param preTouchMethod how pages are touched
      * @param regionMetrics  the region metrics of the mapping
      * @param writable       whether the mapping is writable
      * @param file           the mapped file
@@ -52,14 +54,13 @@ interface AheadToucher extends Describable {
      * @param errorListener  the listener warned when pages are touched instead of populated
      * @return the toucher, null for {@link TouchAheadMode#OFF}
      */
-    static AheadToucher create(final TouchAheadMode touchAheadMode, final RegionMetrics regionMetrics,
-                               final boolean writable, final File file, final Describable source,
-                               final ErrorListener errorListener) {
+    static AheadToucher create(final TouchAheadMode touchAheadMode, final PreTouchMethod preTouchMethod,
+                               final RegionMetrics regionMetrics, final boolean writable, final File file,
+                               final Describable source, final ErrorListener errorListener) {
         if (touchAheadMode == TouchAheadMode.OFF) {
             return null;
         }
-        final PageToucher pageToucher = new PageToucher(MappingConfigurations.defaultPreTouchMethod(), writable, source,
-                file, errorListener);
+        final PageToucher pageToucher = new PageToucher(preTouchMethod, writable, source, file, errorListener);
         final int chunk = MappingConfigurations.defaultTouchAheadChunk();
         if (touchAheadMode == TouchAheadMode.ADAPTIVE) {
             return new AdaptiveAheadToucher(new DistanceSettings(), chunk, NanoClock.SYSTEM, regionMetrics,
