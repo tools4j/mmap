@@ -150,8 +150,10 @@ medians over all receivers of all runs, ARM:
 On disk, touching whole regions touches pages long before they are written, which holds up writeback once the disk is
 near its limit; touching adaptively avoids it, with medians up to 7 % higher. In memory there is no writeback: medians
 were the same, and the tails lower with whole regions on ARM, mixed on x86-64, where adaptively was lower with longer
-messages. Populating through `madvise` had lower tails than touching page by page, e.g. on `/dev/shm` at p99.9 4.5
-rather than 10.5 µs in the latency scenario. Letting the mapping runtime busy spin, or pinning it with the sender and
+messages. Populating through `madvise` had lower tails than touching page by page on ARM, e.g. on `/dev/shm` at
+p99.9 2.5 rather than 5.5 µs in the latency scenario, but not on x86-64 with longer messages on `/dev/shm`, where
+populating whole regions had tails at p99.9 of about 1 ms with 1000- and 10000-byte messages, touching page by page
+about 12 µs, in repeated runs. Letting the mapping runtime busy spin, or pinning it with the sender and
 receiver, raised the tails on these four CPUs.
 
 Readers gain from touching ahead too: without it, the receivers had 6 to 9 times as many page faults on disk (about
@@ -159,12 +161,27 @@ Readers gain from touching ahead too: without it, the receivers had 6 to 9 times
 most scenarios (e.g. +86 to +126 % on `/dev/shm` in the latency scenario), while medians changed by less than 20 %
 either way.
 
+Touching ahead works backward as well, e.g. for an entry iterator reading backward: `IteratorTouchAheadBenchmark`
+(topic `touch-back`) reads 10M entries of 100 bytes and 3M of 1000 bytes forward and backward, the queue in the page
+cache, with some work between entries. The reading thread's page faults per 1000 entries, on disk and on `/dev/shm`,
+x86-64 and ARM:
+
+| Entries | Touching nothing | Touching adaptively or whole regions |
+|---|---|---|
+| 100 bytes, forward or backward | 1.3 to 1.9 | 0.00 to 0.02 |
+| 1000 bytes, forward or backward | 13 to 16 | 0.02 to 0.08 |
+
+Without touching, only every 16th page faults, as the kernel maps 16 pages around a read fault. With 1000-byte
+entries, touching lowered p99 per entry from 3.0 to 4.0 µs to 0.8 to 1.0 µs on x86-64, and from 1.6 to 2.1 µs to
+0.41 to 0.43 µs on ARM, backward as forward; medians changed little, and the tails beyond p99 were the same with and
+without touching.
+
 ## All Linux measurements in one go
-`mmap-perf/linux-perf.sh run` (from source, Linux, Java 25) runs the measurements above that depend on Linux in one
-go: queue latency on disk, `/dev/shm`, `tmpfs` with `huge=always`, and `hugetlbfs` (huge pages, pre-touching), the
-cost of syncing and checksums, the latency of durable messages, zero fill and checksums; touching ahead, the JMH matrix
-and mmap against Chronicle Queue only when named. It writes the results, a `summary.md` comparing the runs, and an
-archive of both to `mmap-perf/results/linux-perf/<timestamp>`:
+`mmap-perf/linux-perf.sh run` (from source, Linux, Java 25) runs the measurements above that depend on Linux in one go:
+queue latency on disk, `/dev/shm`, `tmpfs` with `huge=always`, and `hugetlbfs` (huge pages, pre-touching), the cost of
+syncing and checksums, the latency of durable messages, zero fill and checksums; touching ahead (`touch-ahead`, and
+reading backward `touch-back`), the JMH matrix and mmap against Chronicle Queue only when named. It writes the results,
+a `summary.md` comparing the runs, and an archive of both to `mmap-perf/results/linux-perf/<timestamp>`:
 ```
 sudo mmap-perf/linux-perf-setup.sh setup        # huge pages, the tmpfs mounts and SMT off, needs root
 mmap-perf/linux-perf.sh run                     # about 2.5 hours, --quick about half
