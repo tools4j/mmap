@@ -32,6 +32,7 @@ import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
+import org.tools4j.mmap.mapping.config.PreTouchMethod;
 import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.mapping.impl.RecurringRunner;
 
@@ -98,13 +99,15 @@ final class AsyncRegionMapper implements RegionMapper, Describable {
         final RegionMetrics regionMetrics = baseMapper.regionMetrics();
         final File file = baseMapper.fileMapper().file();
         final boolean writable = baseMapper.accessMode() != AccessMode.READ_ONLY;
-        final TouchAheadMode resolvedTouchAheadMode = touchAheadMode.resolve(file);
+        final PreTouchMethod preTouchMethod = MappingConfigurations.defaultPreTouchMethod();
+        final TouchAheadMode resolvedTouchAheadMode = touchAheadMode.resolve(file, preTouchMethod);
         this.baseMapper = requireNonNull(baseMapper);
         this.aheadMapper = new AheadMapper(baseMapper, cacheFactory, mapAhead, mapAheadCacheSize);
         this.cachingMapper = aheadMapper.cachingMapper();
         this.lifecycleListener = requireNonNull(lifecycleListener);
         this.touchAheadMode = resolvedTouchAheadMode;
-        this.toucher = AheadToucher.create(resolvedTouchAheadMode, regionMetrics, writable, file, this, errorListener);
+        this.toucher = AheadToucher.create(resolvedTouchAheadMode, preTouchMethod, regionMetrics, writable, file, this,
+                errorListener);
         this.mapAhead = mapAhead;
         final AheadTask aheadTask = new AheadTask(FileMappers.forThread(baseMapper.fileMapper()), aheadMapper, toucher);
         //NOTE: the source of the errors while stopping, which only describes this mapper once it is constructed

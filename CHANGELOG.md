@@ -150,14 +150,14 @@ Notable changes per release. Entries are curated from the commits since the prev
   property `mmap.mapping.zeroFill` selects the method: `AUTO` (the default, allocating if native access is enabled),
   `FALLOCATE` (allocating whenever the JVM allows it, warning when writing zeros instead) or `WRITE` (always writing
   zeros), see [Zero fill](docs/jvm-options.md#zero-fill). A file system without `fallocate` is detected once per file.
-- **Touching ahead:** with async mapping, the mapping thread touches the pages ahead of each mapping's position, so
-  that appenders and readers hardly take page faults, also moving backward, e.g. iterating backward. `TouchAheadMode`
+- **Touching ahead:** with async mapping, the mapping thread touches the pages ahead of each mapping's position, so that
+  appenders and readers hardly take page faults, also moving backward, e.g. iterating backward. `TouchAheadMode`
   `ADAPTIVE` (a distance ahead following the rate the position moves at), `REGION` (every region mapped ahead whole),
-  `OFF`, or `AUTO` (the default: `ADAPTIVE` on disk, `REGION` on a file system in memory), set with
-  `AsyncMappingConfigurator.touchAheadMode(..)` or `mmap.mapping.touchAhead`; adaptive touching is tuned with
-  `mmap.mapping.touchAheadLead`, `touchAheadMin`, `touchAheadMax` and `touchAheadChunk`. Writable files on disk are
-  touched again after a sync, which write-protects the synced pages. See
-  [Touching ahead](docs/mappings.md#touching-ahead).
+  `OFF`, or `AUTO` (the default: `REGION` on a file system in memory if pages are populated through `madvise`, else
+  `ADAPTIVE`), set with `AsyncMappingConfigurator.touchAheadMode(..)` or `mmap.mapping.touchAhead`; adaptive touching is
+  tuned with `mmap.mapping.touchAheadLead`, `touchAheadMin`, `touchAheadMax` and `touchAheadChunk`. Writable files on
+  disk are touched again after a sync, which write-protects the synced pages. See [Touching
+  ahead](docs/mappings.md#touching-ahead).
 - Pages are touched with one `madvise` call on 64-bit Linux 5.14 or later with Java 22 or later instead of touching
   every page: `MADV_POPULATE_WRITE` for writable mappings, about three times as fast on a disk, and
   `MADV_POPULATE_READ` for read-only ones, which were not touched before; it needs native access, enabled with

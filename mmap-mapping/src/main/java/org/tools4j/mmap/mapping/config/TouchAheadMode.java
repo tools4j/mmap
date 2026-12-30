@@ -34,12 +34,14 @@ import java.io.UncheckedIOException;
  * as they are mapped ahead. Pages are touched as the {@link PreTouchMethod} defines, through {@code madvise} or by
  * touching them. A sync write-protects pages, so pages ahead are touched again after a sync of the file.
  * <p>
- * {@link #AUTO} is {@linkplain #resolve(File) resolved} per file when a region mapper is created.
+ * {@link #AUTO} is {@linkplain #resolve(File, PreTouchMethod) resolved} per file when a region mapper is created.
  */
 public enum TouchAheadMode {
     /**
-     * {@link #ADAPTIVE} on disk, and {@link #REGION} on a file system in memory, of type {@code tmpfs}, {@code ramfs}
-     * or {@code hugetlbfs}, where no writeback is held up by pages touched far ahead; the default.
+     * {@link #REGION} on a file system in memory, of type {@code tmpfs}, {@code ramfs} or {@code hugetlbfs}, where no
+     * writeback is held up by pages touched far ahead, if the pre-touch method {@linkplain PreTouchMethod#populates()
+     * populates} pages, and {@link #ADAPTIVE} otherwise: on disk, and in memory where pages are touched one by one;
+     * the default.
      */
     AUTO,
     /**
@@ -61,19 +63,21 @@ public enum TouchAheadMode {
     OFF;
 
     /**
-     * Returns this mode resolved for the given file: {@link #AUTO} as {@link #REGION} if the file is on a file system
-     * in memory, of type {@code tmpfs}, {@code ramfs} or {@code hugetlbfs}, and as {@link #ADAPTIVE} otherwise, the
-     * other modes as they are. Resolving {@link #AUTO} reads the type of the file system of the file, or of its nearest
-     * existing ancestor if it does not exist yet.
+     * Returns this mode resolved for the given file and pre-touch method: {@link #AUTO} as {@link #REGION} if the
+     * pre-touch method {@linkplain PreTouchMethod#populates() populates} pages and the file is on a file system in
+     * memory, of type {@code tmpfs}, {@code ramfs} or {@code hugetlbfs}, and as {@link #ADAPTIVE} otherwise, the
+     * other modes as they are. Resolving {@link #AUTO} with a populating pre-touch method reads the type of the file
+     * system of the file, or of its nearest existing ancestor if it does not exist yet.
      *
-     * @param file the file, or the base file of rolling files, which may not exist yet
+     * @param file           the file, or the base file of rolling files, which may not exist yet
+     * @param preTouchMethod the pre-touch method, e.g. {@link MappingConfigurations#defaultPreTouchMethod()}
      * @return {@link #ADAPTIVE}, {@link #REGION} or {@link #OFF}
-     * @throws UncheckedIOException if this is {@link #AUTO} and the file system of the file cannot be determined
+     * @throws UncheckedIOException if the file system of the file must be and cannot be determined
      */
-    public TouchAheadMode resolve(final File file) {
+    public TouchAheadMode resolve(final File file, final PreTouchMethod preTouchMethod) {
         if (this != AUTO) {
             return this;
         }
-        return FileStores.isInMemory(FileStores.type(file)) ? REGION : ADAPTIVE;
+        return preTouchMethod.populates() && FileStores.isInMemory(FileStores.type(file)) ? REGION : ADAPTIVE;
     }
 }
