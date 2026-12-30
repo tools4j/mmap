@@ -77,7 +77,7 @@ class DynamicMappingImplTest {
         mapping = Mappings.dynamicMutableMapping(tempDir.resolve("dynamic.map").toFile(), OpenMode.OPEN_OR_CREATE);
         regionSize = mapping.regionMetrics().regionSize();
         overlapSize = mapping.regionMetrics().overlapSize();
-        mappingSize = mapping.regionMetrics().mappingSize();
+        mappingSize = (int) mapping.regionMetrics().mappingSize(0);
         assertTrue(overlapSize > 0, "default overlap");
     }
 
@@ -280,8 +280,8 @@ class DynamicMappingImplTest {
             assertFalse(file.exists(), "file not created");
             assertTrue(writer.moveTo(100));
             final long fileLength = file.length();
-            lastRegion = fileLength - writer.regionMetrics().mappingSize();
-            assertEquals(regionSize, lastRegion, "min file size of 2 regions plus overlap");
+            lastRegion = fileLength - writer.regionMetrics().mappingSize(0);
+            assertEquals(0, lastRegion, "min file size of 2 regions, the first one with its overlap");
 
             assertTrue(writer.moveToExisting(lastRegion + 8, 8));
             assertEquals(lastRegion + 8, writer.position());
@@ -305,7 +305,7 @@ class DynamicMappingImplTest {
                 expandableConfig())) {
             assertTrue(writer.moveTo(0));
             final long fileLength = file.length();
-            final long lastRegion = fileLength - writer.regionMetrics().mappingSize();
+            final long lastRegion = fileLength - writer.regionMetrics().mappingSize(0);
 
             assertTrue(writer.binarySearchLast(0, regionSize, m -> true), "every existing position matches");
             assertEquals(lastRegion, writer.position(), "last existing region");
@@ -360,7 +360,7 @@ class DynamicMappingImplTest {
     @Test
     void syncWithinCurrentRegionAndOverlapUsesCurrentMappingOnly() {
         final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(2 * REGION_SIZE);
-        final RegionMapper regionMapper = regionMapper(AccessMode.READ_WRITE, data.address(), REGION_SIZE);
+        final RegionMapper regionMapper = regionMapper(AccessMode.READ_WRITE, data.address(), true);
         try (final DynamicMutableMapping dynamic = new DynamicMappingImpl(regionMapper, false)) {
             assertTrue(dynamic.moveTo(REGION_SIZE + 16L, 64));
             dynamic.sync(REGION_SIZE, 2L * REGION_SIZE);
@@ -368,10 +368,10 @@ class DynamicMappingImplTest {
             verify(regionMapper).sync(REGION_SIZE, data.address(), 0, 2 * REGION_SIZE);
             verify(regionMapper).sync(REGION_SIZE, data.address(), REGION_SIZE - 8, 24);
             verify(regionMapper, never()).syncRegion(anyLong(), anyInt(), anyInt());
-            //one byte beyond the overlap: by regions with their overlaps, the next ones through the region mapper
+            //one byte beyond the overlap: by regions without their overlaps, the next ones through the region mapper
             dynamic.sync(2L * REGION_SIZE - 8, REGION_SIZE + 9);
-            verify(regionMapper).sync(REGION_SIZE, data.address(), REGION_SIZE - 8, REGION_SIZE + 8);
-            verify(regionMapper).syncRegion(2L * REGION_SIZE, 0, REGION_SIZE + 1);
+            verify(regionMapper).sync(REGION_SIZE, data.address(), REGION_SIZE - 8, 8);
+            verify(regionMapper).syncRegion(2L * REGION_SIZE, 0, REGION_SIZE);
             verify(regionMapper).syncRegion(3L * REGION_SIZE, 0, 1);
         }
     }
@@ -448,13 +448,14 @@ class DynamicMappingImplTest {
     private static final int REGION_SIZE = (int) Constants.REGION_SIZE_GRANULARITY;
 
     private static RegionMapper regionMapper(final AccessMode accessMode, final long address) {
-        return regionMapper(accessMode, address, 0);
+        return regionMapper(accessMode, address, false);
     }
 
-    private static RegionMapper regionMapper(final AccessMode accessMode, final long address, final int overlapSize) {
+    private static RegionMapper regionMapper(final AccessMode accessMode, final long address, final boolean overlap) {
         final RegionMapper regionMapper = mock(RegionMapper.class);
         when(regionMapper.accessMode()).thenReturn(accessMode);
-        when(regionMapper.regionMetrics()).thenReturn(new RegionMetricsImpl(REGION_SIZE, overlapSize));
+        when(regionMapper.regionMetrics()).thenReturn(new RegionMetricsImpl(REGION_SIZE, overlap,
+                Long.highestOneBit(Long.MAX_VALUE), false));
         when(regionMapper.map(anyLong(), any(MappingMode.class))).thenReturn(address);
         when(regionMapper.syncRegion(anyLong(), anyInt(), anyInt()))
                 .thenAnswer(invocation -> (long) invocation.getArgument(0) + REGION_SIZE);

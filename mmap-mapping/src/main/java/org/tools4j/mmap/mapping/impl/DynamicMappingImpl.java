@@ -303,9 +303,9 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         }
         final long end = position + length;
         final long mappedPosition = mappedRegionPosition;
-        //NOTE: the loop would sync the next region too, and a range only in the overlap through the next region
-        if (mappedPosition != NULL_POSITION && position >= mappedPosition &&
-                end <= mappedPosition + regionMetrics.mappingSize()) {
+        //NOTE: the loop would sync region by region, a range in the overlap through the next region
+        if (mappedPosition != NULL_POSITION && position >= mappedPosition && length <= Integer.MAX_VALUE &&
+                end <= mappedPosition + regionMetrics.mappingSize(mappedPosition)) {
             regionMapper.sync(mappedPosition, mappedRegionAddress, (int) (position - mappedPosition), (int) length);
             return;
         }
@@ -313,10 +313,9 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
     }
 
     /**
-     * Syncs the range region by region, the current region through its own mapping, others through the region mapper,
-     * which continues after a missing region at the next rolling file, or ends syncing; each region with its overlap as
-     * far as the range reaches into it, as the overlap of the last region of a file is the tail of the file, which the
-     * next region does not map, being in the next rolling file or not existing
+     * Syncs the range region by region, each region without its overlap, the next region, the current region through
+     * its own mapping, others through the region mapper, which continues after a missing region at the next rolling
+     * file, or ends syncing
      */
     private void syncRegions(final long position, final long end) {
         final RegionMetrics metrics = regionMetrics;
@@ -324,12 +323,12 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
         int offset = metrics.regionOffset(position);
         //NOTE: a negative region position ends syncing, or is an overflow beyond the last region
         while (regionPosition >= 0 && regionPosition < end) {
-            final int regionLength = (int) Math.min(end - regionPosition - offset, metrics.mappingSize() - offset);
+            final int syncLength = (int) Math.min(end - regionPosition - offset, metrics.regionSize() - offset);
             if (regionPosition == mappedRegionPosition) {
-                regionMapper.sync(regionPosition, mappedRegionAddress, offset, regionLength);
+                regionMapper.sync(regionPosition, mappedRegionAddress, offset, syncLength);
                 regionPosition += metrics.regionSize();
             } else {
-                regionPosition = regionMapper.syncRegion(regionPosition, offset, regionLength);
+                regionPosition = regionMapper.syncRegion(regionPosition, offset, syncLength);
             }
             offset = 0;
         }

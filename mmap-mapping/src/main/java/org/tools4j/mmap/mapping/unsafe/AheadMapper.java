@@ -82,7 +82,8 @@ final class AheadMapper implements RegionMapper {
         this.baseMapper = requireNonNull(baseMapper);
         this.slots = new MappingSlots(slotCount(mapAhead, mapAheadCacheSize), baseMapper.regionMetrics());
         this.mapAhead = mapAhead;
-        this.maxAheadPosition = baseMapper.fileMapper().mappingLimit() - baseMapper.regionMetrics().mappingSize();
+        //NOTE: the last region of a file with a mapping limit is mapped up to the limit, without overlap
+        this.maxAheadPosition = baseMapper.fileMapper().mappingLimit() - baseMapper.regionMetrics().regionSize();
         //NOTE: last, as the cache factory gets this mapper
         this.cachingMapper = cacheFactory.apply(this);
     }
@@ -125,14 +126,14 @@ final class AheadMapper implements RegionMapper {
     }
 
     @Override
-    public long mapInternal(final long position, final int mappingSize, final MappingMode mode) {
+    public long mapInternal(final long position, final MappingMode mode) {
         long addr = slots.consumeAddressIfMapped(position);
         if (addr >= NULL_ADDRESS) {
             asyncStats++;
         }
         if (addr <= NULL_ADDRESS) {
             syncStats++;
-            addr = baseMapper.mapInternal(position, mappingSize, mode);
+            addr = baseMapper.mapInternal(position, mode);
             if (addr == NULL_ADDRESS) {
                 return NULL_ADDRESS;
             }
@@ -184,14 +185,14 @@ final class AheadMapper implements RegionMapper {
         if (index < 0) {
             return 0;
         }
-        final int mappingSize = regionMetrics().mappingSize();
+        final RegionMetrics metrics = regionMetrics();
         final long requested = slots.requestedPosition(index);
         final long mapped = slots.mappedPosition(index);
         if (mapped != requested) {
             final long addr = slots.mappedAddress(index);
             if (addr != NULL_ADDRESS) {
                 assert mapped != NULL_POSITION;
-                fileMapper.unmap(mapped, addr, mappingSize);
+                fileMapper.unmap(mapped, addr, metrics.mappingSize(mapped));
                 slots.mapped(index, NULL_POSITION, NULL_ADDRESS);
             } else {
                 assert mapped == NULL_POSITION;
@@ -199,7 +200,7 @@ final class AheadMapper implements RegionMapper {
             if (requested != NULL_POSITION) {
                 long mappedAddr;
                 try {
-                    mappedAddr = fileMapper.map(requested, mappingSize, MappingMode.MAP_OR_CREATE);
+                    mappedAddr = fileMapper.map(requested, metrics.mappingSize(requested), MappingMode.MAP_OR_CREATE);
                     if (mappedAddr > NULL_ADDRESS) {
                         callback.onMapped(requested, mappedAddr);
                     }
@@ -216,8 +217,8 @@ final class AheadMapper implements RegionMapper {
     }
 
     @Override
-    public void unmapInternal(final long position, final long address, final int mappingSize) {
-        baseMapper.unmapInternal(position, address, mappingSize);
+    public void unmapInternal(final long position, final long address) {
+        baseMapper.unmapInternal(position, address);
     }
 
     @Override
@@ -305,7 +306,7 @@ final class AheadMapper implements RegionMapper {
         private final MutableMemoryBuffer entries;
         private final int slots;
         private final int indexMask;
-        private final int mappingSize;
+        private final RegionMetrics regionMetrics;
         private final int regionSizeShift;
 
         MappingSlots(final int slots, final RegionMetrics regionMetrics) {
@@ -315,7 +316,7 @@ final class AheadMapper implements RegionMapper {
             this.entries = MemoryBuffers.allocateDirect(slots * ENTRY_LENGTH, PADDING_LENGTH);
             this.slots = slots;
             this.indexMask = slots - 1;
-            this.mappingSize = regionMetrics.mappingSize();
+            this.regionMetrics = regionMetrics;
             this.regionSizeShift = Integer.SIZE - Integer.numberOfLeadingZeros(regionSize - 1);
             for (int i = 0; i < slots; i++) {
                 put(i, REQ_SEQUENCE_OFFSET, NULL_SEQUENCE);
@@ -463,7 +464,7 @@ final class AheadMapper implements RegionMapper {
                 put(i, MAP_POSITION_OFFSET, NULL_POSITION);
                 put(i, MAP_ADDRESS_OFFSET, NULL_ADDRESS);
                 if (pos != NULL_POSITION && addr != NULL_ADDRESS) {
-                    fileMapper.unmap(pos, addr, mappingSize);
+                    fileMapper.unmap(pos, addr, regionMetrics.mappingSize(pos));
                 }
             }
         }

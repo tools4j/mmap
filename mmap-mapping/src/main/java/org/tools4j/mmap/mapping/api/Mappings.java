@@ -297,8 +297,7 @@ public enum Mappings {
 
     private static RegionMapper regionMapper(final File file,
                                              final OpenMode openMode,
-                                             final MappingConfig mappingConfig) {
-        final MappingConfig config = FileMappers.resolveOverlapSize(file, mappingConfig);
+                                             final MappingConfig config) {
         final FileMapper fileMapper = FileMappers.create(file, openMode.accessMode(), config);
         return RegionMappers.create(fileMapper, config);
     }

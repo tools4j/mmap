@@ -36,6 +36,7 @@ import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultFileI
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultFilesToCreateAhead;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMaxFileSize;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMaxOpenFiles;
+import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultOverlap;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMinFileSize;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultRegionSize;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultRollFiles;
@@ -68,8 +69,8 @@ public enum MappingConfigDefaults implements MappingConfig {
     }
 
     @Override
-    public int overlapSize() {
-        return OVERLAP_SIZE_AUTO;
+    public boolean overlap() {
+        return defaultOverlap();
     }
 
     @Override

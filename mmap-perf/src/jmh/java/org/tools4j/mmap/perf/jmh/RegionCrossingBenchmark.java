@@ -71,7 +71,8 @@ import java.util.stream.Stream;
 public class RegionCrossingBenchmark {
     private static final int REGION_SIZE = 64 * 1024;
     private static final int REGIONS = 4;//crossed in turn, fewer than cached, a power of two
-    private static final RegionMetrics REGION_METRICS = new RegionMetricsImpl(REGION_SIZE, 0);
+    private static final RegionMetrics REGION_METRICS = new RegionMetricsImpl(REGION_SIZE, false,
+            (long) REGION_SIZE * REGIONS, false);
     private static final int CACHE_SIZE = 8;
     private static final int POLLUTION_ROUNDS = 200_000;
 
@@ -119,7 +120,7 @@ public class RegionCrossingBenchmark {
         final File file = directory.resolve(name + ".map").toFile();
         final MappingConfig config = MappingConfig.configure()
                 .regionSize(REGION_SIZE)
-                .overlapSize(REGION_METRICS.overlapSize())
+                .overlap(false)
                 .maxFileSize((long) REGION_SIZE * REGIONS)
                 .expandFile(false)
                 .rollFiles(false)

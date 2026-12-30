@@ -60,14 +60,14 @@ final class WindowToucher implements Describable {
     WindowToucher(final LongToIntFunction distanceAt, final boolean touchedWhole, final int chunk,
                   final RegionMetrics regionMetrics, final PageToucher pageToucher) {
         this.distanceAt = requireNonNull(distanceAt);
-        this.window = new TouchWindow(touchedWhole, chunk, regionMetrics.mappingSize());
+        this.window = new TouchWindow(touchedWhole, chunk, regionMetrics.regionSize());
         this.regionMask = regionMetrics.regionSize() - 1;
         this.pageToucher = requireNonNull(pageToucher);
     }
 
-    /** The distance rounded up to whole pages, at most the mapping size */
-    static int pages(final long distance, final int mappingSize) {
-        return (int) Math.min((distance + PAGE_SIZE - 1) & -PAGE_SIZE, mappingSize);
+    /** The distance rounded up to whole pages, at most the region size */
+    static int pages(final long distance, final int regionSize) {
+        return (int) Math.min((distance + PAGE_SIZE - 1) & -PAGE_SIZE, regionSize);
     }
 
     /** The requester's region and position, published by its mapping */
@@ -125,7 +125,8 @@ final class WindowToucher implements Describable {
         private final boolean touchedWhole;
         /** The most bytes touched per round, 0 for no limit */
         private final int chunk;
-        private final int mappingSize;
+        /** The end of the window, the region end, as pages beyond are touched through the next region's mapping */
+        private final int regionSize;
         private long regionAddress = NULL_ADDRESS;
         private long syncCount;
         private long previousPosition = NULL_POSITION;
@@ -135,10 +136,10 @@ final class WindowToucher implements Describable {
         private long start;
         private long end;
 
-        TouchWindow(final boolean touchedWhole, final int chunk, final int mappingSize) {
+        TouchWindow(final boolean touchedWhole, final int chunk, final int regionSize) {
             this.touchedWhole = touchedWhole;
-            this.chunk = chunk == 0 ? 0 : pages(chunk, mappingSize);
-            this.mappingSize = mappingSize;
+            this.chunk = chunk == 0 ? 0 : pages(chunk, regionSize);
+            this.regionSize = regionSize;
         }
 
         /**
@@ -159,7 +160,7 @@ final class WindowToucher implements Describable {
             final long own = synced ? 0 : PAGE_SIZE;
             final long from = address + (back ? Math.max(page - distance, 0) : page + own);
             final long to = address + (back ? page + PAGE_SIZE - own : Math.min(page + PAGE_SIZE + distance,
-                    mappingSize));
+                    regionSize));
             if (address != regionAddress || back != backward || synced) {
                 regionAddress = address;
                 syncCount = sync;

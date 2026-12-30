@@ -140,15 +140,15 @@ record SyncRegionMapperAsyncUnmapper(AsyncRuntime asyncRuntime,
     }
 
     @Override
-    public long mapInternal(final long position, final int mappingSize, final MappingMode mode) {
-        final long addr = fileMapper.map(position, mappingSize, mode);
+    public long mapInternal(final long position, final MappingMode mode) {
+        final long addr = fileMapper.map(position, regionMetrics.mappingSize(position), mode);
         return addr > 0 ? addr : NULL_ADDRESS;
     }
 
     @Override
-    public void unmapInternal(final long position, final long address, final int mappingSize) {
+    public void unmapInternal(final long position, final long address) {
         if (!asyncUnmapper.unmap(position, address)) {
-            fileMapper.unmap(position, address, mappingSize);
+            fileMapper.unmap(position, address, regionMetrics.mappingSize(position));
         }
     }
 
@@ -229,7 +229,7 @@ record SyncRegionMapperAsyncUnmapper(AsyncRuntime asyncRuntime,
             final long addr = buffer.getLong(offset + Long.BYTES);
             buffer.setMemory(offset, Long.BYTES + Long.BYTES, (byte)0);
             buffer.putIntRelease(CONSUMER_OFFSET, ixConsumerNew);
-            fileMapper.unmap(pos, addr, regionMetrics.mappingSize());
+            fileMapper.unmap(pos, addr, regionMetrics.mappingSize(pos));
             return 1;
         }
 

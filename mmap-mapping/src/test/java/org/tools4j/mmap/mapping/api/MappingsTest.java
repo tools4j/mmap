@@ -42,6 +42,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -50,8 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MappingsTest {
 
     private static final int REGION_SIZE = MappingConfigurations.defaultRegionSize();
-    private static final int OVERLAP_SIZE = MappingConfigurations.defaultOverlapSize();//AUTO, not on hugetlbfs
-    private static final int MAPPING_SIZE = REGION_SIZE + OVERLAP_SIZE;
+    private static final int MAPPING_SIZE = 2 * REGION_SIZE;//with overlap by default
     private static final long VALUE = 0x0123456789abcdefL;
 
     @TempDir
@@ -211,7 +211,7 @@ class MappingsTest {
             assertEquals(MAPPING_SIZE - 100, mapping.length());
             mapping.buffer().putLong(0, VALUE);
             assertTrue(mapping.moveTo(3L * REGION_SIZE, DynamicMapping.STRETCH_LENGTH));
-            assertEquals(MAPPING_SIZE, mapping.length(), "last region of file with overlap");
+            assertEquals(REGION_SIZE, mapping.length(), "last region of file without overlap");
             mapping.buffer().putLong(REGION_SIZE - Long.BYTES, VALUE);
         }
         try (final DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY, smallSyncConfig())) {
@@ -241,18 +241,21 @@ class MappingsTest {
 
     @ParameterizedTest(name = "expandFile={0}")
     @ValueSource(booleans = {false, true})
-    void filesAreLargerThanMaxFileSizeByOverlap(final boolean expandFile) {
+    void filesHaveMaxFileSizeAndMappingOfLastRegionEndsThere(final boolean expandFile) {
         final File file = tempDir.resolve("max-size.map").toFile();
         final MappingConfig config = MappingConfig.configure(smallSyncConfig()).expandFile(expandFile);
-        final long lastPosition = 4L * REGION_SIZE - Integer.BYTES;
+        final long lastPosition = 4L * REGION_SIZE - Long.BYTES;
         try (final DynamicMutableMapping mapping = Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE,
                 config)) {
             assertTrue(mapping.moveTo(3L * REGION_SIZE, DynamicMapping.STRETCH_LENGTH));
-            assertEquals(MAPPING_SIZE, mapping.length(), "last region of file with overlap");
-            assertTrue(mapping.moveTo(lastPosition, mapping.safeLength(Integer.BYTES)), "crossing max file size");
+            assertEquals(REGION_SIZE, mapping.length(), "last region of file without overlap");
+            final int safeLength = mapping.safeLength(Long.BYTES);
+            assertThrows(IllegalArgumentException.class, () -> mapping.moveTo(lastPosition, safeLength),
+                    "crossing max file size");
+            assertTrue(mapping.moveTo(lastPosition, Long.BYTES));
             mapping.buffer().putLong(0, VALUE);
         }
-        assertEquals(4L * REGION_SIZE + OVERLAP_SIZE, file.length());
+        assertEquals(4L * REGION_SIZE, file.length());
         try (final DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY, config)) {
             assertTrue(mapping.moveTo(lastPosition, Long.BYTES));
             assertEquals(VALUE, mapping.buffer().getLong(0));
@@ -260,17 +263,17 @@ class MappingsTest {
     }
 
     @Test
-    void fileIsReadWithSmallerOverlap() {
-        final File file = tempDir.resolve("smaller-overlap.map").toFile();
+    void fileWrittenWithOverlapIsReadWithout() {
+        final File file = tempDir.resolve("read-without-overlap.map").toFile();
         final MappingConfig withOverlap = MappingConfig.configure(smallSyncConfig())
-                .expandFile(false).maxFileSize(2L * REGION_SIZE).overlapSize(REGION_SIZE);
+                .expandFile(false).maxFileSize(2L * REGION_SIZE).overlap(true);
         try (final DynamicMutableMapping mapping = Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE,
                 withOverlap)) {
             assertTrue(mapping.moveTo(REGION_SIZE - Integer.BYTES, Long.BYTES));
             mapping.buffer().putLong(0, VALUE);
         }
-        assertEquals(3L * REGION_SIZE, file.length());
-        final MappingConfig noOverlap = MappingConfig.configure(withOverlap).overlapSize(0);
+        assertEquals(2L * REGION_SIZE, file.length());
+        final MappingConfig noOverlap = MappingConfig.configure(withOverlap).overlap(false);
         try (final DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY, noOverlap)) {
             assertTrue(mapping.moveTo(REGION_SIZE - Integer.BYTES, DynamicMapping.STRETCH_LENGTH));
             assertEquals(Integer.BYTES, mapping.length(), "no overlap");
@@ -281,11 +284,12 @@ class MappingsTest {
         }
     }
 
-    @Test
-    void lastRegionIsNotAvailableToReaderWithLargerOverlap() {
-        final File file = tempDir.resolve("larger-overlap.map").toFile();
+    @ParameterizedTest(name = "expandFile={0}")
+    @ValueSource(booleans = {false, true})
+    void fileWrittenWithoutOverlapIsReadWith(final boolean expandFile) {
+        final File file = tempDir.resolve("read-with-overlap.map").toFile();
         final MappingConfig noOverlap = MappingConfig.configure(smallSyncConfig())
-                .expandFile(false).maxFileSize(2L * REGION_SIZE).overlapSize(0);
+                .expandFile(expandFile).maxFileSize(2L * REGION_SIZE).overlap(false);
         try (final DynamicMutableMapping mapping = Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE,
                 noOverlap)) {
             assertTrue(mapping.moveTo(REGION_SIZE - Integer.BYTES));
@@ -294,41 +298,22 @@ class MappingsTest {
             mapping.buffer().putInt(0, (int) (VALUE >>> Integer.SIZE));
         }
         assertEquals(2L * REGION_SIZE, file.length());
-        final MappingConfig withOverlap = MappingConfig.configure(noOverlap).overlapSize(REGION_SIZE);
+        final MappingConfig withOverlap = MappingConfig.configure(noOverlap).overlap(true);
         try (final DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY, withOverlap)) {
-            assertTrue(mapping.moveTo(REGION_SIZE - Integer.BYTES, Long.BYTES), "first region covered by the file");
+            assertTrue(mapping.moveTo(REGION_SIZE - Integer.BYTES, Long.BYTES), "both regions covered by the file");
             assertEquals(VALUE, mapping.buffer().getLong(0));
-            assertFalse(mapping.moveTo(REGION_SIZE), "last region with overlap beyond the file");
+            assertTrue(mapping.moveTo(REGION_SIZE, DynamicMapping.STRETCH_LENGTH), "last region");
+            assertEquals(REGION_SIZE, mapping.length(), "ending at the end of the file");
         }
-    }
-
-    @ParameterizedTest(name = "expandFile={0}")
-    @ValueSource(booleans = {false, true})
-    void writerWithLargerOverlapGrowsFile(final boolean expandFile) {
-        final File file = tempDir.resolve("grow-overlap.map").toFile();
-        final MappingConfig noOverlap = MappingConfig.configure(smallSyncConfig())
-                .expandFile(expandFile).maxFileSize(2L * REGION_SIZE).overlapSize(0);
-        try (final DynamicMutableMapping mapping = Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE,
-                noOverlap)) {
-            assertTrue(mapping.moveTo(REGION_SIZE));
-        }
-        assertEquals(2L * REGION_SIZE, file.length());
-        final MappingConfig withOverlap = MappingConfig.configure(noOverlap).overlapSize(REGION_SIZE);
-        try (final DynamicMutableMapping mapping = Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE,
-                withOverlap)) {
-            assertTrue(mapping.moveTo(REGION_SIZE));
-            assertEquals(2 * REGION_SIZE, mapping.length());
-        }
-        assertEquals(3L * REGION_SIZE, file.length());
     }
 
     /**
-     * The overlap of the last region of every rolling file is the tail of that file, not continued in the next file,
-     * with the single-threaded and the concurrent rolling file mapper.
+     * The mapping of the last region of every rolling file ends at the end of the file, with the single-threaded and
+     * the concurrent rolling file mapper.
      */
     @ParameterizedTest(name = "asyncMapping={0}")
     @ValueSource(booleans = {true, false})
-    void overlapOfLastRegionIsTailOfRollingFile(final boolean asyncMapping) {
+    void mappingOfLastRegionOfRollingFileEndsAtFileEnd(final boolean asyncMapping) {
         final MappingConfig config = MappingConfig.configure()
                 .rollFiles(true)
                 .maxFileSize(2L * REGION_SIZE)
@@ -336,31 +321,28 @@ class MappingsTest {
                 .mappingStrategy(asyncMapping
                         ? MappingStrategyConfig.getDefaultAsync()
                         : MappingStrategyConfig.getDefaultSync());
-        final File file = tempDir.resolve("rolling-overlap.map").toFile();
+        final File file = tempDir.resolve("rolling-end.map").toFile();
         try (final DynamicMutableMapping mapping = Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE,
                 config)) {
             for (int fileIndex = 0; fileIndex < 3; fileIndex++) {
                 final long fileEnd = (fileIndex + 1) * 2L * REGION_SIZE;
-                assertTrue(mapping.moveTo(fileEnd - Integer.BYTES, Long.BYTES), "file end " + fileIndex);
-                mapping.buffer().putLong(0, VALUE + fileIndex);
                 assertTrue(mapping.moveTo(fileEnd - REGION_SIZE, DynamicMapping.STRETCH_LENGTH));
-                assertEquals(MAPPING_SIZE, mapping.length(), "last region of file " + fileIndex);
+                assertEquals(REGION_SIZE, mapping.length(), "last region of file " + fileIndex);
+                assertThrows(IllegalArgumentException.class, () -> mapping.moveTo(fileEnd - Integer.BYTES,
+                        Long.BYTES), "file end " + fileIndex);
+                assertTrue(mapping.moveTo(fileEnd - Long.BYTES, Long.BYTES), "file end " + fileIndex);
+                mapping.buffer().putLong(0, VALUE + fileIndex);
             }
         }
         for (int fileIndex = 0; fileIndex < 3; fileIndex++) {
-            final File rollingFile = tempDir.resolve("rolling-overlap_" + fileIndex + ".map").toFile();
-            assertEquals(2L * REGION_SIZE + OVERLAP_SIZE, rollingFile.length(), "file " + fileIndex);
+            final File rollingFile = tempDir.resolve("rolling-end_" + fileIndex + ".map").toFile();
+            assertEquals(2L * REGION_SIZE, rollingFile.length(), "file " + fileIndex);
         }
         try (final DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY, config)) {
             for (int fileIndex = 2; fileIndex >= 0; fileIndex--) {
                 final long fileEnd = (fileIndex + 1) * 2L * REGION_SIZE;
-                assertTrue(mapping.moveTo(fileEnd - Integer.BYTES, Long.BYTES));
+                assertTrue(mapping.moveTo(fileEnd - Long.BYTES, Long.BYTES));
                 assertEquals(VALUE + fileIndex, mapping.buffer().getLong(0), "file " + fileIndex);
-                if (fileIndex < 2) {
-                    assertTrue(mapping.moveTo(fileEnd, Integer.BYTES));
-                    assertEquals(0, mapping.buffer().getInt(0), "next file not continuing the tail of file " +
-                            fileIndex);
-                }
             }
         }
     }

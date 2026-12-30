@@ -27,12 +27,9 @@ import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
-import org.tools4j.mmap.mapping.config.MappingConfigurations;
-import org.tools4j.mmap.mapping.impl.MappingConfigImpl;
 import org.tools4j.mmap.mapping.impl.MappingValidations;
 
 import java.io.File;
-import java.io.UncheckedIOException;
 
 import static java.util.Objects.requireNonNull;
 
@@ -41,8 +38,7 @@ public enum FileMappers {
     ;
     public static FileMapper create(final File file,
                                     final AccessMode accessMode,
-                                    final MappingConfig mappingConfig) {
-        final MappingConfig config = resolveOverlapSize(file, mappingConfig);
+                                    final MappingConfig config) {
         switch (accessMode) {
             case READ_ONLY:
                 if (config.rollFiles()) {
@@ -61,61 +57,14 @@ public enum FileMappers {
                 }
                 if (config.expandFile()) {
                     return new ExpandableSizeFileMapper(file, config.minFileSize(), config.maxFileSize(),
-                            config.regionSize(), config.overlapSize(), config.fileInitialiser(),
-                            config.lifecycleListener(), config.errorListener());
+                            config.regionSize(), config.fileInitialiser(), config.lifecycleListener(),
+                            config.errorListener());
                 }
-                return new FixedSizeFileMapper(file, config.maxFileSize() + config.overlapSize(), accessMode,
-                        config.fileInitialiser(), config.lifecycleListener(), config.errorListener());
+                return new FixedSizeFileMapper(file, config.maxFileSize(), accessMode, config.fileInitialiser(),
+                        config.lifecycleListener(), config.errorListener());
             default:
                 throw new IllegalArgumentException("Unsupported access mode: " + accessMode);
         }
-    }
-
-    /**
-     * Returns the given config if its overlap size is set, and otherwise a copy with the overlap size chosen for the
-     * file: 0 on {@code hugetlbfs}, else the {@linkplain MappingConfigurations#defaultOverlapSize() default}.
-     *
-     * @param file   the file, or base file of rolling files, which may not exist yet, nor its directory
-     * @param config the mapping config, with overlap size {@link MappingConfig#OVERLAP_SIZE_AUTO} or set
-     * @return the config with an overlap size other than {@link MappingConfig#OVERLAP_SIZE_AUTO}
-     * @throws IllegalArgumentException if the overlap size chosen is greater than the region size
-     * @throws UncheckedIOException     if the file system of the file cannot be determined
-     */
-    public static MappingConfig resolveOverlapSize(final File file, final MappingConfig config) {
-        if (config.overlapSize() != MappingConfig.OVERLAP_SIZE_AUTO) {
-            return config;
-        }
-        final int overlapSize = resolveOverlapSizeAuto(file, config.regionSize());
-        return new MappingConfigImpl(
-                config.minFileSize(), config.maxFileSize(), config.regionSize(), overlapSize, config.expandFile(),
-                config.rollFiles(), config.maxOpenFiles(), config.filesToCreateAhead(), config.fileInitialiser(),
-                config.mappingStrategy().toImmutableConfig(), config.lifecycleListener(), config.errorListener()
-        );
-    }
-
-    /**
-     * Returns the overlap size chosen for a file whose mapping config has overlap size
-     * {@link MappingConfig#OVERLAP_SIZE_AUTO}: 0 on {@code hugetlbfs}, else the
-     * {@linkplain MappingConfigurations#defaultOverlapSize() default}.
-     *
-     * @param file       the file, or base file of rolling files, which may not exist yet, nor its directory
-     * @param regionSize the region size of the mapping config
-     * @return the overlap size chosen, at most the region size
-     * @throws IllegalArgumentException if the default overlap size is greater than the region size
-     * @throws UncheckedIOException     if the file system of the file cannot be determined
-     */
-    public static int resolveOverlapSizeAuto(final File file, final int regionSize) {
-        if (FileStores.hugePageSize(file) != 0) {
-            return 0;
-        }
-        final int overlapSize = MappingConfigurations.defaultOverlapSize();
-        if (overlapSize <= regionSize) {
-            return overlapSize;
-        }
-        throw new IllegalArgumentException("Overlap size " + overlapSize + " for file " + file.getAbsolutePath() +
-                " is greater than the region size " + regionSize + ", chosen as it is not configured; " +
-                "configure one, or set " + MappingConfigurations.OVERLAP_SIZE_PROPERTY +
-                " for all mappings not configuring one, to at most " + regionSize);
     }
 
     /**

@@ -60,21 +60,17 @@ public enum RegionMappers {
     }
 
     /**
-     * Creates a region mapper for the given file mapper with region size, overlap size, mapping strategy and
+     * Creates a region mapper for the given file mapper with region size, overlap, max file size, mapping strategy and
      * listeners from the given mapping configuration.
      *
      * @param fileMapper the file mapper to map and unmap regions of
-     * @param config     the mapping configuration with region size, overlap size, mapping strategy and listeners,
-     *                   its overlap size resolved for the file through {@link FileMappers#resolveOverlapSize}
+     * @param config     the mapping configuration with region size, overlap, max file size, mapping strategy and
+     *                   listeners
      * @return a new region mapper
-     * @throws IllegalArgumentException if the overlap size is {@link MappingConfig#OVERLAP_SIZE_AUTO}
      */
     public static RegionMapper create(final FileMapper fileMapper, final MappingConfig config) {
-        if (config.overlapSize() == MappingConfig.OVERLAP_SIZE_AUTO) {
-            throw new IllegalArgumentException("Overlap size AUTO must be chosen for the file through " +
-                    "FileMappers.resolveOverlapSize(..) before creating a region mapper");
-        }
-        final RegionMetrics regionMetrics = new RegionMetricsImpl(config.regionSize(), config.overlapSize());
+        final RegionMetrics regionMetrics = new RegionMetricsImpl(config.regionSize(), config.overlap(),
+                config.maxFileSize(), false);
         return create(fileMapper, regionMetrics, config.mappingStrategy(), config.lifecycleListener(),
                 config.errorListener());
     }
@@ -83,7 +79,7 @@ public enum RegionMappers {
      * Creates a region mapper for the given file mapper, region metrics and mapping strategy.
      *
      * @param fileMapper        the file mapper to map and unmap regions of
-     * @param regionMetrics     the region metrics with region size and overlap size
+     * @param regionMetrics     the region metrics with region size, overlap and file size
      * @param config            the mapping strategy defining caching and async mapping and unmapping
      * @param lifecycleListener the listener notified when an async region mapper is opened and closed
      * @return a new region mapper
@@ -99,7 +95,7 @@ public enum RegionMappers {
      * Creates a region mapper for the given file mapper, region metrics and mapping strategy.
      *
      * @param fileMapper        the file mapper to map and unmap regions of
-     * @param regionMetrics     the region metrics with region size and overlap size
+     * @param regionMetrics     the region metrics with region size, overlap and file size
      * @param config            the mapping strategy defining caching and async mapping and unmapping
      * @param lifecycleListener the listener notified when an async region mapper is opened and closed
      * @param errorListener     the listener notified when closing does not stop async mapping or unmapping in time

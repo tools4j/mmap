@@ -35,7 +35,7 @@ import static java.util.Objects.requireNonNull;
  * the direction the requester moves. Plain state, runtime thread only.
  */
 final class RegionAheadToucher implements AheadToucher {
-    private final int mappingSize;
+    private final int regionSize;
     private final PageToucher pageToucher;
     /** Touches the requester's region again after a sync, null if not retouched */
     private final WindowToucher retoucher;
@@ -52,10 +52,10 @@ final class RegionAheadToucher implements AheadToucher {
      */
     RegionAheadToucher(final boolean retouchesAfterSync, final int chunk, final RegionMetrics regionMetrics,
                        final PageToucher pageToucher) {
-        this.mappingSize = regionMetrics.mappingSize();
+        this.regionSize = regionMetrics.regionSize();
         this.pageToucher = requireNonNull(pageToucher);
-        //NOTE: the distance function captures the mapping size, allocated once on creation
-        final int distance = mappingSize;
+        //NOTE: the distance function captures the region size, allocated once on creation
+        final int distance = regionSize;
         this.retoucher = retouchesAfterSync ?
                 new WindowToucher(position -> distance, true, chunk, regionMetrics, pageToucher) : null;
     }
@@ -71,7 +71,7 @@ final class RegionAheadToucher implements AheadToucher {
     }
 
     private void onMapped(final long position, final long address) {
-        pageToucher.touch(address, mappingSize);
+        pageToucher.touch(address, regionSize);
     }
 
     @Override

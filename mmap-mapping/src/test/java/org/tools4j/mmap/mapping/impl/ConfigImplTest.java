@@ -75,7 +75,7 @@ class ConfigImplTest {
         assertSame(MappingConfigurations.defaultMappingRuntimeSupplier(), config.mappingRuntimeSupplier());
         assertEquals(MappingConfigurations.MAPPING_CLOSE_TIMEOUT_DEFAULT, config.closeTimeoutNanos());
         assertEquals(MappingConfigurations.TOUCH_AHEAD_DEFAULT, config.touchAheadMode());
-        assertEquals(config, new AsyncMappingConfigImpl());
+        assertEquals(new AsyncMappingConfigImpl(), config);
     }
 
     @Test
@@ -95,7 +95,7 @@ class ConfigImplTest {
         assertEquals(MappingConfigurations.defaultUnmappingCacheSize(), config.unmappingCacheSize());
         assertSame(MappingConfigurations.defaultUnmappingRuntimeSupplier(), config.unmappingRuntimeSupplier());
         assertEquals(MappingConfigurations.UNMAPPING_CLOSE_TIMEOUT_DEFAULT, config.closeTimeoutNanos());
-        assertEquals(config, new AsyncUnmappingConfigImpl());
+        assertEquals(new AsyncUnmappingConfigImpl(), config);
     }
 
     @Test
@@ -119,18 +119,18 @@ class ConfigImplTest {
         assertEquals(MappingConfigurations.defaultDeferUnmapping(), config.deferUnmapping());
         assertEquals(MappingConfigurations.defaultAsyncMapping(), config.asyncMapping().isPresent());
         assertEquals(MappingConfigurations.defaultAsyncUnmapping(), config.asyncUnmapping().isPresent());
-        assertEquals(config, new MappingStrategyConfigImpl());
+        assertEquals(new MappingStrategyConfigImpl(), config);
     }
 
     @Test
     void mappingConfigImpl() {
         final MappingStrategyConfig strategy = MappingStrategyConfig.getDefaultSync().toImmutableConfig();
-        final MappingConfigImpl config = new MappingConfigImpl(0, 4L * REGION_SIZE, REGION_SIZE, 0, true, false, 5, 1,
-                FileInitialiser.ZERO, strategy, LifecycleListener.NO_OP, ErrorListener.NO_OP);
+        final MappingConfigImpl config = new MappingConfigImpl(0, 4L * REGION_SIZE, REGION_SIZE, false, true, false, 5,
+                1, FileInitialiser.ZERO, strategy, LifecycleListener.NO_OP, ErrorListener.NO_OP);
         assertSame(config, config.toImmutableConfig());
         assertEquals(config, new MappingConfigImpl(config));
         assertEquals("MappingConfigImpl:minFileSize=0|maxFileSize=" + 4L * REGION_SIZE + "|regionSize=" + REGION_SIZE +
-                "|overlapSize=0|expandFile=true" +
+                "|overlap=false|expandFile=true" +
                 "|rollFiles=false|maxOpenFiles=5|filesToCreateAhead=1|fileInitialiser=ZERO" +
                 "|mappingStrategy=" + strategy +
                 "|lifecycleListener=LifecycleListener.NO_OP|errorListener=ErrorListener.NO_OP", config.toString());
@@ -143,7 +143,7 @@ class ConfigImplTest {
         assertEquals(defaults.minFileSize(), config.minFileSize());
         assertEquals(defaults.maxFileSize(), config.maxFileSize());
         assertEquals(defaults.regionSize(), config.regionSize());
-        assertEquals(defaults.overlapSize(), config.overlapSize());
+        assertEquals(defaults.overlap(), config.overlap());
         assertEquals(defaults.expandFile(), config.expandFile());
         assertEquals(defaults.rollFiles(), config.rollFiles());
         assertEquals(defaults.maxOpenFiles(), config.maxOpenFiles());
@@ -151,6 +151,6 @@ class ConfigImplTest {
         assertEquals(defaults.mappingStrategy().toImmutableConfig(), config.mappingStrategy());
         assertSame(defaults.lifecycleListener(), config.lifecycleListener());
         assertSame(defaults.errorListener(), config.errorListener());
-        assertEquals(config, new MappingConfigImpl());
+        assertEquals(new MappingConfigImpl(), config);
     }
 }

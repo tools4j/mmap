@@ -106,13 +106,13 @@ class QueueRegionSizeTest {
     void unsetPayloadOverlapSizeIsChosenByTheFileSystem() {
         final QueueConfig config = QueueConfig.configure();
         assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, config.payloadOverlapSize());
-        assertEquals(MappingConfigurations.OVERLAP_SIZE_DEFAULT,
+        assertEquals(QueueConfigurations.PAYLOAD_OVERLAP_SIZE_DEFAULT,
                 QueueLayoutConfigImpl.choosePayloadOverlapSize(config, 0));
         assertEquals(0, QueueLayoutConfigImpl.choosePayloadOverlapSize(config, 2 << 20), "hugetlbfs");
         assertEquals(4096, QueueLayoutConfigImpl.choosePayloadOverlapSize(
                 QueueConfig.configure().payloadOverlapSize(4096), 2 << 20), "set: used as given");
         try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE, config)) {
-            assertEquals(MappingConfigurations.OVERLAP_SIZE_DEFAULT, queue.layout().payloadOverlapSize());
+            assertEquals(QueueConfigurations.PAYLOAD_OVERLAP_SIZE_DEFAULT, queue.layout().payloadOverlapSize());
         }
     }
 
@@ -142,7 +142,7 @@ class QueueRegionSizeTest {
     @Test
     void openingFailsWithAPayloadOverlapGreaterThanThePayloadRegionSize() {
         final int smallRegionSize = (int) REGION_SIZE_GRANULARITY;
-        assumeTrue(smallRegionSize < MappingConfigurations.OVERLAP_SIZE_DEFAULT, "pages smaller than 64 KB");
+        assumeTrue(smallRegionSize < QueueConfigurations.PAYLOAD_OVERLAP_SIZE_DEFAULT, "pages smaller than 64 KB");
         final File dir = tempDir.resolve("queue").toFile();
         final QueueConfig unset = QueueConfig.configure().payloadRegionSize(smallRegionSize);
         final QueueConfig set = QueueConfig.configure().payloadRegionSize(smallRegionSize)

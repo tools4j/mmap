@@ -51,13 +51,13 @@ import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 class SyncRegionMapperAsyncUnmapperTest {
 
     private static final int REGION_SIZE = (int) Constants.REGION_SIZE_GRANULARITY;
-    private static final RegionMetrics REGION_METRICS = new RegionMetricsImpl(REGION_SIZE, 0);
+    private static final RegionMetrics REGION_METRICS = new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false);
 
     @Test
     void mapsWithoutPreTouch() throws InterruptedException {
         final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(REGION_SIZE);
         final FileMapper fileMapper = mock(FileMapper.class);
-        when(fileMapper.map(anyLong(), eq(REGION_SIZE), any(MappingMode.class))).thenReturn(data.address());
+        when(fileMapper.map(anyLong(), eq((long) REGION_SIZE), any(MappingMode.class))).thenReturn(data.address());
         final AsyncRuntime asyncRuntime = mock(AsyncRuntime.class);
         final List<Recurring> recurring = new ArrayList<>();
         doAnswer(invocation -> recurring.add(invocation.getArgument(0))).when(asyncRuntime).register(any());

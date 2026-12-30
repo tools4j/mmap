@@ -193,7 +193,7 @@ final class RepairJournal {
                 .regionSize(regionSize)
                 .minFileSize(minFileSize)
                 .maxFileSize(Long.highestOneBit(length - 1) << 1)
-                .overlapSize(0)
+                .overlap(false)
                 .expandFile(true)
                 .rollFiles(false)
                 .maxOpenFiles(1)

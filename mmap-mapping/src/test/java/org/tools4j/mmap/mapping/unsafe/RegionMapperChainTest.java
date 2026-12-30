@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
@@ -61,7 +62,7 @@ class RegionMapperChainTest {
 
     private static final int REGION_SIZE = (int) REGION_SIZE_GRANULARITY;
     private static final int REGIONS = 8;
-    private static final RegionMetrics REGION_METRICS = new RegionMetricsImpl(REGION_SIZE, 0);
+    private static final RegionMetrics REGION_METRICS = new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false);
 
     @TempDir
     Path tempDir;
@@ -121,12 +122,7 @@ class RegionMapperChainTest {
     }
 
     private FileMapper fileMapper(final File file) {
-        return fileMapper(file, 0);
-    }
-
-    private FileMapper fileMapper(final File file, final int overlapSize) {
-        return new FixedSizeFileMapper(file, (long) REGIONS * REGION_SIZE + overlapSize, AccessMode.READ_WRITE,
-                FileInitialiser.LAZY);
+        return new FixedSizeFileMapper(file, (long) REGIONS * REGION_SIZE, AccessMode.READ_WRITE, FileInitialiser.LAZY);
     }
 
     private static long valueFor(final int region) {
@@ -222,35 +218,35 @@ class RegionMapperChainTest {
     }
 
     /**
-     * A range reaching from the last region of a rolling file into its overlap, the tail of the file, is synced through
-     * that region with its overlap, as the next region is in the next file
+     * A range reaching into the overlap of a region is synced region by region, each region without its overlap, and
+     * the mapping of the last region of a rolling file ends at the end of the file
      */
     @Test
-    void syncCoversOverlapOfLastRegionOfRollingFile() {
-        final int overlapSize = REGION_SIZE;
+    void syncOfRollingFileIsRegionByRegion() {
         final long maxFileSize = 2L * REGION_SIZE;
         final List<String> syncs = new ArrayList<>();
         final FileMapper fileMapper = new SyncRecordingFileMapper(RollingFileMapper.forReadWrite(
                 tempDir.resolve("chain-rolling.map").toFile(), AccessMode.READ_WRITE, false, 0, maxFileSize,
-                REGION_SIZE, overlapSize, 0, 4, FileInitialiser.LAZY), syncs);
-        final RegionMetrics metrics = new RegionMetricsImpl(REGION_SIZE, overlapSize);
+                REGION_SIZE, 0, 4, FileInitialiser.LAZY), syncs);
+        final RegionMetrics metrics = new RegionMetricsImpl(REGION_SIZE, true, maxFileSize, false);
         try (final DynamicMutableMapping mapping = new DynamicMappingImpl(RegionMappers.create(fileMapper, metrics,
                 MappingStrategyConfig.getDefaultSync()), true)) {
-            assertTrue(mapping.moveTo(maxFileSize - 8, 16));
+            assertTrue(mapping.moveTo(REGION_SIZE - 8, 16));
             mapping.buffer().putLong(0, valueFor(1));
-            mapping.buffer().putLong(8, valueFor(2));//tail of file 0
+            mapping.buffer().putLong(8, valueFor(2));//next region, through the overlap
+            assertEquals(8, mapping.maxLengthAtPosition(maxFileSize - 8), "last region ends at the end of file 0");
             assertTrue(mapping.moveTo(maxFileSize + REGION_SIZE));//other region, in file 1
 
-            mapping.sync(maxFileSize - 8, 16);
-            assertEquals(List.of(REGION_SIZE + "+16", maxFileSize + "+8"), positionsAndLengths(syncs));
+            mapping.sync(REGION_SIZE - 8, 16);
+            assertEquals(List.of("0+8", REGION_SIZE + "+8"), positionsAndLengths(syncs));
 
             syncs.clear();
             mapping.sync(0);
             final List<String> expected = new ArrayList<>();
             for (long region = 0; region < 4; region++) {
-                expected.add(region * REGION_SIZE + "+" + (REGION_SIZE + overlapSize));
+                expected.add(region * REGION_SIZE + "+" + REGION_SIZE);
             }
-            assertEquals(expected, positionsAndLengths(syncs), "to the end, every region with its overlap");
+            assertEquals(expected, positionsAndLengths(syncs), "to the end, every region without its overlap");
         }
     }
 
@@ -264,9 +260,10 @@ class RegionMapperChainTest {
         final List<String> syncs = new ArrayList<>();
         final FileMapper fileMapper = new SyncRecordingFileMapper(RollingFileMapper.forReadWrite(
                 tempDir.resolve("chain-gap.map").toFile(), AccessMode.READ_WRITE, true, REGION_SIZE, maxFileSize,
-                REGION_SIZE, 0, 0, 4, FileInitialiser.LAZY), syncs);
+                REGION_SIZE, 0, 4, FileInitialiser.LAZY), syncs);
         try (final DynamicMutableMapping mapping = new DynamicMappingImpl(RegionMappers.create(fileMapper,
-                new RegionMetricsImpl(REGION_SIZE, 0), MappingStrategyConfig.getDefaultSync()), true)) {
+                new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false), MappingStrategyConfig.getDefaultSync()),
+                true)) {
             //one region in files 0 and 1, none in file 2, one in file 3
             for (final long position : new long[]{0, maxFileSize, 3 * maxFileSize}) {
                 assertTrue(mapping.moveTo(position));
@@ -303,7 +300,7 @@ class RegionMapperChainTest {
         }
 
         @Override
-        public long map(final long position, final int length, final MappingMode mode) {
+        public long map(final long position, final long length, final MappingMode mode) {
             return fileMapper.map(position, length, mode);
         }
 
@@ -313,7 +310,7 @@ class RegionMapperChainTest {
         }
 
         @Override
-        public void unmap(final long position, final long address, final int length) {
+        public void unmap(final long position, final long address, final long length) {
             fileMapper.unmap(position, address, length);
         }
 
@@ -346,7 +343,7 @@ class RegionMapperChainTest {
 
     /**
      * Every chain with overlap: values written across region ends are read back through the next region, and the
-     * last region of the file is mapped with its overlap too, into the tail of the file beyond the max file size.
+     * mapping of the last region of the file ends at the end of the file.
      */
     @ParameterizedTest(name = "asyncMapping={0}, asyncUnmapping={1}, cacheSize={2}, lruCacheSize={3}, " +
             "deferUnmapping={4}")
@@ -357,22 +354,21 @@ class RegionMapperChainTest {
                                                      final int lruCacheSize,
                                                      final boolean deferUnmapping) {
         final File file = tempDir.resolve("chain-overlap.map").toFile();
-        final int overlapSize = REGION_SIZE;
-        final RegionMetrics metrics = new RegionMetricsImpl(REGION_SIZE, overlapSize);
+        final RegionMetrics metrics = new RegionMetricsImpl(REGION_SIZE, true, (long) REGIONS * REGION_SIZE, false);
         final MappingStrategyConfig config = strategy(asyncMapping, asyncUnmapping, cacheSize, lruCacheSize,
                 deferUnmapping);
         try (final DynamicMutableMapping mapping = new DynamicMappingImpl(
-                RegionMappers.create(fileMapper(file, overlapSize), metrics, config), true)) {
+                RegionMappers.create(fileMapper(file), metrics, config), true)) {
             for (int region = 1; region < REGIONS; region++) {
                 assertTrue(mapping.moveTo((long) region * REGION_SIZE - Integer.BYTES, Long.BYTES), "region " + region);
                 mapping.buffer().putLong(0, valueFor(region));
             }
             final long lastPosition = (long) REGIONS * REGION_SIZE - Integer.BYTES;
-            assertTrue(mapping.moveTo(lastPosition, mapping.safeLength(Integer.BYTES)), "last region");
-            mapping.buffer().putLong(0, valueFor(REGIONS));
+            final int safeLength = mapping.safeLength(Integer.BYTES);
+            assertThrows(IllegalArgumentException.class, () -> mapping.moveTo(lastPosition, safeLength),
+                    "beyond the end of the file");
             assertTrue(mapping.moveTo((REGIONS - 1L) * REGION_SIZE, DynamicMapping.STRETCH_LENGTH));
-            assertEquals(REGION_SIZE + overlapSize, mapping.length(), "last region with overlap");
-            assertEquals(valueFor(REGIONS), mapping.buffer().getLong(REGION_SIZE - Integer.BYTES), "tail");
+            assertEquals(REGION_SIZE, mapping.length(), "last region without overlap");
             for (int region = REGIONS - 1; region >= 1; region--) {
                 assertTrue(mapping.moveTo((long) region * REGION_SIZE, Integer.BYTES), "region " + region);
                 assertEquals((int) (valueFor(region) >>> Integer.SIZE), mapping.buffer().getInt(0),
@@ -381,6 +377,6 @@ class RegionMapperChainTest {
                 assertEquals(valueFor(region), mapping.buffer().getLong(0), "region " + region);
             }
         }
-        assertEquals((long) REGIONS * REGION_SIZE + overlapSize, file.length());
+        assertEquals((long) REGIONS * REGION_SIZE, file.length());
     }
 }

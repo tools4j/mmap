@@ -147,10 +147,15 @@ public enum QueueConfigurations {
     /**
      * Name of the system property to override the
      * {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size} chosen for a queue created with
-     * {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} anywhere but on {@code hugetlbfs}, where it is 0; if not set,
-     * {@value MappingConfigurations#OVERLAP_SIZE_PROPERTY} applies.
+     * {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} anywhere but on {@code hugetlbfs}, where it is 0.
      */
     public static final String PAYLOAD_OVERLAP_SIZE_PROPERTY = "mmap.queue.payloadOverlapSize";
+    /**
+     * The {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size} chosen for a queue created with
+     * {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} anywhere but on {@code hugetlbfs}, used if system property
+     * {@value #PAYLOAD_OVERLAP_SIZE_PROPERTY} is not set: 64 KB.
+     */
+    public static final int PAYLOAD_OVERLAP_SIZE_DEFAULT = 64 * 1024;
     /**
      * Name of the system property to override the default
      * {@linkplain QueueLayoutConfig#expandHeaderFile() expand-header-file flag}.
@@ -781,12 +786,12 @@ public enum QueueConfigurations {
      * {@link QueueConfigurator#payloadOverlapSize(int)}.
      *
      * @return the value of system property {@value #PAYLOAD_OVERLAP_SIZE_PROPERTY} if set, and
-     *         {@link MappingConfigurations#defaultOverlapSize()} otherwise
+     *         {@link #PAYLOAD_OVERLAP_SIZE_DEFAULT} otherwise
      * @throws IllegalArgumentException if the system property value is invalid
      */
     public static int defaultPayloadOverlapSize() {
         return intProperty(PAYLOAD_OVERLAP_SIZE_PROPERTY, QueueValidations::validateChosenPayloadOverlapSize,
-                MappingConfigurations::defaultOverlapSize);
+                PAYLOAD_OVERLAP_SIZE_DEFAULT);
     }
 
     /**

@@ -50,7 +50,7 @@ final class RecordingRegionMapper implements RegionMapper {
     private static final long ADDRESS_BASE = 1L << 40;
     private static final long GENERATION_STEP = 1L << 36;
 
-    private final RegionMetrics regionMetrics = new RegionMetricsImpl(REGION_SIZE, 0);
+    private final RegionMetrics regionMetrics = new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false);
     private final long maxPosition;
     private final List<String> calls = new ArrayList<>();
     //NOTE: concurrent, so that another thread can check whether an address is mapped
@@ -101,7 +101,7 @@ final class RecordingRegionMapper implements RegionMapper {
     }
 
     @Override
-    public long mapInternal(final long position, final int regionSize, final MappingMode mode) {
+    public long mapInternal(final long position, final MappingMode mode) {
         if (position > maxPosition) {
             return NULL_ADDRESS;
         }
@@ -114,7 +114,7 @@ final class RecordingRegionMapper implements RegionMapper {
     }
 
     @Override
-    public void unmapInternal(final long position, final long address, final int regionSize) {
+    public void unmapInternal(final long position, final long address) {
         if ((address - address(position)) % GENERATION_STEP != 0 || !liveAddresses.remove(address)) {
             throw new IllegalArgumentException("Position " + position + " is not mapped to address " + address);
         }

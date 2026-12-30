@@ -56,7 +56,7 @@ final class AdaptiveAheadToucher implements AheadToucher {
      */
     AdaptiveAheadToucher(final DistanceSettings settings, final int chunk, final NanoClock clock,
                          final RegionMetrics regionMetrics, final PageToucher pageToucher) {
-        this.distance = new TouchDistance(settings, clock, regionMetrics.mappingSize());
+        this.distance = new TouchDistance(settings, clock, regionMetrics.regionSize());
         this.windowToucher = new WindowToucher(distance::adapt, false, chunk, regionMetrics, pageToucher);
         this.regionSize = regionMetrics.regionSize();
         this.pageToucher = requireNonNull(pageToucher);
@@ -104,7 +104,7 @@ final class AdaptiveAheadToucher implements AheadToucher {
      * The settings of the touch-ahead distance.
      *
      * @param minDistance the min distance in bytes, 0 allowed
-     * @param maxDistance the max distance in bytes, 0 for the mapping size
+     * @param maxDistance the max distance in bytes, 0 for the region size
      * @param leadNanos   the lead time the rate is multiplied with
      */
     record DistanceSettings(int minDistance, int maxDistance, long leadNanos) {
@@ -130,11 +130,11 @@ final class AdaptiveAheadToucher implements AheadToucher {
         private long sum;
         private long adaptations;
 
-        TouchDistance(final DistanceSettings settings, final NanoClock clock, final int mappingSize) {
+        TouchDistance(final DistanceSettings settings, final NanoClock clock, final int regionSize) {
             this.rate = new ProgressRate(clock, 8L * PAGE_SIZE);
-            this.min = pages(settings.minDistance(), mappingSize);
-            this.max = Math.max(min, pages(settings.maxDistance() == 0 ? mappingSize : settings.maxDistance(),
-                    mappingSize));
+            this.min = pages(settings.minDistance(), regionSize);
+            this.max = Math.max(min, pages(settings.maxDistance() == 0 ? regionSize : settings.maxDistance(),
+                    regionSize));
             this.leadNanos = settings.leadNanos();
             this.bytes = min;
             this.maxUsed = min;

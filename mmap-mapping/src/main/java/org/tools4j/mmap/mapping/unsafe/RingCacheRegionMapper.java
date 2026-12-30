@@ -98,7 +98,7 @@ final class RingCacheRegionMapper implements RegionMapper {
     }
 
     @Override
-    public long mapInternal(final long position, final int mappingSize, final MappingMode mode) {
+    public long mapInternal(final long position, final MappingMode mode) {
         final int cacheIndex = cacheIndex(position);
         final long curPosition = positions[cacheIndex];
         if (curPosition == position) {
@@ -109,12 +109,12 @@ final class RingCacheRegionMapper implements RegionMapper {
             positions[cacheIndex] = position;
             return addresses[cacheIndex];
         }
-        final long addr = baseMapper.mapInternal(position, mappingSize, mode);
+        final long addr = baseMapper.mapInternal(position, mode);
         if (addr == NULL_ADDRESS) {
             return NULL_ADDRESS;
         }
         if (curPosition != NULL_POSITION && (curPosition & UNUSED_BIT) != 0) {
-            baseMapper.unmapInternal(unmaskedPosition, addresses[cacheIndex], mappingSize);
+            baseMapper.unmapInternal(unmaskedPosition, addresses[cacheIndex]);
         }
         positions[cacheIndex] = position;
         addresses[cacheIndex] = addr;
@@ -153,7 +153,7 @@ final class RingCacheRegionMapper implements RegionMapper {
     }
 
     @Override
-    public void unmapInternal(final long position, final long address, final int mappingSize) {
+    public void unmapInternal(final long position, final long address) {
         final int cacheIndex = cacheIndex(position);
         if (positions[cacheIndex] == position) {
             if (deferUnmapping) {
@@ -163,7 +163,7 @@ final class RingCacheRegionMapper implements RegionMapper {
             positions[cacheIndex] = NULL_POSITION;
             addresses[cacheIndex] = NULL_ADDRESS;
         }
-        baseMapper.unmapInternal(position, address, mappingSize);
+        baseMapper.unmapInternal(position, address);
     }
 
     @Override

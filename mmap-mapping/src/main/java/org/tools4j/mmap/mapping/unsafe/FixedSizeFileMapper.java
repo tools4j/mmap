@@ -136,7 +136,7 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
     }
 
     @Override
-    public long map(final long position, final int length, final MappingMode mode) {
+    public long map(final long position, final long length, final MappingMode mode) {
         assert position >= 0;
         assert length >= 0;
         final boolean ifExists = mode == MappingMode.MAP_IF_EXISTS && accessMode != AccessMode.READ_ONLY;
@@ -169,7 +169,7 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
     }
 
     @Override
-    public void unmap(final long position, final long address, final int length) {
+    public void unmap(final long position, final long address, final long length) {
         assert address > NULL_ADDRESS;
         assert position > NULL_POSITION;
         validateNotClosed(this);

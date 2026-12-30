@@ -72,11 +72,11 @@ public interface FileMapper extends Closeable {
      * @throws UncheckedIOException if creating, opening, initialising, extending or mapping the file fails
      *                                      with an I/O error
      */
-    long map(long position, int length, MappingMode mode);
+    long map(long position, long length, MappingMode mode);
 
     /**
      * Returns the mapping limit, the maximum end position (exclusive) of any mapping:
-     * {@link #map(long, int, MappingMode) mapping} a region whose position plus length exceeds this limit is illegal,
+     * {@link #map(long, long, MappingMode) mapping} a region whose position plus length exceeds this limit is illegal,
      * or yields {@code NULL_ADDRESS} with {@link MappingMode#MAP_IF_EXISTS}.
      *
      * @return the mapping limit, or {@link Long#MAX_VALUE} if mapping positions are not limited
@@ -93,18 +93,18 @@ public interface FileMapper extends Closeable {
      * @throws IllegalStateException if this mapper is closed
      * @throws UncheckedIOException if unmapping fails with an I/O error
      */
-    void unmap(long position, long address, int length);
+    void unmap(long position, long address, long length);
 
     /**
      * Writes the modified pages in the given range of a mapping of this mapper to the storage device, and waits until
      * they are written, through {@link org.tools4j.mmap.core.internal.FileChannels#force(
      * org.tools4j.mmap.core.internal.LockFile, java.nio.channels.FileChannel, long, long) FileChannels.force(..)};
      * does nothing for read-only mappers, whose mappings have no modified pages.
-     * The same thread safety applies as to {@link #map(long, int, MappingMode) map}.
+     * The same thread safety applies as to {@link #map(long, long, MappingMode) map}.
      *
-     * @param position the position of the mapping, as passed to {@link #map(long, int, MappingMode) map}, identifying
+     * @param position the position of the mapping, as passed to {@link #map(long, long, MappingMode) map}, identifying
      *                 the file of a rolling mapper
-     * @param address  the address of the mapping, as returned by {@link #map(long, int, MappingMode) map}
+     * @param address  the address of the mapping, as returned by {@link #map(long, long, MappingMode) map}
      * @param offset   the offset of the range in the mapping
      * @param length   the length of the range, not beyond the end of the mapping
      * @throws IllegalStateException if this mapper is closed

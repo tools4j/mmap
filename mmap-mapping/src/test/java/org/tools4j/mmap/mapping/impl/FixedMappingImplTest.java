@@ -191,11 +191,11 @@ class FixedMappingImplTest {
     void mapsOrCreatesTheFile() {
         final MutableMemoryBuffer data = MemoryBuffers.allocateDirect((int) REGION_SIZE_GRANULARITY);
         final FileMapper fileMapper = mock(FileMapper.class);
-        when(fileMapper.map(anyLong(), anyInt(), any(MappingMode.class))).thenReturn(data.address());
+        when(fileMapper.map(anyLong(), anyLong(), any(MappingMode.class))).thenReturn(data.address());
         try (final Mapping mapping = new FixedMappingImpl(fileMapper, 0, 64, false)) {
             assertTrue(mapping.isMapped());
         }
-        verify(fileMapper).map(anyLong(), anyInt(), eq(MAP_OR_CREATE));
+        verify(fileMapper).map(anyLong(), anyLong(), eq(MAP_OR_CREATE));
     }
 
     @Test
@@ -203,7 +203,7 @@ class FixedMappingImplTest {
         final MutableMemoryBuffer data = MemoryBuffers.allocateDirect((int) REGION_SIZE_GRANULARITY);
         final FileMapper fileMapper = mock(FileMapper.class);
         when(fileMapper.accessMode()).thenReturn(AccessMode.READ_WRITE);
-        when(fileMapper.map(anyLong(), anyInt(), any(MappingMode.class))).thenReturn(data.address());
+        when(fileMapper.map(anyLong(), anyLong(), any(MappingMode.class))).thenReturn(data.address());
         final long offset = REGION_SIZE_GRANULARITY + 100;
         final MutableMapping mapping = new FixedMappingImpl(fileMapper, offset, 64, false);
         mapping.sync();
@@ -231,7 +231,7 @@ class FixedMappingImplTest {
         final MutableMemoryBuffer data = MemoryBuffers.allocateDirect((int) REGION_SIZE_GRANULARITY);
         final FileMapper fileMapper = mock(FileMapper.class);
         when(fileMapper.accessMode()).thenReturn(AccessMode.READ_ONLY);
-        when(fileMapper.map(anyLong(), anyInt(), any(MappingMode.class))).thenReturn(data.address());
+        when(fileMapper.map(anyLong(), anyLong(), any(MappingMode.class))).thenReturn(data.address());
         try (final MutableMapping mapping = new FixedMappingImpl(fileMapper, 0, 64, false)) {
             mapping.sync();
         }
@@ -241,12 +241,12 @@ class FixedMappingImplTest {
     @Test
     void failedMappingThrowsAndClosesOnlyOwnedFileMapper() {
         final FileMapper notOwned = mock(FileMapper.class);
-        when(notOwned.map(anyLong(), anyInt(), any(MappingMode.class))).thenReturn(NULL_ADDRESS);
+        when(notOwned.map(anyLong(), anyLong(), any(MappingMode.class))).thenReturn(NULL_ADDRESS);
         assertThrows(IllegalArgumentException.class, () -> new FixedMappingImpl(notOwned, 0, 64, false));
         verify(notOwned, never()).close();
 
         final FileMapper owned = mock(FileMapper.class);
-        when(owned.map(anyLong(), anyInt(), any(MappingMode.class))).thenReturn(NULL_ADDRESS);
+        when(owned.map(anyLong(), anyLong(), any(MappingMode.class))).thenReturn(NULL_ADDRESS);
         assertThrows(IllegalArgumentException.class, () -> new FixedMappingImpl(owned, 0, 64));
         verify(owned).close();
     }

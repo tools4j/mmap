@@ -462,7 +462,9 @@ class AppenderTest {
                                                                   final int cacheSize,
                                                                   final boolean deferUnmapping) {
         final File dir = tempDir.resolve("queue").toFile();
-        final QueueConfig config = payloadRegionCacheConfig(asyncMapping, cacheSize, deferUnmapping);
+        //one payload file, as entries don't cross a file end
+        final QueueConfig config = QueueConfig.configure(payloadRegionCacheConfig(asyncMapping, cacheSize,
+                deferUnmapping)).maxPayloadFileSize(8L * REGION_SIZE);
         final List<String> expected = new ArrayList<>();
         try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config)) {
             try (final Appender appender = queue.createAppender()) {
@@ -543,16 +545,18 @@ class AppenderTest {
             }
             assertEquals(expected, iterated, "entry iterator");
         }
-        //the first two files are full, with the overlap tail of their last region
+        //the first two files are full, without tail
         for (int fileIndex = 0; fileIndex < 2; fileIndex++) {
             final File payloadFile = new File(dir, "queue_data_0_" + fileIndex + ".mmq");
-            assertEquals(maxFileSize + payloadOverlapSize, payloadFile.length(), payloadFile.getName());
+            assertEquals(maxFileSize, payloadFile.length(), payloadFile.getName());
         }
-        //no entry started at a region start, none was skipped
+        //entries cross region ends, and are skipped to the next file only if they would cross a file end
+        final int entryBytes = EntryHeader.HEADER_LENGTH + safeEntryLength;
         final List<Long> positions = payloadPositions(dir, config, entries);
         for (int index = 1; index < entries; index++) {
-            assertEquals(Headers.nextPayloadPosition(positions.get(index - 1), EntryHeader.HEADER_LENGTH + safeEntryLength),
-                    positions.get(index), "index " + index);
+            final long next = Headers.nextPayloadPosition(positions.get(index - 1), entryBytes);
+            final long nextFile = (next / maxFileSize + 1) * maxFileSize;
+            assertEquals(next + entryBytes > nextFile ? nextFile : next, positions.get(index), "index " + index);
         }
     }
 
@@ -656,8 +660,7 @@ class AppenderTest {
         for (final File file : queueFiles(dir, "_head", "_data")) {
             final long allocated = allocatedBytes(file);
             final String message = file.getName() + " allocated " + allocated + " of " + file.length() + " bytes";
-            final long overlapSize = file.getName().contains("_data") ? PAYLOAD_OVERLAP_SIZE : 0;
-            assertEquals(8L * REGION_SIZE + overlapSize, file.length(), message);
+            assertEquals(8L * REGION_SIZE, file.length(), message);
             if (prefillFiles) {
                 assertTrue(allocated >= file.length(), message);
             } else if (OS.current() == OS.LINUX) {//APFS on macOS allocates the whole mapped file once it is closed

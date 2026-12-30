@@ -108,7 +108,7 @@ final class LruCacheRegionMapper implements RegionMapper {
     }
 
     @Override
-    public long mapInternal(final long position, final int mappingSize, final MappingMode mode) {
+    public long mapInternal(final long position, final MappingMode mode) {
         long addr, posn;
         int index = (int)positionToIndex.get(position);
         if (index >= 0) {
@@ -125,7 +125,7 @@ final class LruCacheRegionMapper implements RegionMapper {
             }
             return addr;
         }
-        addr = baseMapper.mapInternal(position, mappingSize, mode);
+        addr = baseMapper.mapInternal(position, mode);
         if (addr != NULL_ADDRESS) {
             index = acquireIndex();
             positions[index] = position;
@@ -166,10 +166,10 @@ final class LruCacheRegionMapper implements RegionMapper {
     }
 
     @Override
-    public void unmapInternal(final long position, final long address, final int mappingSize) {
+    public void unmapInternal(final long position, final long address) {
         final int index = (int)positionToIndex.get(position);
         if (index < 0 || addresses[index] != address) {
-            baseMapper.unmapInternal(position, address, mappingSize);
+            baseMapper.unmapInternal(position, address);
             return;
         }
         assert positions[index] == position;
@@ -179,7 +179,7 @@ final class LruCacheRegionMapper implements RegionMapper {
             positions[index] = NULL_POSITION;
             addresses[index] = NULL_ADDRESS;
             positionToIndex.remove(position);
-            baseMapper.unmapInternal(position, address, mappingSize);
+            baseMapper.unmapInternal(position, address);
         }
         markMostRecentlyFreed(index);
     }
@@ -233,7 +233,7 @@ final class LruCacheRegionMapper implements RegionMapper {
         if (addr != NULL_ADDRESS) {
             assert posn != NULL_POSITION;
             final long posUnmasked = posn & USED_MASK;
-            baseMapper.unmapInternal(posUnmasked, addr, regionMetrics().mappingSize());
+            baseMapper.unmapInternal(posUnmasked, addr);
             positions[index] = NULL_POSITION;
             addresses[index] = NULL_ADDRESS;
             final long rem = positionToIndex.remove(posUnmasked);
@@ -304,12 +304,12 @@ final class LruCacheRegionMapper implements RegionMapper {
         if (!isClosed()) {
             try {
                 if (!positionToIndex.isEmpty()) {
-                    final int mappingSize = regionMetrics().mappingSize();
                     //NOTE: some garbage here
                     positionToIndex.forEach((pos, index) -> {
                         final long addr = addresses[(int)index];
                         assert pos != NULL_POSITION && addr != NULL_ADDRESS;
-                        baseMapper.unmapInternal(pos & USED_MASK, addr, mappingSize);
+                        final long position = pos & USED_MASK;
+                        baseMapper.unmapInternal(position, addr);
                     });
                 }
             } finally {

@@ -223,7 +223,7 @@ class MappingConfigurationsTest {
     @Test
     void longPropertyIsParsedAndValidated() {
         assertEquals(MappingConfigurations.MAX_FILE_SIZE_DEFAULT, MappingConfigurations.defaultMaxFileSize());
-        final long maxFileSize = 4 * MappingConfigurations.defaultRegionSize();
+        final long maxFileSize = 4L * MappingConfigurations.defaultRegionSize();
         System.setProperty(MappingConfigurations.MAX_FILE_SIZE_PROPERTY, String.valueOf(maxFileSize));
         assertEquals(maxFileSize, MappingConfigurations.defaultMaxFileSize());
         System.setProperty(MappingConfigurations.MAX_FILE_SIZE_PROPERTY, "4GB");
@@ -323,6 +323,7 @@ class MappingConfigurationsTest {
         assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultLifecycleListener);
     }
 
+    @SuppressWarnings({"ConstantValue", "EqualsWithItself"})
     @Test
     void lifecycleListenerForName() {
         assertSame(LoggingLifecycleListener.DEBUG, MappingConfigurations.lifecycleListenerForName("LOG_DEBUG"));
