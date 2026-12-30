@@ -78,8 +78,9 @@ public enum FileChannels {
     private static final AtomicLongArray COUNTERS = new AtomicLongArray(MAPPING_COUNT + 1 + COUNTER_PADDING);
 
     /**
-     * Returns the number of bytes currently mapped through {@link #map(FileChannel, MapMode, long, long)} and not
-     * unmapped yet, the virtual address space taken by mappings of this library, not the memory they use.
+     * Returns the number of bytes currently mapped through {@link #map(FileChannel, MapMode, long, long)} or
+     * {@link ContiguousMappings} and not unmapped yet, the virtual address space taken by mappings of this library, not
+     * the memory they use.
      *
      * @return the bytes currently mapped
      */
@@ -88,8 +89,8 @@ public enum FileChannels {
     }
 
     /**
-     * Returns the number of mappings currently mapped through {@link #map(FileChannel, MapMode, long, long)} and not
-     * unmapped yet.
+     * Returns the number of mappings currently mapped through {@link #map(FileChannel, MapMode, long, long)} or
+     * {@link ContiguousMappings} and not unmapped yet, a contiguous mapping counting as one.
      *
      * @return the number of mappings currently mapped
      */
@@ -123,8 +124,7 @@ public enum FileChannels {
             throw new IllegalStateException("Failed to map " + length + " bytes at offset " + offset + " with mode " +
                     mode, ex);
         }
-        COUNTERS.getAndAdd(MAPPED_BYTES, length);
-        COUNTERS.getAndIncrement(MAPPING_COUNT);
+        countMapped(length);
         return address;
     }
 
@@ -145,6 +145,15 @@ public enum FileChannels {
         } catch (final Throwable ex) {
             throw new IllegalStateException("Failed to unmap " + length + " bytes at address " + address, ex);
         }
+        countUnmapped(length);
+    }
+
+    static void countMapped(final long length) {
+        COUNTERS.getAndAdd(MAPPED_BYTES, length);
+        COUNTERS.getAndIncrement(MAPPING_COUNT);
+    }
+
+    static void countUnmapped(final long length) {
         COUNTERS.getAndAdd(MAPPED_BYTES, -length);
         COUNTERS.getAndDecrement(MAPPING_COUNT);
     }
@@ -288,6 +297,26 @@ public enum FileChannels {
         }
     }
 
+    /**
+     * Returns the native handle of the channel's file: the file descriptor's number on Linux and macOS, the file
+     * handle on Windows. Allocates nothing.
+     *
+     * @param channel the file channel, open
+     * @return the native handle
+     */
+    @SuppressWarnings("unused")//used by the FFM contiguous mappers, in the ffm source set
+    static long nativeHandle(final FileChannel channel) {
+        final FileDescriptor fd = fileDescriptor(channel);
+        if (!OS.WINDOWS) {
+            return fdNumber(fd);
+        }
+        try {
+            return (long) Internals.GET_FD_HANDLE.invokeExact(fd);
+        } catch (final Throwable e) {
+            throw new IllegalStateException("Failed to get the handle of file descriptor " + fd, e);
+        }
+    }
+
     private static int protection(final MapMode mode) {
         if (mode == MapMode.READ_ONLY) {
             return MAP_READ_ONLY;
@@ -394,6 +423,8 @@ public enum FileChannels {
         static final MethodHandle RELEASE;
         /** (FileDescriptor) to the descriptor's number */
         static final MethodHandle GET_FD_NUMBER;
+        /** (FileDescriptor) to the descriptor's handle, on Windows */
+        static final MethodHandle GET_FD_HANDLE;
         static {
             try {
                 final MethodHandles.Lookup lookup = UnsafeAccess.trustedLookup();
@@ -442,6 +473,7 @@ public enum FileChannels {
                         .asType(MethodType.methodType(void.class, Object.class, FileDescriptor.class, long.class,
                                 long.class));
                 GET_FD_NUMBER = lookup.findGetter(FileDescriptor.class, "fd", int.class);
+                GET_FD_HANDLE = lookup.findGetter(FileDescriptor.class, "handle", long.class);
             } catch (final Throwable e) {
                 throw new IllegalStateException("Failed to access the JDK's file channel internals", e);
             }
