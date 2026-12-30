@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-back jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-back mirror jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
@@ -62,6 +62,9 @@ Topics:
   touch-back     IteratorTouchAheadBenchmark on disk and on /dev/shm: an entry iterator reading forward and
                  backward, 10M entries of 100 bytes and 3M of 1000 bytes, touching ahead OFF, ADAPTIVE and REGION,
                  with the reading thread's page faults per 1000 entries (2 x 10 min)
+  mirror         MirrorMappingBenchmark on disk and on /dev/shm, the mirror mapping spike: moving a window to the
+                 next region mapped as today or as two regions in a reserved span, with the page faults per
+                 crossing (2 x 3 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, mmap without background syncing,
                  RUNS times each (5 min)
@@ -103,6 +106,7 @@ runs_of() {
             touch-ahead) echo ta-adaptive ta-region ta-region-touch ta-adaptive-touch ta-off \
                 ta-adaptive-sync ta-region-sync ta-region-shm ta-region-touch-shm ta-adaptive-shm ;;
             touch-back) echo touch-back-disk touch-back-shm ;;
+            mirror) echo mirror-disk mirror-shm ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) if baseline "$topic" > /dev/null || other "$topic" > /dev/null; then
@@ -159,6 +163,8 @@ other() {
         zerofill-shm) echo "shm|FileExtensionBenchmark on /dev/shm|3" ;;
         touch-back-disk) echo "disk|IteratorTouchAheadBenchmark on disk, forward and backward|10" ;;
         touch-back-shm) echo "shm|IteratorTouchAheadBenchmark on /dev/shm, forward and backward|10" ;;
+        mirror-disk) echo "disk|MirrorMappingBenchmark on disk|3" ;;
+        mirror-shm) echo "shm|MirrorMappingBenchmark on /dev/shm|3" ;;
         long-checksum) echo "none|LongChecksumBenchmark|2" ;;
         range-checksum) echo "none|RangeChecksumBenchmark|4" ;;
         jmh-matrix) echo "none|jmh-matrix.sh run --with all|180" ;;
@@ -336,6 +342,8 @@ run_item() {
             jmh "$dir" "FileExtensionBenchmark -jvmArgsPrepend -Djava.io.tmpdir=$target" ;;
         touch-back-disk | touch-back-shm)
             jmh "$dir" "IteratorTouchAheadBenchmark -jvmArgsPrepend -Djava.io.tmpdir=$target" ;;
+        mirror-disk | mirror-shm)
+            jmh "$dir" "MirrorMappingBenchmark -jvmArgsPrepend -Djava.io.tmpdir=$target" ;;
         long-checksum) jmh "$dir" LongChecksumBenchmark ;;
         range-checksum) jmh "$dir" RangeChecksumBenchmark ;;
         jmh-matrix)
@@ -767,6 +775,11 @@ summary() {
                     printf '\n## %s\n\n```\n' "$(description_of "$item")"
                     sed -n '/^Benchmark /,$p' "$out/$item/console.log"
                     grep '^faults per 1000 entries' "$out/$item/console.log" || true
+                    echo '```' ;;
+                mirror-*)
+                    printf '\n## %s\n\n```\n' "$(description_of "$item")"
+                    sed -n '/^Benchmark /,$p' "$out/$item/console.log"
+                    grep '^faults per crossing' "$out/$item/console.log" || true
                     echo '```' ;;
                 jmh-matrix) printf '\n## JMH matrix\n\nSee jmh-matrix/console.log and jmh-matrix/results.\n' ;;
                 chronicle) printf '\n## mmap and Chronicle Queue\n\n```\n'; cat "$out/$item/table.txt"; echo '```' ;;
