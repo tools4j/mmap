@@ -102,7 +102,7 @@ public class FileExtensionBenchmark {
     public void createFile() throws IOException {
         System.setProperty(MappingConfigurations.ZERO_FILL_PROPERTY, fill.zeroFillMethod);
         file = Files.createTempFile("file-extension", ".map").toFile();
-        fileMapper = new ExpandableSizeFileMapper(file, REGION_SIZE, (long) REGION_SIZE * BATCH, REGION_SIZE, 0,
+        fileMapper = new ExpandableSizeFileMapper(file, REGION_SIZE, (long) REGION_SIZE * BATCH, REGION_SIZE,
                 fill.initialiser);
         position = 0;
     }

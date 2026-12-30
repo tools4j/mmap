@@ -128,7 +128,7 @@ class FindAndBinarySearchTest {
                          final long expectedPosition,
                          final boolean count) {
         //given
-        final RegionMetrics regionMetrics = new RegionMetricsImpl(regionSize, 0);
+        final RegionMetrics regionMetrics = new RegionMetricsImpl(regionSize, false, regionSize, false);
         final AtomicInteger counter = count ? new AtomicInteger() : null;
         final int expectedLinearCount = 1 + (int) ceil(Math.max(0, 1 + expectedPosition - startPosition), bytes);
         final int expectedLogCount = Math.max(1, 2 * (int) Math.ceil(log2(expectedLinearCount)));
@@ -193,6 +193,7 @@ class FindAndBinarySearchTest {
         return permute(regionSize, bytes, posMin, posMax);
     }
 
+    @SuppressWarnings("SameParameterValue")
     private static Stream<Arguments> permute(final int regionSize, final int[] bytes, final long start, final long end) {
         int count = 0;
         final Arguments[][] arguments = new Arguments[bytes.length][];
@@ -261,24 +262,13 @@ class FindAndBinarySearchTest {
     }
 
     private static Predicate<DynamicMapping> matcher(final int bytes) {
-        final Predicate<DynamicMapping> matcher;
-        switch (bytes) {
-            case 1:
-                matcher = region -> region.buffer().getByte(0) != 0;
-                break;
-            case 2:
-                matcher = region -> region.buffer().getShort(0) != 0;
-                break;
-            case 4:
-                matcher = region -> region.buffer().getInt(0) != 0;
-                break;
-            case 8:
-                matcher = region -> region.buffer().getLong(0) != 0;
-                break;
-            default:
-                throw new IllegalArgumentException("Not supported: " + bytes + " bytes");
-        }
-        return matcher;
+        return switch (bytes) {
+            case 1 -> region -> region.buffer().getByte(0) != 0;
+            case 2 -> region -> region.buffer().getShort(0) != 0;
+            case 4 -> region -> region.buffer().getInt(0) != 0;
+            case 8 -> region -> region.buffer().getLong(0) != 0;
+            default -> throw new IllegalArgumentException("Not supported: " + bytes + " bytes");
+        };
     }
 
     private static long ceil(final long size, final long unit) {

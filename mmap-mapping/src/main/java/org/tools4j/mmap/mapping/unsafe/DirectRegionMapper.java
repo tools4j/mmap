@@ -43,7 +43,7 @@ interface DirectRegionMapper extends RegionMapper {
 
     @Override
     default void sync(final long regionPosition, final long regionAddress, final int offset, final int length) {
-        assert offset >= 0 && length >= 0 && offset + length <= regionMetrics().mappingSize();
+        assert offset >= 0 && length >= 0 && offset + length <= regionMetrics().mappingSize(regionPosition);
         fileMapper().sync(regionPosition, regionAddress, offset, length);
     }
 
@@ -51,7 +51,7 @@ interface DirectRegionMapper extends RegionMapper {
     default long syncRegion(final long position, final int offset, final int length) {
         final FileMapper fileMapper = fileMapper();
         final RegionMetrics metrics = regionMetrics();
-        final int mappingSize = metrics.mappingSize();
+        final long mappingSize = metrics.mappingSize(position);
         final long address = fileMapper.map(position, mappingSize, MappingMode.MAP_IF_EXISTS);
         if (address <= NULL_ADDRESS) {
             return fileMapper.nextFilePosition(position);

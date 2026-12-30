@@ -201,7 +201,7 @@ class LruCacheRegionMapperTest {
     @ValueSource(booleans = {false, true})
     void unmapOfUncachedRegionPassesThroughToBase(final boolean deferUnmapping) {
         final RegionMapper mapper = new LruCacheRegionMapper(base, 4, deferUnmapping);
-        final long address = base.mapInternal(position(2), RecordingRegionMapper.REGION_SIZE, MAP_OR_CREATE);
+        final long address = base.mapInternal(position(2), MAP_OR_CREATE);
         base.takeCalls();
         mapper.unmap(position(2), address);
         assertEquals(List.of("unmap:2"), base.takeCalls());

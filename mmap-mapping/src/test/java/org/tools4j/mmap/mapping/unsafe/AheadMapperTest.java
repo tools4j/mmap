@@ -51,9 +51,10 @@ class AheadMapperTest {
 
     private AheadMapper aheadMapper(final int mapAhead, final int slots) {
         when(fileMapper.mappingLimit()).thenReturn(Long.MAX_VALUE);
-        when(fileMapper.map(anyLong(), eq(REGION_SIZE), any(MappingMode.class)))
+        when(fileMapper.map(anyLong(), eq((long) REGION_SIZE), any(MappingMode.class)))
                 .thenAnswer(invocation -> address(invocation.getArgument(0)));
-        return new AheadMapper(new SyncRegionMapper(fileMapper, new RegionMetricsImpl(REGION_SIZE, 0)),
+        return new AheadMapper(new SyncRegionMapper(fileMapper,
+                new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false)),
                 self -> self, mapAhead, slots);
     }
 

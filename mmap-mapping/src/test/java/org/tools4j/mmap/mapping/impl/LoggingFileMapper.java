@@ -26,10 +26,8 @@ package org.tools4j.mmap.mapping.impl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.tools4j.mmap.mapping.api.AccessMode;
-import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.unsafe.FileMapper;
 import org.tools4j.mmap.mapping.unsafe.MappingMode;
-import org.tools4j.mmap.mapping.unsafe.RegionMapper;
 
 import java.io.File;
 
@@ -59,14 +57,14 @@ class LoggingFileMapper implements FileMapper {
     }
 
     @Override
-    public long map(final long position, final int length, final MappingMode mode) {
+    public long map(final long position, final long length, final MappingMode mode) {
         final long address = mapper.map(position, length, mode);
         LOGGER.info("map: {} -> @{}", position, address);
         return address;
     }
 
     @Override
-    public void unmap(final long position, final long address, final int length) {
+    public void unmap(final long position, final long address, final long length) {
         mapper.unmap(position, address, length);
         LOGGER.info("unmap: {} -> @{}", position, address);
     }

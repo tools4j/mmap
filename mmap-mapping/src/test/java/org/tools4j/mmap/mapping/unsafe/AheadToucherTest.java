@@ -47,7 +47,8 @@ class AheadToucherTest {
     private static final int REGION_SIZE = 64 * PAGE_SIZE;
 
     private static AheadToucher create(final TouchAheadMode mode, final boolean writable, final File file) {
-        return AheadToucher.create(mode, PreTouchMethod.AUTO, new RegionMetricsImpl(REGION_SIZE, 0), writable, file,
+        return AheadToucher.create(mode, PreTouchMethod.AUTO,
+                new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false), writable, file,
                 mock(Describable.class), CoreConfigurations.defaultErrorListener());
     }
 

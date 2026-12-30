@@ -72,11 +72,11 @@ class RollingFileMapperTest {
                                         final int filesToCreateAhead,
                                         final int maxOpenFiles) {
         return RollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE, expandFile, 0, MAX_FILE_SIZE,
-                REGION_SIZE, 0, filesToCreateAhead, maxOpenFiles, FILE_INITIALISER);
+                REGION_SIZE, filesToCreateAhead, maxOpenFiles, FILE_INITIALISER);
     }
 
     private static FileMapper readOnly(final File baseFile, final int maxOpenFiles) {
-        return RollingFileMapper.forReadOnly(baseFile, MAX_FILE_SIZE, REGION_SIZE, 0, maxOpenFiles, FILE_INITIALISER);
+        return RollingFileMapper.forReadOnly(baseFile, MAX_FILE_SIZE, REGION_SIZE, maxOpenFiles, FILE_INITIALISER);
     }
 
     private static long position(final int region) {
@@ -111,34 +111,32 @@ class RollingFileMapperTest {
 
     @ParameterizedTest(name = "expandFile={0}")
     @ValueSource(booleans = {false, true})
-    void overlapOfLastRegionIsTailOfFile(final boolean expandFile) {
-        final File baseFile = baseFile("overlap.map");
-        final int overlapSize = REGION_SIZE;
-        final int mappingSize = REGION_SIZE + overlapSize;
-        final long tailValue = 0x0102030405060708L;
+    void mappingsLieWithinOneFileWithoutTail(final boolean expandFile) {
+        final File baseFile = baseFile("window.map");
+        final int windowSize = 2 * REGION_SIZE;
+        final long value = 0x0102030405060708L;
+        final long lastRegion = position(REGIONS_PER_FILE - 1);
         try (final FileMapper mapper = RollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE, expandFile, 0,
-                MAX_FILE_SIZE, REGION_SIZE, overlapSize, 0, 2, FILE_INITIALISER)) {
-            assertThrows(IllegalArgumentException.class, () -> mapper.map(0, REGION_SIZE, MAP_OR_CREATE),
-                    "without overlap");
-            final long lastRegion = position(REGIONS_PER_FILE - 1);
-            final long address = mapper.map(lastRegion, mappingSize, MAP_OR_CREATE);
-            TestBuffers.wrap(address, mappingSize).putLong(REGION_SIZE, tailValue);
-            mapper.unmap(lastRegion, address, mappingSize);
+                MAX_FILE_SIZE, REGION_SIZE, 0, 2, FILE_INITIALISER)) {
+            final long address = mapper.map(0, windowSize, MAP_OR_CREATE);
+            TestBuffers.wrap(address, windowSize).putLong(REGION_SIZE, value);
+            mapper.unmap(0, address, windowSize);
+            assertThrows(IllegalArgumentException.class, () -> mapper.map(lastRegion, windowSize, MAP_OR_CREATE),
+                    "beyond the end of the file");
+            final long last = mapper.map(lastRegion, REGION_SIZE, MAP_OR_CREATE);
+            assertEquals(value, TestBuffers.wrap(last, REGION_SIZE).getLong(0), "written through the window");
+            mapper.unmap(lastRegion, last, REGION_SIZE);
             final long nextFile = position(REGIONS_PER_FILE);
-            final long next = mapper.map(nextFile, mappingSize, MAP_OR_CREATE);
-            assertEquals(0, TestBuffers.wrap(next, mappingSize).getLong(0), "next file starts with own bytes");
-            mapper.unmap(nextFile, next, mappingSize);
+            mapper.unmap(nextFile, mapper.map(nextFile, REGION_SIZE, MAP_OR_CREATE), REGION_SIZE);
         }
-        assertEquals(MAX_FILE_SIZE + overlapSize, baseFile("overlap_0.map").length(), "file 0 with tail");
-        assertEquals(expandFile ? REGION_SIZE + overlapSize : MAX_FILE_SIZE + overlapSize,
-                baseFile("overlap_1.map").length(), "file 1");
-        try (final FileMapper reader = RollingFileMapper.forReadOnly(baseFile, MAX_FILE_SIZE, REGION_SIZE,
-                overlapSize, 2, FILE_INITIALISER)) {
-            final long lastRegion = position(REGIONS_PER_FILE - 1);
-            final long address = reader.map(lastRegion, mappingSize, MAP_OR_CREATE);
+        assertEquals(MAX_FILE_SIZE, baseFile("window_0.map").length(), "file 0 without tail");
+        assertEquals(expandFile ? REGION_SIZE : MAX_FILE_SIZE, baseFile("window_1.map").length(), "file 1");
+        try (final FileMapper reader = RollingFileMapper.forReadOnly(baseFile, MAX_FILE_SIZE, REGION_SIZE, 2,
+                FILE_INITIALISER)) {
+            final long address = reader.map(0, windowSize, MAP_OR_CREATE);
             assertNotEquals(NULL_ADDRESS, address);
-            assertEquals(tailValue, TestBuffers.wrap(address, mappingSize).getLong(REGION_SIZE), "tail read back");
-            reader.unmap(lastRegion, address, mappingSize);
+            assertEquals(value, TestBuffers.wrap(address, windowSize).getLong(REGION_SIZE), "read back");
+            reader.unmap(0, address, windowSize);
         }
     }
 
@@ -316,12 +314,14 @@ class RollingFileMapperTest {
     }
 
     @Test
-    void lengthMustMatchRegionSize() {
+    void mappingMustLieWithinOneFile() {
         try (final FileMapper mapper = readWrite(baseFile("len.map"), false, 0, 2)) {
-            assertThrows(IllegalArgumentException.class, () -> mapper.map(0, REGION_SIZE / 2, MAP_OR_CREATE));
-            final long address = mapper.map(0, REGION_SIZE, MAP_OR_CREATE);
-            assertThrows(IllegalArgumentException.class, () -> mapper.unmap(0, address, REGION_SIZE / 2));
-            mapper.unmap(0, address, REGION_SIZE);
+            final long lastRegion = MAX_FILE_SIZE - REGION_SIZE;
+            assertThrows(IllegalArgumentException.class, () -> mapper.map(lastRegion, 2L * REGION_SIZE, MAP_OR_CREATE));
+            assertThrows(IllegalArgumentException.class, () -> mapper.map(0, 0, MAP_OR_CREATE));
+            final long address = mapper.map(0, MAX_FILE_SIZE, MAP_OR_CREATE);
+            assertThrows(IllegalArgumentException.class, () -> mapper.unmap(lastRegion, address, 2L * REGION_SIZE));
+            mapper.unmap(0, address, MAX_FILE_SIZE);
         }
     }
 
@@ -363,7 +363,7 @@ class RollingFileMapperTest {
     @Test
     void maxFileSizeNotMultipleOfRegionSizeIsRejected() {
         assertThrows(IllegalArgumentException.class, () -> RollingFileMapper.forReadWrite(baseFile("invalid.map"),
-                AccessMode.READ_WRITE, false, 0, REGION_SIZE + REGION_SIZE / 2, REGION_SIZE, 0, 0, 2,
+                AccessMode.READ_WRITE, false, 0, REGION_SIZE + REGION_SIZE / 2, REGION_SIZE, 0, 2,
                 FILE_INITIALISER));
     }
 
@@ -371,7 +371,7 @@ class RollingFileMapperTest {
     void invalidConfigurationIsRejected() {
         final File baseFile = baseFile("invalid.map");
         assertThrows(IllegalArgumentException.class, () -> RollingFileMapper.forReadWrite(baseFile,
-                AccessMode.READ_WRITE, false, 0, REGION_SIZE / 2, REGION_SIZE, 0, 0, 2, FILE_INITIALISER));
+                AccessMode.READ_WRITE, false, 0, REGION_SIZE / 2, REGION_SIZE, 0, 2, FILE_INITIALISER));
         assertThrows(IllegalArgumentException.class, () -> readWrite(baseFile, false, 2, 2),
                 "filesToCreateAhead must be smaller than maxOpenFiles");
         assertThrows(IllegalArgumentException.class, () -> readWrite(baseFile, false, 0, 0));

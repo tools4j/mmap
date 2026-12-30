@@ -87,7 +87,7 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
     }
 
     @Override
-    public long map(final long position, final int length, final MappingMode mode) {
+    public long map(final long position, final long length, final MappingMode mode) {
         assert position >= 0;
         assert length >= 0;
         //NOTE: relying on fileHandle's closed check
@@ -119,7 +119,7 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
     }
 
     @Override
-    public void unmap(long position, long address, int length) {
+    public void unmap(long position, long address, long length) {
         assert address > NULL_ADDRESS;
         assert position > NULL_POSITION;
         validateNotClosed(this);

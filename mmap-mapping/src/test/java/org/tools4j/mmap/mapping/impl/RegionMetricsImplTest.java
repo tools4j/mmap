@@ -35,9 +35,11 @@ class RegionMetricsImplTest {
 
     private static final int REGION_SIZE = 4096;
 
-    private static final int OVERLAP_SIZE = 1024;
+    private static final int REGIONS_PER_FILE = 4;
 
-    private final RegionMetricsImpl metrics = new RegionMetricsImpl(REGION_SIZE, OVERLAP_SIZE);
+    private static final long FILE_SIZE = (long) REGIONS_PER_FILE * REGION_SIZE;
+
+    private final RegionMetricsImpl metrics = new RegionMetricsImpl(REGION_SIZE, true, FILE_SIZE, false);
 
     @Test
     void regionOffsetAndPosition() {
@@ -63,7 +65,7 @@ class RegionMetricsImplTest {
 
     @Test
     void regionSizeOfOneMapsEveryPositionToItsOwnRegion() {
-        final RegionMetricsImpl unitMetrics = new RegionMetricsImpl(1, 0);
+        final RegionMetricsImpl unitMetrics = new RegionMetricsImpl(1, false, 1, false);
         assertEquals(0, unitMetrics.regionOffset(5));
         assertEquals(5, unitMetrics.regionPosition(5));
         assertEquals(5, unitMetrics.regionIndex(5));
@@ -72,37 +74,73 @@ class RegionMetricsImplTest {
 
     @Test
     void regionSizeMustBePositivePowerOfTwo() {
-        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(0, 0));
-        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(-REGION_SIZE, 0));
-        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(3000, 0));
+        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(0, true, FILE_SIZE, false));
+        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(-REGION_SIZE, true, FILE_SIZE, false));
+        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(3000, true, FILE_SIZE, false));
     }
 
     @Test
-    void overlapAddsToMappingSizeOnly() {
-        assertEquals(OVERLAP_SIZE, metrics.overlapSize());
-        assertEquals(REGION_SIZE + OVERLAP_SIZE, metrics.mappingSize());
+    void fileSizeMustBePowerOfTwoAndAtLeastRegionSize() {
+        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(REGION_SIZE, true, 0, false));
+        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(REGION_SIZE, true, 3L * REGION_SIZE,
+                false));
+        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(REGION_SIZE, true, REGION_SIZE / 2,
+                false));
+        assertEquals(REGION_SIZE, new RegionMetricsImpl(REGION_SIZE, true, REGION_SIZE, false).mappingSize(0));
+    }
+
+    @Test
+    void overlapMapsTheNextRegionAsWell() {
+        assertEquals(REGION_SIZE, metrics.overlapSize());
+        assertEquals(2 * REGION_SIZE, metrics.mappingSize(0));
+        assertEquals(2 * REGION_SIZE, metrics.mappingSize(FILE_SIZE - 2 * REGION_SIZE));
         assertEquals(REGION_SIZE - 1, metrics.regionOffset(REGION_SIZE - 1));
         assertEquals(1, metrics.regionIndex(REGION_SIZE));
-        final RegionMetricsImpl noOverlap = new RegionMetricsImpl(REGION_SIZE, 0);
+        final RegionMetricsImpl noOverlap = new RegionMetricsImpl(REGION_SIZE, false, FILE_SIZE, false);
         assertEquals(0, noOverlap.overlapSize());
-        assertEquals(REGION_SIZE, noOverlap.mappingSize());
-        assertEquals(2 * REGION_SIZE, new RegionMetricsImpl(REGION_SIZE, REGION_SIZE).mappingSize());
+        assertEquals(REGION_SIZE, noOverlap.mappingSize(0));
+        assertEquals(REGION_SIZE, noOverlap.mappingSize(FILE_SIZE - REGION_SIZE));
     }
 
     @Test
-    void maxLengthAtPositionEndsAtOverlapEnd() {
-        assertEquals(REGION_SIZE + OVERLAP_SIZE, metrics.maxLengthAtPosition(0));
-        assertEquals(REGION_SIZE + OVERLAP_SIZE, metrics.maxLengthAtPosition(3L * REGION_SIZE));
-        assertEquals(REGION_SIZE + OVERLAP_SIZE - 100, metrics.maxLengthAtPosition(REGION_SIZE + 100L));
-        assertEquals(OVERLAP_SIZE + 1, metrics.maxLengthAtPosition(REGION_SIZE - 1L));
-        assertEquals(1, new RegionMetricsImpl(REGION_SIZE, 0).maxLengthAtPosition(REGION_SIZE - 1L));
+    void mappingOfLastRegionOfFileEndsAtFileEndUnlessContinuousAcrossFiles() {
+        for (final long file : new long[]{0, 1, 1000}) {
+            final long lastRegion = (file + 1) * FILE_SIZE - REGION_SIZE;
+            assertEquals(REGION_SIZE, metrics.mappingSize(lastRegion), "file " + file);
+            assertEquals(2 * REGION_SIZE, metrics.mappingSize(lastRegion + REGION_SIZE), "file " + (file + 1));
+            assertEquals(1, metrics.maxLengthAtPosition(lastRegion + REGION_SIZE - 1), "file " + file);
+        }
+        final RegionMetricsImpl continuous = new RegionMetricsImpl(REGION_SIZE, true, FILE_SIZE, true);
+        assertEquals(2 * REGION_SIZE, continuous.mappingSize(FILE_SIZE - REGION_SIZE));
+        assertEquals(REGION_SIZE + 1, continuous.maxLengthAtPosition(FILE_SIZE - 1));
+    }
+
+    @Test
+    void maxLengthAtPositionEndsAtMappingEnd() {
+        assertEquals(2 * REGION_SIZE, metrics.maxLengthAtPosition(0));
+        assertEquals(2 * REGION_SIZE, metrics.maxLengthAtPosition(2L * REGION_SIZE));
+        assertEquals(2 * REGION_SIZE - 100, metrics.maxLengthAtPosition(REGION_SIZE + 100L));
+        assertEquals(REGION_SIZE + 1, metrics.maxLengthAtPosition(REGION_SIZE - 1L));
+        assertEquals(1, new RegionMetricsImpl(REGION_SIZE, false, FILE_SIZE, false)
+                .maxLengthAtPosition(REGION_SIZE - 1L));
+    }
+
+    @Test
+    void maxLengthAtPositionIsAtMostIntegerMaxValue() {
+        final int maxRegionSize = 1 << 30;
+        final RegionMetricsImpl largest = new RegionMetricsImpl(maxRegionSize, true, 4L * maxRegionSize, false);
+        assertEquals(2L * maxRegionSize, largest.mappingSize(0));
+        assertEquals(Integer.MAX_VALUE, largest.maxLengthAtPosition(0));
+        assertEquals(Integer.MAX_VALUE, largest.maxLengthAtPosition(1));
+        assertEquals(Integer.MAX_VALUE - 1, largest.maxLengthAtPosition(2));
+        assertEquals(Integer.MAX_VALUE, largest.safeLength(maxRegionSize));
     }
 
     @Test
     void safeLengthIsOverlapPlusAlignment() {
-        assertEquals(OVERLAP_SIZE + 1, metrics.safeLength(1));
-        assertEquals(OVERLAP_SIZE + Long.BYTES, metrics.safeLength(Long.BYTES));
-        assertEquals(REGION_SIZE + OVERLAP_SIZE, metrics.safeLength(REGION_SIZE));
+        assertEquals(REGION_SIZE + 1, metrics.safeLength(1));
+        assertEquals(REGION_SIZE + Long.BYTES, metrics.safeLength(Long.BYTES));
+        assertEquals(2 * REGION_SIZE, metrics.safeLength(REGION_SIZE));
         for (final int alignment : new int[]{1, Long.BYTES, REGION_SIZE}) {
             final long lastAlignedPosition = 2L * REGION_SIZE - alignment;
             assertEquals(metrics.safeLength(alignment), metrics.maxLengthAtPosition(lastAlignedPosition),
@@ -111,17 +149,8 @@ class RegionMetricsImplTest {
     }
 
     @Test
-    void overlapSizeMustBeBetweenZeroAndRegionSize() {
-        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(REGION_SIZE, -1));
-        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(REGION_SIZE, REGION_SIZE + 1));
-        final int maxRegionSize = 1 << 30;
-        assertThrows(IllegalArgumentException.class, () -> new RegionMetricsImpl(maxRegionSize, maxRegionSize),
-                "mapping size exceeds int");
-        assertEquals(Integer.MAX_VALUE, new RegionMetricsImpl(maxRegionSize, maxRegionSize - 1).mappingSize());
-    }
-
-    @Test
     void toStringShowsGeometry() {
-        assertEquals("RegionMetricsImpl:regionSize=4096|overlapSize=1024", metrics.toString());
+        assertEquals("RegionMetricsImpl:regionSize=4096|overlapSize=4096|fileSize=16384|continuousAcrossFiles=false",
+                metrics.toString());
     }
 }

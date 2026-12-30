@@ -71,9 +71,10 @@ class ExpandableSizeFileMapperTest {
 
     private ExpandableSizeFileMapper mapper(final long minFileSize) {
         file = tempDir.resolve("expandable.map").toFile();
-        return new ExpandableSizeFileMapper(file, minFileSize, MAX_FILE_SIZE, REGION_SIZE, 0, FILE_INITIALISER);
+        return new ExpandableSizeFileMapper(file, minFileSize, MAX_FILE_SIZE, REGION_SIZE, FILE_INITIALISER);
     }
 
+    @SuppressWarnings("UnusedReturnValue")
     private static long mapAndWrite(final FileMapper mapper, final long position, final long value) {
         final long address = mapper.map(position, REGION_SIZE, MAP_OR_CREATE);
         assertNotEquals(NULL_ADDRESS, address, "position " + position);
@@ -119,28 +120,27 @@ class ExpandableSizeFileMapperTest {
     }
 
     @Test
-    void growsInMultiplesOfMinFileSizePlusOverlap() {
-        final int overlapSize = REGION_SIZE;
-        final int mappingSize = REGION_SIZE + overlapSize;
-        file = tempDir.resolve("overlap.map").toFile();
+    void windowsOfTwoRegionsGrowTheFileInMultiplesOfMinFileSize() {
+        final int windowSize = 2 * REGION_SIZE;
+        file = tempDir.resolve("window.map").toFile();
         try (final ExpandableSizeFileMapper mapper = new ExpandableSizeFileMapper(file, 2L * REGION_SIZE,
-                MAX_FILE_SIZE, REGION_SIZE, overlapSize, FILE_INITIALISER)) {
-            assertEquals(MAX_FILE_SIZE + overlapSize, mapper.mappingLimit());
+                MAX_FILE_SIZE, REGION_SIZE, FILE_INITIALISER)) {
+            assertEquals(MAX_FILE_SIZE, mapper.mappingLimit());
             assertEquals(0, file.length(), "not opened yet");
-            final long address = mapper.map(0, mappingSize, MAP_OR_CREATE);
-            assertEquals(2L * REGION_SIZE + overlapSize, file.length(), "min file size plus overlap");
-            TestBuffers.wrap(address, mappingSize).putLong(REGION_SIZE, 0x0102030405060708L);
-            mapper.unmap(0, address, mappingSize);
-            final long next = mapper.map(REGION_SIZE, mappingSize, MAP_OR_CREATE);
-            assertEquals(2L * REGION_SIZE + overlapSize, file.length(), "next region fits with overlap");
-            assertEquals(0x0102030405060708L, TestBuffers.wrap(next, mappingSize).getLong(0), "overlap");
-            mapper.unmap(REGION_SIZE, next, mappingSize);
-            mapper.unmap(2L * REGION_SIZE, mapper.map(2L * REGION_SIZE, mappingSize, MAP_OR_CREATE), mappingSize);
-            assertEquals(4L * REGION_SIZE + overlapSize, file.length());
-            mapper.unmap(7L * REGION_SIZE, mapper.map(7L * REGION_SIZE, mappingSize, MAP_OR_CREATE), mappingSize);
-            assertEquals(MAX_FILE_SIZE + overlapSize, file.length(), "last region with overlap");
+            final long address = mapper.map(0, windowSize, MAP_OR_CREATE);
+            assertEquals(2L * REGION_SIZE, file.length(), "min file size");
+            TestBuffers.wrap(address, windowSize).putLong(REGION_SIZE, 0x0102030405060708L);
+            mapper.unmap(0, address, windowSize);
+            final long next = mapper.map(REGION_SIZE, windowSize, MAP_OR_CREATE);
+            assertEquals(4L * REGION_SIZE, file.length(), "next region mapped as well");
+            assertEquals(0x0102030405060708L, TestBuffers.wrap(next, windowSize).getLong(0), "overlap");
+            mapper.unmap(REGION_SIZE, next, windowSize);
+            mapper.unmap(6L * REGION_SIZE, mapper.map(6L * REGION_SIZE, windowSize, MAP_OR_CREATE), windowSize);
+            assertEquals(MAX_FILE_SIZE, file.length(), "last two regions");
             assertThrows(IllegalArgumentException.class,
-                    () -> mapper.map(8L * REGION_SIZE, mappingSize, MAP_OR_CREATE));
+                    () -> mapper.map(7L * REGION_SIZE, windowSize, MAP_OR_CREATE), "beyond the max file size");
+            mapper.unmap(7L * REGION_SIZE, mapper.map(7L * REGION_SIZE, REGION_SIZE, MAP_OR_CREATE), REGION_SIZE);
+            assertEquals(MAX_FILE_SIZE, file.length(), "last region without overlap");
         }
     }
 
@@ -163,7 +163,7 @@ class ExpandableSizeFileMapperTest {
         assertTrue(notADirectory.createNewFile());
         file = new File(notADirectory, "expandable.map");
         try (final ExpandableSizeFileMapper mapper = new ExpandableSizeFileMapper(file, 0, MAX_FILE_SIZE, REGION_SIZE,
-                0, FILE_INITIALISER)) {
+                FILE_INITIALISER)) {
             for (int i = 0; i < 2; i++) {
                 final UncheckedIOException error = assertThrows(UncheckedIOException.class,
                         () -> mapper.map(0, REGION_SIZE, MAP_OR_CREATE));
@@ -183,7 +183,7 @@ class ExpandableSizeFileMapperTest {
         };
         file = tempDir.resolve("expandable.map").toFile();
         try (final ExpandableSizeFileMapper mapper = new ExpandableSizeFileMapper(file, 0, MAX_FILE_SIZE, REGION_SIZE,
-                0, accessMode -> failingInitialiser)) {
+                accessMode -> failingInitialiser)) {
             for (int i = 0; i < 2; i++) {
                 assertSame(cause, assertThrows(UncheckedIOException.class,
                         () -> mapper.map(0, REGION_SIZE, MAP_OR_CREATE))
@@ -201,19 +201,18 @@ class ExpandableSizeFileMapperTest {
         }
     }
 
+    @SuppressWarnings("resource")
     @Test
     void invalidSizesAreRejected() {
         final File file = tempDir.resolve("invalid.map").toFile();
         assertThrows(IllegalArgumentException.class, () -> new ExpandableSizeFileMapper(file, 0,
-                REGION_SIZE / 2, REGION_SIZE, 0, FILE_INITIALISER), "max smaller than region");
+                REGION_SIZE / 2, REGION_SIZE, FILE_INITIALISER), "max smaller than region");
         assertThrows(IllegalArgumentException.class, () -> new ExpandableSizeFileMapper(file, 4L * REGION_SIZE,
-                2L * REGION_SIZE, REGION_SIZE, 0, FILE_INITIALISER), "max smaller than min");
+                2L * REGION_SIZE, REGION_SIZE, FILE_INITIALISER), "max smaller than min");
         assertThrows(IllegalArgumentException.class, () -> new ExpandableSizeFileMapper(file, REGION_SIZE,
-                MAX_FILE_SIZE, 2 * REGION_SIZE, 0, FILE_INITIALISER), "min smaller than region");
+                MAX_FILE_SIZE, 2 * REGION_SIZE, FILE_INITIALISER), "min smaller than region");
         assertThrows(IllegalArgumentException.class, () -> new ExpandableSizeFileMapper(file, 3L * REGION_SIZE,
-                MAX_FILE_SIZE, REGION_SIZE, 0, FILE_INITIALISER), "min not a power of two");
-        assertThrows(IllegalArgumentException.class, () -> new ExpandableSizeFileMapper(file, 0,
-                MAX_FILE_SIZE, REGION_SIZE, 2 * REGION_SIZE, FILE_INITIALISER), "overlap larger than region");
+                MAX_FILE_SIZE, REGION_SIZE, FILE_INITIALISER), "min not a power of two");
     }
 
     @Test
@@ -312,7 +311,7 @@ class ExpandableSizeFileMapperTest {
     void mapIfExistsMapsRegionOfFileExtendedByAnotherMapper() {
         try (final ExpandableSizeFileMapper first = mapper(0);
              final ExpandableSizeFileMapper second = new ExpandableSizeFileMapper(file, 0, MAX_FILE_SIZE,
-                     REGION_SIZE, 0, FILE_INITIALISER)) {
+                     REGION_SIZE, FILE_INITIALISER)) {
             mapAndWrite(first, 0, 1);
             assertEquals(NULL_ADDRESS, first.map(3L * REGION_SIZE, REGION_SIZE, MAP_IF_EXISTS));
             mapAndWrite(second, 3L * REGION_SIZE, 2);

@@ -38,9 +38,9 @@ import static org.tools4j.mmap.mapping.impl.MappingValidations.validateRegionPos
 
 /**
  * Low level API to map regions with implementation dependant optimisations such as unmapping, caching and pre-mapping
- * of regions. All regions have the same {@linkplain RegionMetrics#regionSize() size}, and are mapped with the
- * {@linkplain RegionMetrics#mappingSize() mapping size}, the region size plus the
- * {@linkplain RegionMetrics#overlapSize() overlap size}.
+ * of regions. All regions have the same {@linkplain RegionMetrics#regionSize() size}, and are mapped with their
+ * {@linkplain RegionMetrics#mappingSize(long) mapping size}, the region size plus the
+ * {@linkplain RegionMetrics#overlapSize() overlap size} unless the mapping ends at the end of a file.
  * <p>
  * <br>
  * Applications should not use this class directly and instead use any of the {@link Mapping} implementations.
@@ -62,14 +62,14 @@ public interface RegionMapper extends Closeable {
     AccessMode accessMode();
 
     /**
-     * Returns the region metrics with the region size and overlap size the regions are mapped with.
+     * Returns the region metrics with the region size, overlap and file size the regions are mapped with.
      *
      * @return the region metrics of this mapper
      */
     RegionMetrics regionMetrics();
 
     /**
-     * Attempts to map the region at the specified position with its {@linkplain RegionMetrics#mappingSize()
+     * Attempts to map the region at the specified position with its {@linkplain RegionMetrics#mappingSize(long)
      * mapping size} and the given mode, and returns the address at which the region was mapped.
      *
      * @param position      the requested position, a non-negative value and a multiple of region size
@@ -80,35 +80,33 @@ public interface RegionMapper extends Closeable {
      *          the mode is {@link MappingMode#MAP_IF_EXISTS}
      * @throws IllegalArgumentException if position is negative or not a multiple of region size
      * @throws IllegalStateException if this mapper is closed, or if mapping fails, see
-     *                               {@link FileMapper#map(long, int, MappingMode)}
+     *                               {@link FileMapper#map(long, long, MappingMode)}
      * @throws UncheckedIOException if mapping fails with an I/O error
      * @see #regionMetrics()
      */
     default long map(final long position, final MappingMode mode) {
-        final RegionMetrics metrics = regionMetrics();
-        validateRegionPosition(position, metrics.regionSize());
+        validateRegionPosition(position, regionMetrics().regionSize());
         validateNotClosed(this);
-        return mapInternal(position, metrics.mappingSize(), mode);
+        return mapInternal(position, mode);
     }
 
-    long mapInternal(long position, int mappingSize, MappingMode mode);
+    long mapInternal(long position, MappingMode mode);
 
     /**
      * Unmaps previously mapped address of the region starting at absolute position, mapped with its
-     * {@linkplain RegionMetrics#mappingSize() mapping size}.
+     * {@linkplain RegionMetrics#mappingSize(long) mapping size}.
      *
      * @param position absolute position
      * @param address  previously mapped address
      */
     default void unmap(final long position, final long address) {
-        final RegionMetrics metrics = regionMetrics();
-        validateRegionPosition(position, metrics.regionSize());
+        validateRegionPosition(position, regionMetrics().regionSize());
         validateAddress(address);
         validateNotClosed(this);
-        unmapInternal(position, address, metrics.mappingSize());
+        unmapInternal(position, address);
     }
 
-    void unmapInternal(long position, long address, int mappingSize);
+    void unmapInternal(long position, long address);
 
     /**
      * Writes the modified pages in the given range of a region mapped by this mapper to the storage device, and waits

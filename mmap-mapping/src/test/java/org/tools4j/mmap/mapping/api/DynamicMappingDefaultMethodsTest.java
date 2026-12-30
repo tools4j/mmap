@@ -63,7 +63,7 @@ class DynamicMappingDefaultMethodsTest {
                 OpenMode.OPEN_OR_CREATE, config);
         mapping = new AbstractMethodsOnlyDynamicMapping(implementation);
         overlapSize = implementation.regionMetrics().overlapSize();
-        mappingSize = implementation.regionMetrics().mappingSize();
+        mappingSize = (int) implementation.regionMetrics().mappingSize(0);
     }
 
     @AfterEach

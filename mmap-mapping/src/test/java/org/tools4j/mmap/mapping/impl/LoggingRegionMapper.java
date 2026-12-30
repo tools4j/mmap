@@ -46,16 +46,16 @@ class LoggingRegionMapper implements RegionMapper {
     }
 
     @Override
-    public long mapInternal(final long position, final int regionSize, final MappingMode mode) {
+    public long mapInternal(final long position, final MappingMode mode) {
         final boolean cached = isMappedInCache(position);
-        final long address = mapper.mapInternal(position, regionSize, mode);
+        final long address = mapper.mapInternal(position, mode);
         LOGGER.info("mapInternal: {} -> @{}{}", position, address, cached ? " (cached)" : "");
         return address;
     }
 
     @Override
-    public void unmapInternal(final long position, final long address, final int regionSize) {
-        mapper.unmapInternal(position, address, regionSize);
+    public void unmapInternal(final long position, final long address) {
+        mapper.unmapInternal(position, address);
         LOGGER.info("unmapInternal: {} -> @{}", position, address);
     }
 

@@ -29,7 +29,6 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.OpenMode;
-import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.config.QueueConfig;
@@ -58,7 +57,7 @@ class LazyReaderMappingsTest {
 
     /** The configuration in effect, with the payload overlap chosen as in a stored layout */
     private static final QueueConfig CONFIG = QueueConfig.configure()
-            .payloadOverlapSize(MappingConfigurations.OVERLAP_SIZE_DEFAULT)
+            .payloadOverlapSize(QueueConfigurations.PAYLOAD_OVERLAP_SIZE_DEFAULT)
             .lifecycleListener(LifecycleListener.NO_OP)
             .errorListener(ErrorListener.NO_OP)
             .toImmutableQueueConfig();

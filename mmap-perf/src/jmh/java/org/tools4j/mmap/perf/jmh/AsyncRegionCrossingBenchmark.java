@@ -74,7 +74,8 @@ import java.util.stream.Stream;
 public class AsyncRegionCrossingBenchmark {
     private static final int REGION_SIZE = 64 * 1024;
     private static final int REGIONS = 1024;//64 MB, crossed in turn
-    private static final RegionMetrics REGION_METRICS = new RegionMetricsImpl(REGION_SIZE, 0);
+    private static final RegionMetrics REGION_METRICS = new RegionMetricsImpl(REGION_SIZE, false,
+            (long) REGION_SIZE * REGIONS, false);
     private static final int CACHE_SIZE = 8;
     private static final int REGIONS_TO_MAP_AHEAD = 4;
     private static final int UNMAP_CACHE_SIZE = 32;
@@ -94,7 +95,7 @@ public class AsyncRegionCrossingBenchmark {
         final File file = directory.resolve("async-region.map").toFile();
         final MappingConfig config = MappingConfig.configure()
                 .regionSize(REGION_SIZE)
-                .overlapSize(REGION_METRICS.overlapSize())
+                .overlap(false)
                 .maxFileSize((long) REGION_SIZE * REGIONS)
                 .expandFile(false)
                 .rollFiles(false)

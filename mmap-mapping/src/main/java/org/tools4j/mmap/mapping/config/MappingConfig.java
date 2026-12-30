@@ -36,13 +36,6 @@ import static org.tools4j.mmap.mapping.impl.MappingConfigDefaults.MAPPING_CONFIG
  */
 public interface MappingConfig {
     /**
-     * The {@linkplain #overlapSize() overlap size} of a configuration that does not set it: chosen for the file when a
-     * mapping is created, 0 on {@code hugetlbfs} and {@link MappingConfigurations#defaultOverlapSize()} elsewhere,
-     * 64 KB unless system property {@value MappingConfigurations#OVERLAP_SIZE_PROPERTY} is set.
-     */
-    int OVERLAP_SIZE_AUTO = -1;
-
-    /**
      * Returns the minimum size (and size increment) of a file when {@link #expandFile() expand-file} mode is in use.
      *
      * @return the minimum size (and size increment) of file when {@link #expandFile() expand-file} mode is in use
@@ -54,13 +47,8 @@ public interface MappingConfig {
      * Files are created with this size unless {@linkplain #expandFile() expand-file} mode is in use, in which case
      * files grow up to this size. If {@linkplain #rollFiles() file rolling} is used, this is the size of every
      * individual file, and the next file is used for positions beyond.
-     * <p>
-     * Files are physically larger than this by the {@linkplain #overlapSize() overlap size}, so that the last region
-     * of a file can be mapped with its overlap as well. These extra bytes are only accessible through the overlap of
-     * the last region; with file rolling, they are not the first bytes of the next file.
      *
-     * @return the maximum file size in bytes, a power of two and a multiple of the region size, not including the
-     *         overlap size
+     * @return the maximum file size in bytes, a power of two and a multiple of the region size
      */
     long maxFileSize();
 
@@ -72,28 +60,22 @@ public interface MappingConfig {
     int regionSize();
 
     /**
-     * Returns the overlap size, the number of bytes mapped beyond the end of every region, so that at least this many
-     * contiguous bytes are accessible from any position through the mapping of the region the position lies in. This
-     * includes the last region of a file, whose overlap lies beyond the {@linkplain #maxFileSize() max file size}:
-     * files are physically larger than their max size by the overlap size, also with
-     * {@linkplain #rollFiles() file rolling}, where the overlap of a file's last region is not continued in the next
-     * file: data written there is only accessible through the last region of the file.
+     * Returns whether regions are mapped with an overlap, the next region mapped as well, so that a whole region's
+     * size of contiguous bytes is accessible from any position through the mapping of the region the position lies
+     * in. Without overlap, only the bytes up to the end of the region are.
      * <p>
-     * A file must be read with an overlap size no larger than the one it was written with. A read-only mapping of a
-     * region is only available once the file covers the region plus its overlap: with a larger overlap than the
-     * writer's, the last region of a file never becomes available, as the file does not grow beyond the writer's
-     * overlap. A smaller overlap is fine, but limits the contiguous bytes accessible to the reader's overlap. A
-     * writable mapping with a larger overlap than the file was created with grows the file by the difference.
+     * The mapping of a region with overlap ends at the end of the file if the region is the last one of a file that
+     * does not roll, or of a rolling file whose next file cannot be mapped behind it.
      * <p>
-     * Unless set explicitly, the overlap size is {@link #OVERLAP_SIZE_AUTO}, chosen for the file when a mapping is
-     * created; creating a mapping fails if the overlap size is greater than the {@linkplain #regionSize() region size},
-     * or on {@code hugetlbfs} not 0 or a multiple of the huge page size.
+     * A read-only mapping of a region with overlap is only available once the file covers the next region as well,
+     * or for the last region of a rolling file, once the next file exists. Writers with overlap create the space when
+     * they map a region; reading a file written without overlap, a region becomes available only once the writer gets
+     * to the next one.
      *
-     * @return the overlap size in bytes, between zero and region size, and a multiple of the OS page size, or
-     *         {@link #OVERLAP_SIZE_AUTO} to choose it for the file
+     * @return true if regions are mapped with overlap, the next region mapped as well
      * @see org.tools4j.mmap.mapping.api.RegionMetrics#overlapSize()
      */
-    int overlapSize();
+    boolean overlap();
 
     /**
      * Returns whether files should be expanded as needed, or created at maximum size upfront.

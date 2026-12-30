@@ -117,6 +117,7 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.MIN_HEADER_FILE_
 import static org.tools4j.mmap.queue.config.QueueConfigurations.MIN_HEADER_FILE_SIZE_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.MIN_PAYLOAD_FILE_SIZE_DEFAULT;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.MIN_PAYLOAD_FILE_SIZE_PROPERTY;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.PAYLOAD_OVERLAP_SIZE_DEFAULT;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.PAYLOAD_OVERLAP_SIZE_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.PAYLOAD_REGION_SIZE_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.POLLER_HEADER_MAPPING_STRATEGY_DEFAULT;
@@ -172,7 +173,7 @@ class QueueConfigurationsTest {
                 intProperty(PAYLOAD_REGION_SIZE_PROPERTY, QueueConfigurations::defaultPayloadRegionSize,
                         MappingConfigurations.defaultRegionSize(), regionSize, "4097"),
                 intProperty(PAYLOAD_OVERLAP_SIZE_PROPERTY, QueueConfigurations::defaultPayloadOverlapSize,
-                        MappingConfigurations.defaultOverlapSize(), 8192, "-1"),
+                        PAYLOAD_OVERLAP_SIZE_DEFAULT, 8192, "-1"),
                 intProperty(MAX_OPEN_POLLER_HEADER_FILES_PROPERTY, QueueConfigurations::defaultMaxOpenPollerHeaderFiles,
                         MAX_OPEN_POLLER_HEADER_FILES_DEFAULT, 11, "0"),
                 intProperty(MAX_OPEN_POLLER_PAYLOAD_FILES_PROPERTY,
@@ -330,45 +331,75 @@ class QueueConfigurationsTest {
         assertThrows(IllegalArgumentException.class, getter::getAsBoolean);
     }
 
-    private static Arguments mappingStrategy(final String name,
-                                             final Supplier<MappingStrategyConfig> getter,
-                                             final String strategyProperty,
-                                             final MappingStrategy strategyDefault,
-                                             final String cacheSizeProperty,
-                                             final String regionsToMapAheadProperty) {
-        return Arguments.of(name, getter, strategyProperty, strategyDefault, cacheSizeProperty,
-                regionsToMapAheadProperty);
+    /** The default mapping strategy of one accessor's header or payload, with the properties it is based on */
+    private record StrategyCase(String name,
+                                Supplier<MappingStrategyConfig> getter,
+                                String strategyProperty,
+                                MappingStrategy strategyDefault,
+                                String cacheSizeProperty,
+                                String regionsToMapAheadProperty) {
+        @Override
+        public String toString() {
+            return name;
+        }
     }
 
-    static Stream<Arguments> mappingStrategies() {
+    static Stream<StrategyCase> mappingStrategies() {
         return Stream.of(
-                mappingStrategy("poller header", QueueConfigurations::defaultPollerHeaderMappingStrategy,
-                        POLLER_HEADER_MAPPING_STRATEGY_PROPERTY, POLLER_HEADER_MAPPING_STRATEGY_DEFAULT,
-                        POLLER_HEADER_REGION_CACHE_SIZE_PROPERTY, POLLER_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY),
-                mappingStrategy("poller payload", QueueConfigurations::defaultPollerPayloadMappingStrategy,
-                        POLLER_PAYLOAD_MAPPING_STRATEGY_PROPERTY, POLLER_PAYLOAD_MAPPING_STRATEGY_DEFAULT,
-                        POLLER_PAYLOAD_REGION_CACHE_SIZE_PROPERTY, POLLER_PAYLOAD_REGIONS_TO_MAP_AHEAD_PROPERTY),
-                mappingStrategy("entry reader header", QueueConfigurations::defaultEntryReaderHeaderMappingStrategy,
-                        ENTRY_READER_HEADER_MAPPING_STRATEGY_PROPERTY, ENTRY_READER_HEADER_MAPPING_STRATEGY_DEFAULT,
-                        ENTRY_READER_HEADER_REGION_CACHE_SIZE_PROPERTY, ENTRY_READER_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY),
-                mappingStrategy("entry reader payload", QueueConfigurations::defaultEntryReaderPayloadMappingStrategy,
-                        ENTRY_READER_PAYLOAD_MAPPING_STRATEGY_PROPERTY, ENTRY_READER_PAYLOAD_MAPPING_STRATEGY_DEFAULT,
-                        ENTRY_READER_PAYLOAD_REGION_CACHE_SIZE_PROPERTY, ENTRY_READER_PAYLOAD_REGIONS_TO_MAP_AHEAD_PROPERTY),
-                mappingStrategy("entry iterator header", QueueConfigurations::defaultEntryIteratorHeaderMappingStrategy,
-                        ENTRY_ITERATOR_HEADER_MAPPING_STRATEGY_PROPERTY, ENTRY_ITERATOR_HEADER_MAPPING_STRATEGY_DEFAULT,
-                        ENTRY_ITERATOR_HEADER_REGION_CACHE_SIZE_PROPERTY, ENTRY_ITERATOR_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY),
-                mappingStrategy("entry iterator payload", QueueConfigurations::defaultEntryIteratorPayloadMappingStrategy,
-                        ENTRY_ITERATOR_PAYLOAD_MAPPING_STRATEGY_PROPERTY, ENTRY_ITERATOR_PAYLOAD_MAPPING_STRATEGY_DEFAULT,
-                        ENTRY_ITERATOR_PAYLOAD_REGION_CACHE_SIZE_PROPERTY, ENTRY_ITERATOR_PAYLOAD_REGIONS_TO_MAP_AHEAD_PROPERTY),
-                mappingStrategy("index reader header", QueueConfigurations::defaultIndexReaderHeaderMappingStrategy,
-                        INDEX_READER_HEADER_MAPPING_STRATEGY_PROPERTY, INDEX_READER_HEADER_MAPPING_STRATEGY_DEFAULT,
-                        INDEX_READER_HEADER_REGION_CACHE_SIZE_PROPERTY, INDEX_READER_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY),
-                mappingStrategy("appender header", QueueConfigurations::defaultAppenderHeaderMappingStrategy,
-                        APPENDER_HEADER_MAPPING_STRATEGY_PROPERTY, APPENDER_HEADER_MAPPING_STRATEGY_DEFAULT,
-                        APPENDER_HEADER_REGION_CACHE_SIZE_PROPERTY, APPENDER_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY),
-                mappingStrategy("appender payload", QueueConfigurations::defaultAppenderPayloadMappingStrategy,
-                        APPENDER_PAYLOAD_MAPPING_STRATEGY_PROPERTY, APPENDER_PAYLOAD_MAPPING_STRATEGY_DEFAULT,
-                        APPENDER_PAYLOAD_REGION_CACHE_SIZE_PROPERTY, APPENDER_PAYLOAD_REGIONS_TO_MAP_AHEAD_PROPERTY)
+                new StrategyCase("poller header",
+                        QueueConfigurations::defaultPollerHeaderMappingStrategy,
+                        POLLER_HEADER_MAPPING_STRATEGY_PROPERTY,
+                        POLLER_HEADER_MAPPING_STRATEGY_DEFAULT,
+                        POLLER_HEADER_REGION_CACHE_SIZE_PROPERTY,
+                        POLLER_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY),
+                new StrategyCase("poller payload",
+                        QueueConfigurations::defaultPollerPayloadMappingStrategy,
+                        POLLER_PAYLOAD_MAPPING_STRATEGY_PROPERTY,
+                        POLLER_PAYLOAD_MAPPING_STRATEGY_DEFAULT,
+                        POLLER_PAYLOAD_REGION_CACHE_SIZE_PROPERTY,
+                        POLLER_PAYLOAD_REGIONS_TO_MAP_AHEAD_PROPERTY),
+                new StrategyCase("entry reader header",
+                        QueueConfigurations::defaultEntryReaderHeaderMappingStrategy,
+                        ENTRY_READER_HEADER_MAPPING_STRATEGY_PROPERTY,
+                        ENTRY_READER_HEADER_MAPPING_STRATEGY_DEFAULT,
+                        ENTRY_READER_HEADER_REGION_CACHE_SIZE_PROPERTY,
+                        ENTRY_READER_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY),
+                new StrategyCase("entry reader payload",
+                        QueueConfigurations::defaultEntryReaderPayloadMappingStrategy,
+                        ENTRY_READER_PAYLOAD_MAPPING_STRATEGY_PROPERTY,
+                        ENTRY_READER_PAYLOAD_MAPPING_STRATEGY_DEFAULT,
+                        ENTRY_READER_PAYLOAD_REGION_CACHE_SIZE_PROPERTY,
+                        ENTRY_READER_PAYLOAD_REGIONS_TO_MAP_AHEAD_PROPERTY),
+                new StrategyCase("entry iterator header",
+                        QueueConfigurations::defaultEntryIteratorHeaderMappingStrategy,
+                        ENTRY_ITERATOR_HEADER_MAPPING_STRATEGY_PROPERTY,
+                        ENTRY_ITERATOR_HEADER_MAPPING_STRATEGY_DEFAULT,
+                        ENTRY_ITERATOR_HEADER_REGION_CACHE_SIZE_PROPERTY,
+                        ENTRY_ITERATOR_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY),
+                new StrategyCase("entry iterator payload",
+                        QueueConfigurations::defaultEntryIteratorPayloadMappingStrategy,
+                        ENTRY_ITERATOR_PAYLOAD_MAPPING_STRATEGY_PROPERTY,
+                        ENTRY_ITERATOR_PAYLOAD_MAPPING_STRATEGY_DEFAULT,
+                        ENTRY_ITERATOR_PAYLOAD_REGION_CACHE_SIZE_PROPERTY,
+                        ENTRY_ITERATOR_PAYLOAD_REGIONS_TO_MAP_AHEAD_PROPERTY),
+                new StrategyCase("index reader header",
+                        QueueConfigurations::defaultIndexReaderHeaderMappingStrategy,
+                        INDEX_READER_HEADER_MAPPING_STRATEGY_PROPERTY,
+                        INDEX_READER_HEADER_MAPPING_STRATEGY_DEFAULT,
+                        INDEX_READER_HEADER_REGION_CACHE_SIZE_PROPERTY,
+                        INDEX_READER_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY),
+                new StrategyCase("appender header",
+                        QueueConfigurations::defaultAppenderHeaderMappingStrategy,
+                        APPENDER_HEADER_MAPPING_STRATEGY_PROPERTY,
+                        APPENDER_HEADER_MAPPING_STRATEGY_DEFAULT,
+                        APPENDER_HEADER_REGION_CACHE_SIZE_PROPERTY,
+                        APPENDER_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY),
+                new StrategyCase("appender payload",
+                        QueueConfigurations::defaultAppenderPayloadMappingStrategy,
+                        APPENDER_PAYLOAD_MAPPING_STRATEGY_PROPERTY,
+                        APPENDER_PAYLOAD_MAPPING_STRATEGY_DEFAULT,
+                        APPENDER_PAYLOAD_REGION_CACHE_SIZE_PROPERTY,
+                        APPENDER_PAYLOAD_REGIONS_TO_MAP_AHEAD_PROPERTY)
         );
     }
 
@@ -383,51 +414,36 @@ class QueueConfigurationsTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("mappingStrategies")
-    void defaultMappingStrategyIsBasedOnStrategyDefault(final String name,
-                                                        final Supplier<MappingStrategyConfig> getter,
-                                                        final String strategyProperty,
-                                                        final MappingStrategy strategyDefault,
-                                                        final String cacheSizeProperty,
-                                                        final String regionsToMapAheadProperty) {
-        final MappingStrategyConfig config = getter.get();
-        assertStrategy(strategyDefault, config);
+    void defaultMappingStrategyIsBasedOnStrategyDefault(final StrategyCase strategyCase) {
+        final MappingStrategyConfig config = strategyCase.getter().get();
+        assertStrategy(strategyCase.strategyDefault(), config);
         assertEquals(MappingConfigurations.defaultRegionCacheSize(), config.cacheSize());
-        assertEquals(config, getter.get());
+        assertEquals(config, strategyCase.getter().get());
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("mappingStrategies")
-    void mappingStrategyPropertySelectsStrategy(final String name,
-                                                final Supplier<MappingStrategyConfig> getter,
-                                                final String strategyProperty,
-                                                final MappingStrategy strategyDefault,
-                                                final String cacheSizeProperty,
-                                                final String regionsToMapAheadProperty) {
+    void mappingStrategyPropertySelectsStrategy(final StrategyCase strategyCase) {
         for (final MappingStrategy strategy : MappingStrategy.values()) {
-            setProperty(strategyProperty, strategy.name());
-            assertStrategy(strategy, getter.get());
+            setProperty(strategyCase.strategyProperty(), strategy.name());
+            assertStrategy(strategy, strategyCase.getter().get());
         }
-        setProperty(strategyProperty, "AsyncMapping");
-        assertThrows(IllegalArgumentException.class, getter::get);
+        setProperty(strategyCase.strategyProperty(), "AsyncMapping");
+        assertThrows(IllegalArgumentException.class, () -> strategyCase.getter().get());
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("mappingStrategies")
-    void cacheSizeAndRegionsToMapAheadPropertiesAreApplied(final String name,
-                                                           final Supplier<MappingStrategyConfig> getter,
-                                                           final String strategyProperty,
-                                                           final MappingStrategy strategyDefault,
-                                                           final String cacheSizeProperty,
-                                                           final String regionsToMapAheadProperty) {
-        setProperty(cacheSizeProperty, 64);
-        setProperty(regionsToMapAheadProperty, 7);
-        setProperty(strategyProperty, MappingStrategy.AsyncMappingStrategy.name());
-        final MappingStrategyConfig async = getter.get();
+    void cacheSizeAndRegionsToMapAheadPropertiesAreApplied(final StrategyCase strategyCase) {
+        setProperty(strategyCase.cacheSizeProperty(), 64);
+        setProperty(strategyCase.regionsToMapAheadProperty(), 7);
+        setProperty(strategyCase.strategyProperty(), MappingStrategy.AsyncMappingStrategy.name());
+        final MappingStrategyConfig async = strategyCase.getter().get();
         assertEquals(64, async.cacheSize());
         assertEquals(7, async.asyncMapping().orElseThrow().regionsToMapAhead());
 
-        setProperty(strategyProperty, MappingStrategy.SyncMappingStrategyWithAsyncUnmapping.name());
-        final MappingStrategyConfig sync = getter.get();
+        setProperty(strategyCase.strategyProperty(), MappingStrategy.SyncMappingStrategyWithAsyncUnmapping.name());
+        final MappingStrategyConfig sync = strategyCase.getter().get();
         assertEquals(64, sync.cacheSize());
         assertFalse(sync.asyncMapping().isPresent(), "regions to map ahead ignored for sync mapping");
     }

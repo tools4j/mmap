@@ -79,14 +79,14 @@ record SyncRegionMapper(FileMapper fileMapper, RegionMetrics regionMetrics) impl
     }
 
     @Override
-    public long mapInternal(final long position, final int mappingSize, final MappingMode mode) {
-        final long addr = fileMapper.map(position, mappingSize, mode);
+    public long mapInternal(final long position, final MappingMode mode) {
+        final long addr = fileMapper.map(position, regionMetrics.mappingSize(position), mode);
         return addr > 0 ? addr : NULL_ADDRESS;
     }
 
     @Override
-    public void unmapInternal(final long position, final long address, final int mappingSize) {
-        fileMapper.unmap(position, address, mappingSize);
+    public void unmapInternal(final long position, final long address) {
+        fileMapper.unmap(position, address, regionMetrics.mappingSize(position));
     }
 
     @Override

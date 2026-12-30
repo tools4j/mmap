@@ -26,25 +26,18 @@ package org.tools4j.mmap.mapping.unsafe;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.mapping.api.AccessMode;
-import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
-import org.tools4j.mmap.mapping.api.Mappings;
-import org.tools4j.mmap.mapping.api.OpenMode;
 import org.tools4j.mmap.mapping.config.MappingConfig;
-import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 
 import java.io.File;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
@@ -66,7 +59,7 @@ class FileMappersTest {
                 .maxFileSize(MAX_FILE_SIZE)
                 .maxOpenFiles(maxOpenFiles)
                 .regionSize(REGION_SIZE)
-                .overlapSize(REGION_SIZE)
+                .overlap(true)
                 .mappingStrategy(strategy);
     }
 
@@ -93,21 +86,20 @@ class FileMappersTest {
     }
 
     @Test
-    void mappingLimitIsMaxFileSizePlusOverlapUnlessRollingOrReadOnly() {
+    void mappingLimitIsMaxFileSizeUnlessRollingOrReadOnly() {
         final File file = tempDir.resolve("limit.map").toFile();
-        final int overlapSize = (int) REGION_SIZE_GRANULARITY;
         final MappingConfig expandable = MappingConfig.configure()
                 .rollFiles(false).expandFile(true).minFileSize(0).maxFileSize(MAX_FILE_SIZE).regionSize(REGION_SIZE)
-                .overlapSize(overlapSize);
+                .overlap(true);
         final MappingConfig fixed = MappingConfig.configure(expandable).expandFile(false);
         try (final FileMapper mapper = FileMappers.create(file, AccessMode.READ_WRITE, expandable)) {
             assertInstanceOf(ExpandableSizeFileMapper.class, mapper);
-            assertEquals(MAX_FILE_SIZE + overlapSize, mapper.mappingLimit());
+            assertEquals(MAX_FILE_SIZE, mapper.mappingLimit());
         }
         try (final FileMapper mapper = FileMappers.create(file, AccessMode.READ_WRITE, fixed)) {
             assertInstanceOf(FixedSizeFileMapper.class, mapper);
-            assertEquals(MAX_FILE_SIZE + overlapSize, mapper.mappingLimit());
-            assertEquals(MAX_FILE_SIZE + overlapSize, file.length(), "fixed size file");
+            assertEquals(MAX_FILE_SIZE, mapper.mappingLimit());
+            assertEquals(MAX_FILE_SIZE, file.length(), "fixed size file");
         }
         try (final FileMapper mapper = FileMappers.create(file, AccessMode.READ_ONLY, fixed)) {
             assertInstanceOf(ReadOnlyFileMapper.class, mapper);
@@ -140,7 +132,7 @@ class FileMappersTest {
     void forThreadReturnsNewPerThreadFileMapperForConcurrentRollingFileMapper() {
         try (final FileMapper concurrent = ConcurrentRollingFileMapper.forReadWrite(
                 tempDir.resolve("concurrent.map").toFile(), AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE,
-                REGION_SIZE, 0, 0, 3, FILE_INITIALISER)) {
+                REGION_SIZE, 0, 3, FILE_INITIALISER)) {
             final FileMapper sibling = FileMappers.forThread(concurrent);
             assertNotSame(concurrent, sibling);
             assertNotSame(sibling, FileMappers.forThread(sibling));
@@ -150,48 +142,9 @@ class FileMappersTest {
     @Test
     void forThreadRejectsSingleThreadedFileMapper() {
         try (final FileMapper rolling = RollingFileMapper.forReadWrite(tempDir.resolve("rolling.map").toFile(),
-                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, 0, 0, 2, FILE_INITIALISER)) {
+                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, 0, 2, FILE_INITIALISER)) {
             assertThrows(IllegalArgumentException.class, () -> FileMappers.forThread(rolling));
         }
-    }
-
-    @Test
-    void autoOverlapSizeIsChosenForTheFile() {
-        final File file = tempDir.resolve("file.mmap").toFile();
-        final MappingConfig set = MappingConfig.configure().regionSize(REGION_SIZE).overlapSize(0);
-        assertSame(set, FileMappers.resolveOverlapSize(file, set));
-        final MappingConfig auto = MappingConfig.configure().regionSize(2 * MappingConfigurations.OVERLAP_SIZE_DEFAULT);
-        assertEquals(MappingConfig.OVERLAP_SIZE_AUTO, auto.overlapSize());
-        assertEquals(MappingConfigurations.OVERLAP_SIZE_DEFAULT,
-                FileMappers.resolveOverlapSize(file, auto).overlapSize(), "not on hugetlbfs");
-    }
-
-    @Test
-    void autoOverlapSizeOfAFileInMissingDirectoriesIsChosenForTheNearestExistingAncestor() {
-        final File file = tempDir.resolve("missing/also-missing/file.mmap").toFile();
-        final MappingConfig auto = MappingConfig.configure().regionSize(2 * MappingConfigurations.OVERLAP_SIZE_DEFAULT);
-        assertEquals(MappingConfigurations.OVERLAP_SIZE_DEFAULT,
-                FileMappers.resolveOverlapSize(file, auto).overlapSize(), "not on hugetlbfs");
-        try (DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY_LAZY, auto)) {
-            assertFalse(mapping.moveTo(0), "waits for the file");
-        }
-    }
-
-    @Test
-    void autoOverlapSizeGreaterThanTheRegionSizeIsRejectedNamingTheProperty() {
-        assumeTrue(REGION_SIZE < MappingConfigurations.OVERLAP_SIZE_DEFAULT, "pages smaller than 64 KB");
-        final File file = tempDir.resolve("file.mmap").toFile();
-        final MappingConfig auto = MappingConfig.configure().regionSize(REGION_SIZE);
-        final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> FileMappers.create(file, AccessMode.READ_WRITE, auto));
-        assertTrue(e.getMessage().contains(MappingConfigurations.OVERLAP_SIZE_PROPERTY), e.getMessage());
-        assertFalse(file.exists());
-    }
-
-    @Test
-    void regionMapperRejectsAutoOverlapSize() {
-        final MappingConfig auto = MappingConfig.configure().regionSize(REGION_SIZE);
-        assertThrows(IllegalArgumentException.class, () -> RegionMappers.create(mock(FileMapper.class), auto));
     }
 
     @Test

@@ -168,19 +168,16 @@ class MappingValidationsTest {
         final File file = new File("huge.map");
         final MappingConfig valid = MappingConfig.configure()
                 .regionSize((int) hugePageSize)
-                .overlapSize(0)
                 .minFileSize(0)
                 .maxFileSize(64 * hugePageSize)
                 .toImmutableConfig();
         assertDoesNotThrow(() -> validateHugePageSizes(valid, hugePageSize, file));
-        assertDoesNotThrow(() -> validateHugePageSizes(MappingConfig.configure().overlapSize(64 * 1024)
+        assertDoesNotThrow(() -> validateHugePageSizes(MappingConfig.configure(valid).regionSize(64 * 1024)
                 .toImmutableConfig(), 0, file), "not on hugetlbfs");
-        final IllegalArgumentException overlap = assertThrows(IllegalArgumentException.class, () ->
-                validateHugePageSizes(MappingConfig.configure(valid).overlapSize(64 * 1024).toImmutableConfig(),
+        final IllegalArgumentException region = assertThrows(IllegalArgumentException.class, () ->
+                validateHugePageSizes(MappingConfig.configure(valid).regionSize(1024 * 1024).toImmutableConfig(),
                         hugePageSize, file));
-        assertEquals("Overlap size 65536 is not a multiple of the huge page size 2097152 of hugetlbfs: huge.map",
-                overlap.getMessage());
-        assertThrows(IllegalArgumentException.class, () -> validateHugePageSizes(MappingConfig.configure(valid)
-                .regionSize(1024 * 1024).overlapSize(0).toImmutableConfig(), hugePageSize, file));
+        assertEquals("Region size 1048576 is not a multiple of the huge page size 2097152 of hugetlbfs: huge.map",
+                region.getMessage());
     }
 }

@@ -52,7 +52,8 @@ class RegionAheadToucherTest {
     private final FileMapper fileMapper = mock(FileMapper.class);
 
     private RegionAheadToucher toucher(final boolean retouchesAfterSync) {
-        return new RegionAheadToucher(retouchesAfterSync, 0, new RegionMetricsImpl(REGION_SIZE, 0), pageToucher);
+        return new RegionAheadToucher(retouchesAfterSync, 0,
+                new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false), pageToucher);
     }
 
     @Test

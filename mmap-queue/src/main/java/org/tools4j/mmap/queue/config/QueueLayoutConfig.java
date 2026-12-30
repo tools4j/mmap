@@ -23,7 +23,6 @@
  */
 package org.tools4j.mmap.queue.config;
 
-import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.queue.api.EntryHeader;
 
 /**
@@ -36,11 +35,9 @@ public interface QueueLayoutConfig {
      * The {@linkplain #payloadOverlapSize() payload overlap size} of a configuration that does not set it: chosen by
      * the file system when the queue is created, 0 on {@code hugetlbfs} and
      * {@link QueueConfigurations#defaultPayloadOverlapSize()} elsewhere, 64 KB unless system property
-     * {@value QueueConfigurations#PAYLOAD_OVERLAP_SIZE_PROPERTY} or
-     * {@value org.tools4j.mmap.mapping.config.MappingConfigurations#OVERLAP_SIZE_PROPERTY} is set. The layout of a
-     * queue never has it.
+     * {@value QueueConfigurations#PAYLOAD_OVERLAP_SIZE_PROPERTY} is set. The layout of a queue never has it.
      */
-    int PAYLOAD_OVERLAP_SIZE_AUTO = MappingConfig.OVERLAP_SIZE_AUTO;
+    int PAYLOAD_OVERLAP_SIZE_AUTO = -1;
 
     /**
      * Returns the minimum header file size, and increment size if the header file is expanded.

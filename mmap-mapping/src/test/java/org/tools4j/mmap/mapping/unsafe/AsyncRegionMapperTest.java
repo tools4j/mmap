@@ -45,7 +45,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.longThat;
@@ -74,25 +73,27 @@ class AsyncRegionMapperTest {
     private AsyncRegionMapper regionMapper;
 
     private RegionMapper regionMapper(final long mappingLimit, final int mapAhead, final int mapAheadCacheSize) {
-        return regionMapper(mappingLimit, mapAhead, mapAheadCacheSize, 0, TouchAheadMode.REGION);
+        return regionMapper(mappingLimit, mapAhead, mapAheadCacheSize, false, TouchAheadMode.REGION);
     }
 
     private RegionMapper regionMapper(final long mappingLimit,
                                       final int mapAhead,
                                       final int mapAheadCacheSize,
-                                      final int overlapSize,
+                                      final boolean overlap,
                                       final TouchAheadMode touchAheadMode) {
         final AsyncRuntime asyncRuntime = mock(AsyncRuntime.class);
         doAnswer(invocation -> recurring.add(invocation.getArgument(0))).when(asyncRuntime).register(any());
+        //noinspection SuspiciousMethodCalls
         doAnswer(invocation -> recurring.remove(invocation.getArgument(0))).when(asyncRuntime).deregister(any());
         when(asyncRuntime.isRunning()).thenReturn(true);
         when(fileMapper.mappingLimit()).thenReturn(mappingLimit);
         //NOTE: the file's file system decides whether whole regions are retouched, the file itself is never opened
         when(fileMapper.file()).thenReturn(new File(System.getProperty("java.io.tmpdir"), "async-region.mmap"));
-        when(fileMapper.map(anyLong(), eq(REGION_SIZE + overlapSize), any(MappingMode.class)))
+        when(fileMapper.map(anyLong(), anyLong(), any(MappingMode.class)))
                 .thenAnswer(invocation -> address(invocation.getArgument(0)));
         regionMapper = new AsyncRegionMapper(asyncRuntime,
-                new SyncRegionMapper(fileMapper, new RegionMetricsImpl(REGION_SIZE, overlapSize)),
+                new SyncRegionMapper(fileMapper, new RegionMetricsImpl(REGION_SIZE, overlap,
+                        (long) REGIONS * REGION_SIZE, false)),
                 self -> new RingCacheRegionMapper(self, 4, true), mapAhead, mapAheadCacheSize,
                 touchAheadMode, MappingConfigurations.defaultMappingCloseTimeoutNanos(),
                 MappingConfigurations.defaultLifecycleListener(), CoreConfigurations.defaultErrorListener());
@@ -125,39 +126,39 @@ class AsyncRegionMapperTest {
 
     @Test
     void mapAheadStopsAtMappingLimit() {
-        final RegionMapper mapper = regionMapper(REGIONS * REGION_SIZE, 2, 0);
+        final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0);
         for (int region = 0; region < REGIONS; region++) {
-            assertEquals(address(region * REGION_SIZE), mapper.map(region * REGION_SIZE, MAP_OR_CREATE));
+            assertEquals(address((long) region * REGION_SIZE), mapper.map((long) region * REGION_SIZE, MAP_OR_CREATE));
             executeAsyncMapper();
         }
-        verify(fileMapper, never()).map(longThat(position -> position >= REGIONS * REGION_SIZE), anyInt(),
+        verify(fileMapper, never()).map(longThat(position -> position >= (long) REGIONS * REGION_SIZE), anyLong(),
                 any(MappingMode.class));
     }
 
-    @ParameterizedTest(name = "fileCoversOverlap={0}")
+    @ParameterizedTest(name = "overlap={0}")
     @ValueSource(booleans = {true, false})
-    void mapAheadStopsAtMappingLimitForRegionPlusOverlap(final boolean fileCoversOverlap) {
-        final int overlapSize = REGION_SIZE;
+    void mapAheadStopsAtMappingLimitWithLastRegionEndingThere(final boolean overlap) {
         final long lastRegion = (REGIONS - 1L) * REGION_SIZE;
-        final long mappingLimit = (long) REGIONS * REGION_SIZE + (fileCoversOverlap ? overlapSize : 0);
-        final RegionMapper mapper = regionMapper(mappingLimit, 2, 0, overlapSize, TouchAheadMode.REGION);
+        final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0, overlap, TouchAheadMode.REGION);
         for (long position = 0; position < lastRegion; position += REGION_SIZE) {
             assertEquals(address(position), mapper.map(position, MAP_OR_CREATE));
             executeAsyncMapper();
         }
-        verify(fileMapper, never()).map(longThat(position -> position > lastRegion), anyInt(), any(MappingMode.class));
-        verify(fileMapper, fileCoversOverlap ? times(1) : never())
-                .map(lastRegion, REGION_SIZE + overlapSize, MAP_OR_CREATE);
+        verify(fileMapper, never()).map(longThat(position -> position > lastRegion), anyLong(), any(MappingMode.class));
+        verify(fileMapper, times(1)).map(lastRegion, REGION_SIZE, MAP_OR_CREATE);
+        if (overlap) {
+            verify(fileMapper, times(1)).map(lastRegion - REGION_SIZE, 2L * REGION_SIZE, MAP_OR_CREATE);
+        }
     }
 
     @Test
     void requesterMapsSynchronouslyUntilMappedAhead() {
-        final RegionMapper mapper = regionMapper(REGIONS * REGION_SIZE, 2, 0);
+        final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0);
         assertEquals(address(0), mapper.map(0, MAP_OR_CREATE));
         verify(fileMapper).map(0L, REGION_SIZE, MAP_OR_CREATE);
         //map-ahead requested but not executed yet: the requester maps synchronously
         assertEquals(address(REGION_SIZE), mapper.map(REGION_SIZE, MAP_OR_CREATE));
-        verify(fileMapper).map((long) REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
+        verify(fileMapper).map(REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
         executeAsyncMapper();
         verify(fileMapper).map(2L * REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
         assertEquals(address(2L * REGION_SIZE), mapper.map(2L * REGION_SIZE, MAP_OR_CREATE));
@@ -168,7 +169,7 @@ class AsyncRegionMapperTest {
     @ValueSource(strings = {"ADAPTIVE", "REGION"})
     void mapsAndTouchesAheadBackward(final TouchAheadMode touchAheadMode) {
         final long last = (REGIONS - 1L) * REGION_SIZE;
-        final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0, 0, touchAheadMode);
+        final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0, false, touchAheadMode);
         assertEquals(address(last), mapper.map(last, MAP_OR_CREATE));
         executeAsyncMapper();
         verify(fileMapper).map(last - REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
@@ -183,7 +184,7 @@ class AsyncRegionMapperTest {
 
     @Test
     void mapsAheadWithoutTouchingAhead() {
-        final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0, 0, TouchAheadMode.OFF);
+        final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0, false, TouchAheadMode.OFF);
         assertEquals(address(0), mapper.map(0, MAP_OR_CREATE));
         executeAsyncMapper();
         verify(fileMapper).map(REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
@@ -195,21 +196,21 @@ class AsyncRegionMapperTest {
         //single map-ahead slot shared by all positions
         final RegionMapper mapper = regionMapper(Long.MAX_VALUE, 1, 1);
         final long failing = REGION_SIZE;
-        when(fileMapper.map(eq(failing), eq(REGION_SIZE), any(MappingMode.class)))
+        when(fileMapper.map(eq(failing), eq((long) REGION_SIZE), any(MappingMode.class)))
                 .thenThrow(new IllegalStateException("mapping failed"))
                 .thenAnswer(invocation -> address(failing));
 
         assertEquals(address(0), mapper.map(0, MAP_OR_CREATE));
         assertEquals(1, executeAsyncMapper(), "failed map-ahead executed once, not retried");
-        verify(fileMapper, times(1)).map(eq(failing), eq(REGION_SIZE), any(MappingMode.class));
+        verify(fileMapper, times(1)).map(eq(failing), eq((long) REGION_SIZE), any(MappingMode.class));
 
         //failed map-ahead is retried synchronously, which requests the next region ahead in the same slot
         assertEquals(address(failing), mapper.map(failing, MAP_OR_CREATE));
-        verify(fileMapper, times(2)).map(eq(failing), eq(REGION_SIZE), any(MappingMode.class));
+        verify(fileMapper, times(2)).map(eq(failing), eq((long) REGION_SIZE), any(MappingMode.class));
         assertEquals(1, executeAsyncMapper(), "slot handed back and next region mapped ahead");
-        verify(fileMapper, times(1)).map(eq(2L * REGION_SIZE), eq(REGION_SIZE), any(MappingMode.class));
+        verify(fileMapper, times(1)).map(eq(2L * REGION_SIZE), eq((long) REGION_SIZE), any(MappingMode.class));
         assertNotEquals(NULL_ADDRESS, mapper.map(2L * REGION_SIZE, MAP_OR_CREATE));
-        verify(fileMapper, times(1)).map(eq(2L * REGION_SIZE), eq(REGION_SIZE), any(MappingMode.class));
+        verify(fileMapper, times(1)).map(eq(2L * REGION_SIZE), eq((long) REGION_SIZE), any(MappingMode.class));
     }
 
     @Test
@@ -218,6 +219,6 @@ class AsyncRegionMapperTest {
         assertEquals(address(0), mapper.map(0, MAP_IF_EXISTS));
         verify(fileMapper).map(0L, REGION_SIZE, MAP_IF_EXISTS);
         assertEquals(0, executeAsyncMapper(), "nothing to map ahead");
-        verify(fileMapper, never()).map(anyLong(), anyInt(), eq(MAP_OR_CREATE));
+        verify(fileMapper, never()).map(anyLong(), anyLong(), eq(MAP_OR_CREATE));
     }
 }

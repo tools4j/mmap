@@ -87,7 +87,8 @@ class AdaptiveAheadToucherTest {
         private final TestClock clock = new TestClock();
 
         private AdaptiveAheadToucher toucher(final DistanceSettings settings) {
-            return new AdaptiveAheadToucher(settings, 0, clock, new RegionMetricsImpl(REGION_SIZE, 0), pageToucher);
+            return new AdaptiveAheadToucher(settings, 0, clock,
+                    new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false), pageToucher);
         }
 
         /** Places the requester in region 5 at the given offset */

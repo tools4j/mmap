@@ -110,18 +110,10 @@ public enum MappingConfigurations {
      * interrupting other threads of the process, rare when data is accessed sequentially.
      */
     public static final int REGION_SIZE_DEFAULT = (int)Math.max(2*1024*1024, REGION_SIZE_GRANULARITY);
-    /**
-     * Name of the system property to override the overlap size chosen for a mapping configured with
-     * {@link MappingConfig#OVERLAP_SIZE_AUTO} anywhere but on {@code hugetlbfs}, where it is 0.
-     */
-    public static final String OVERLAP_SIZE_PROPERTY = "mmap.mapping.overlapSize";
-    /**
-     * The overlap size chosen for a mapping configured with {@link MappingConfig#OVERLAP_SIZE_AUTO} anywhere but on
-     * {@code hugetlbfs}, used if system property {@value #OVERLAP_SIZE_PROPERTY} is not set: 64 KB, a multiple of all
-     * common OS page sizes (4 KB, 16 KB and 64 KB). A configuration with a smaller region size must set a smaller
-     * overlap size.
-     */
-    public static final int OVERLAP_SIZE_DEFAULT = (int)Math.max(64*1024, REGION_SIZE_GRANULARITY);
+    /** Name of the system property to override the default overlap flag. */
+    public static final String OVERLAP_PROPERTY = "mmap.mapping.overlap";
+    /** The default overlap flag, used if system property {@value #OVERLAP_PROPERTY} is not set. */
+    public static final boolean OVERLAP_DEFAULT = true;
     /** Name of the system property to override the default initial mapping pool size. */
     public static final String INITIAL_MAPPING_POOL_SIZE_PROPERTY = "mmap.mapping.initialMappingPoolSize";
     /**
@@ -523,17 +515,13 @@ public enum MappingConfigurations {
     }
 
     /**
-     * Returns the overlap size chosen for a mapping configured with {@link MappingConfig#OVERLAP_SIZE_AUTO} anywhere
-     * but on {@code hugetlbfs}, where it is 0; a configuration leaves the overlap size to AUTO unless set through
-     * {@link MappingConfigurator#overlapSize(int)}, see {@link MappingConfig#overlapSize()}.
+     * Returns the default overlap flag.
      *
-     * @return the value of system property {@value #OVERLAP_SIZE_PROPERTY} if set, and {@link #OVERLAP_SIZE_DEFAULT}
-     *         otherwise
-     * @throws IllegalArgumentException if the system property value is invalid
-     * @see MappingConfig#overlapSize()
+     * @return the value of system property {@value #OVERLAP_PROPERTY} if set, and {@value #OVERLAP_DEFAULT} otherwise
+     * @see MappingConfig#overlap()
      */
-    public static int defaultOverlapSize() {
-        return intProperty(OVERLAP_SIZE_PROPERTY, MappingValidations::validateOverlapSize, OVERLAP_SIZE_DEFAULT);
+    public static boolean defaultOverlap() {
+        return booleanProperty(OVERLAP_PROPERTY, OVERLAP_DEFAULT);
     }
 
     /**

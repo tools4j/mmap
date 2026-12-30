@@ -137,13 +137,13 @@ final class AsyncRegionMapper implements RegionMapper, Describable {
     }
 
     @Override
-    public long mapInternal(final long position, final int mappingSize, final MappingMode mode) {
-        return cachingMapper.mapInternal(position, mappingSize, mode);
+    public long mapInternal(final long position, final MappingMode mode) {
+        return cachingMapper.mapInternal(position, mode);
     }
 
     @Override
-    public void unmapInternal(final long position, final long address, final int mappingSize) {
-        cachingMapper.unmapInternal(position, address, mappingSize);
+    public void unmapInternal(final long position, final long address) {
+        cachingMapper.unmapInternal(position, address);
     }
 
     @Override

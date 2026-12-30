@@ -219,7 +219,8 @@ class WindowToucherTest {
         private final FileMapper fileMapper = mock(FileMapper.class);
         private final RegionMapper regionMapper = mock(RegionMapper.class);
         private final WindowToucher toucher = new WindowToucher(position -> 4 * PAGE_SIZE, false, 0,
-                new RegionMetricsImpl(REGION_SIZE, 0), new PageToucher(PreTouchMethod.AUTO, true,
+                new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false),
+                new PageToucher(PreTouchMethod.AUTO, true,
                 mock(Describable.class), new File(System.getProperty("java.io.tmpdir")),
                 CoreConfigurations.defaultErrorListener()));
 

@@ -39,13 +39,13 @@ import static org.tools4j.mmap.mapping.impl.MappingValidations.validatePositionS
  * {@linkplain #length() length} can be changed by {@link #moveTo(long, int) moving} it to another slice of the file.
  * <p>
  * The file is mapped into memory in regions of a predefined {@linkplain RegionMetrics#regionSize() region size} (see
- * {@link #regionMetrics()}) through a {@link RegionMapper}, mapping and unmapping regions as the mapping moves. Every
- * region is mapped with an {@linkplain RegionMetrics#overlapSize() overlap} beyond its end, the first bytes of the next
- * region, or beyond the max file size for the last region of a file. A slice can therefore not cross the end of the
- * overlap of the region its position lies in: its length is at least zero and at most the
+ * {@link #regionMetrics()}) through a {@link RegionMapper}, mapping and unmapping regions as the mapping moves. With
+ * {@linkplain RegionMetrics#overlapSize() overlap}, every region is mapped together with the next one, except for
+ * the last region of a file whose mapping ends at the end of the file. A slice can therefore not cross the end of the
+ * mapping of the region its position lies in: its length is at least zero and at most the
  * {@linkplain #maxLengthAtPosition(long) max length} at its position, the bytes from the position to the end of its
- * region's overlap. A length up to the {@linkplain #safeLength(int) safe length} fits at every position. Moving within
- * the region that is already mapped only adjusts the {@link #buffer() buffer}.
+ * region's mapping. A length up to the {@linkplain #safeLength(int) safe length} fits at every position but in such
+ * a last region of a file. Moving within the region that is already mapped only adjusts the {@link #buffer() buffer}.
  * <p>
  * The mapping keeps the <i>requested length</i>, the length last passed to a move, {@link #length(int)} or
  * {@link #limit(long)}, and moves without a length map it again at the new position: {@link #STRETCH_LENGTH}, the
@@ -189,8 +189,8 @@ public interface DynamicMapping extends Mapping {
      * of this mapping after {@link #length(int) length}{@code (}{@link #STRETCH_LENGTH}{@code )}, and its length if it
      * was moved here with {@link #STRETCH_LENGTH}.
      *
-     * @return the max length that can be passed to {@link #length(int)}, zero if not mapped, and otherwise a value
-     *         between overlap size plus one and the {@linkplain RegionMetrics#mappingSize() mapping size}
+     * @return the max length that can be passed to {@link #length(int)}, zero if not mapped, and otherwise at least
+     *         one
      */
     default int maxLengthAtCurrentPosition() {
         return maxLengthAtPosition(position());
@@ -198,15 +198,15 @@ public interface DynamicMapping extends Mapping {
 
     /**
      * Returns the max length at the specified position, or zero if position is negative: the bytes from the position
-     * to the end of its region's overlap, that is, the {@linkplain RegionMetrics#mappingSize() mapping size} minus the
-     * {@linkplain RegionMetrics#regionOffset(long) region offset} of the position. For a non-negative position, this
+     * to the end of its region's mapping, that is, the {@linkplain RegionMetrics#mappingSize(long) mapping size} of the
+     * region minus the {@linkplain RegionMetrics#regionOffset(long) region offset} of the position, at most
+     * {@link Integer#MAX_VALUE}. For a non-negative position, this
      * is the {@linkplain RegionMetrics#maxLengthAtPosition(long) max length} of the {@linkplain #regionMetrics()
      * region metrics}, and the length a move to the position maps with {@link #STRETCH_LENGTH}.
      *
      * @param position the position for which the max length is evaluated
      * @return the max length that can be passed to {@link #moveTo(long, int)} for the specified position, zero if
-     *         position is negative, and otherwise a value between overlap size plus one and the
-     *         {@linkplain RegionMetrics#mappingSize() mapping size}
+     *         position is negative, and otherwise at least one
      */
     default int maxLengthAtPosition(final long position) {
         return position >= 0 ? regionMetrics().maxLengthAtPosition(position) : 0;
@@ -217,13 +217,15 @@ public interface DynamicMapping extends Mapping {
      * such position, since its offset within its region is at most region size minus alignment. This is the
      * {@linkplain RegionMetrics#overlapSize() overlap size} plus alignment, the
      * {@linkplain RegionMetrics#safeLength(int) safe length} of the {@linkplain #regionMetrics() region metrics}, with
-     * the alignment validated.
+     * the alignment validated. In the last region of a file whose mapping ends at the end of the file, a length must fit
+     * before the file end.
      * <p>
      * For instance, a mapping moved only to multiples of 8 can map {@code safeLength(8)} bytes at every move, and
      * {@code safeLength(1)}, overlap size plus one, fits at any position.
      *
      * @param alignment the alignment of positions, a power of two no greater than the region size
-     * @return the length that fits at every position that is a multiple of alignment
+     * @return the length that fits at every position that is a multiple of alignment, but in the last region of a file
+     *         whose mapping ends at the end of the file
      * @throws IllegalArgumentException if alignment is not a power of two, or exceeds the region size
      */
     default int safeLength(final int alignment) {

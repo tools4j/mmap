@@ -35,11 +35,11 @@ import org.mockito.MockitoAnnotations;
 import org.mockito.verification.VerificationMode;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
-import org.tools4j.mmap.mapping.unsafe.MappingMode;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 import org.tools4j.mmap.mapping.api.RegionMetrics;
 import org.tools4j.mmap.mapping.unsafe.FileMapper;
+import org.tools4j.mmap.mapping.unsafe.MappingMode;
 import org.tools4j.mmap.mapping.unsafe.RegionMapper;
 import org.tools4j.mmap.mapping.unsafe.RegionMappers;
 
@@ -62,7 +62,8 @@ import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
  * Unit test for {@link org.tools4j.mmap.mapping.unsafe.SyncRegionMapper SyncRegionMapper} with ring and LRU caches,
  * created through {@link RegionMappers}.
  */
-public class SyncRegionMapperTest {
+@SuppressWarnings("JavadocReference")
+public class SyncRegionMappersTest {
     private static final int MAX_CACHE_SIZE = 4;//see parameterized test params
     private static final int MAX_DATA_LENGTH = (int)((1 + 2*MAX_CACHE_SIZE) * Constants.REGION_SIZE_GRANULARITY);
     @Mock
@@ -73,13 +74,13 @@ public class SyncRegionMapperTest {
     private RegionMapper regionMapper;
 
     private final int regionSize = (int)Constants.REGION_SIZE_GRANULARITY;
-    private final RegionMetrics regionMetrics = new RegionMetricsImpl(regionSize, 0);
+    private final RegionMetrics regionMetrics = new RegionMetricsImpl(regionSize, false, regionSize, false);
 
     @BeforeEach
     public void setUp() {
         MockitoAnnotations.openMocks(this);
         final MutableMemoryBuffer data = MemoryBuffers.allocateDirect(MAX_DATA_LENGTH);
-        when(fileMapper.map(anyLong(), eq(regionSize), any(MappingMode.class))).thenAnswer(invocation -> {
+        when(fileMapper.map(anyLong(), eq((long) regionSize), any(MappingMode.class))).thenAnswer(invocation -> {
             final long position = invocation.getArgument(0);
             if (position < 0 || position >= MAX_DATA_LENGTH || (position % regionSize) != 0) {
                 return NULL_ADDRESS;
@@ -118,7 +119,7 @@ public class SyncRegionMapperTest {
         final DynamicMutableMapping region = new DynamicMappingImpl(regionMapper, true);
         final long failingRegionPosition = 2L * regionSize;
         final IllegalStateException error = new IllegalStateException("test mapping error");
-        doThrow(error).when(fileMapper).map(eq(failingRegionPosition), eq(regionSize), any(MappingMode.class));
+        doThrow(error).when(fileMapper).map(eq(failingRegionPosition), eq((long) regionSize), any(MappingMode.class));
         region.moveTo(8);
         region.buffer().putLong(0, 42);
 
@@ -161,7 +162,7 @@ public class SyncRegionMapperTest {
         region.moveTo(position);
 
         //then
-        inOrder.verify(fileMapper, once()).map(eq(regionStartPosition), eq(regionSize), any(MappingMode.class));
+        inOrder.verify(fileMapper, once()).map(eq(regionStartPosition), eq((long) regionSize), any(MappingMode.class));
         assertEquals(position, region.position());
         assertEquals(regionSize - positionInRegion, region.bytesAvailable());
 
@@ -170,7 +171,7 @@ public class SyncRegionMapperTest {
         region.moveTo(regionStartPosition + offset, DynamicMapping.STRETCH_LENGTH);
 
         //then
-        inOrder.verify(fileMapper, never()).map(anyLong(), anyInt(), any(MappingMode.class));
+        inOrder.verify(fileMapper, never()).map(anyLong(), anyLong(), any(MappingMode.class));
         assertEquals(regionStartPosition + offset, region.position());
         assertEquals(regionSize - offset, region.bytesAvailable());
 
@@ -178,7 +179,7 @@ public class SyncRegionMapperTest {
         region.moveTo(regionStartPosition, DynamicMapping.STRETCH_LENGTH);
 
         //then
-        inOrder.verify(fileMapper, never()).map(anyLong(), anyInt(), any(MappingMode.class));
+        inOrder.verify(fileMapper, never()).map(anyLong(), anyLong(), any(MappingMode.class));
         assertEquals(regionStartPosition, region.position());
         assertEquals(regionSize, region.bytesAvailable());
 
@@ -188,7 +189,7 @@ public class SyncRegionMapperTest {
 
         //then
         inOrder.verify(fileMapper, once()).unmap(regionStartPosition, address, regionSize);
-        inOrder.verify(fileMapper, never()).map(anyLong(), anyInt(), any(MappingMode.class));
+        inOrder.verify(fileMapper, never()).map(anyLong(), anyLong(), any(MappingMode.class));
     }
 
     @ParameterizedTest(name = "cacheSize={0}, deferUnmapping={1}")
@@ -215,13 +216,13 @@ public class SyncRegionMapperTest {
         region.moveTo(position);
 
         //then
-        inOrder.verify(fileMapper, once()).map(eq(regionStartPosition), eq(regionSize), any(MappingMode.class));
+        inOrder.verify(fileMapper, once()).map(eq(regionStartPosition), eq((long) regionSize), any(MappingMode.class));
 
         //when - map again within the same region and check if had been mapped
         region.moveTo(regionStartPosition);
 
         //then
-        inOrder.verify(fileMapper, never()).map(anyLong(), anyInt(), any(MappingMode.class));
+        inOrder.verify(fileMapper, never()).map(anyLong(), anyLong(), any(MappingMode.class));
 
         //when - close to unmap
         long address = region.address();
@@ -235,8 +236,8 @@ public class SyncRegionMapperTest {
         region.close();
 
         //then
-        inOrder.verify(fileMapper, never()).unmap(anyLong(), anyLong(), anyInt());
-        inOrder.verify(fileMapper, never()).map(anyLong(), anyInt(), any(MappingMode.class));
+        inOrder.verify(fileMapper, never()).unmap(anyLong(), anyLong(), anyLong());
+        inOrder.verify(fileMapper, never()).map(anyLong(), anyLong(), any(MappingMode.class));
     }
 
     @ParameterizedTest(name = "cacheSize={0}, deferUnmapping={1}")
@@ -264,7 +265,7 @@ public class SyncRegionMapperTest {
         region.moveTo(position);
 
         //then
-        inOrder.verify(fileMapper, once()).map(eq(regionStartPosition), eq(regionSize), any(MappingMode.class));
+        inOrder.verify(fileMapper, once()).map(eq(regionStartPosition), eq((long) regionSize), any(MappingMode.class));
 
         //when
         unmapAddress = region.address() - offset;
@@ -272,9 +273,9 @@ public class SyncRegionMapperTest {
 
         //then
         final long nextRegionStartPosition = regionStartPosition + regionSize;
-        inOrder.verify(fileMapper, once()).map(eq(nextRegionStartPosition), eq(regionSize), any(MappingMode.class));
+        inOrder.verify(fileMapper, once()).map(eq(nextRegionStartPosition), eq((long) regionSize), any(MappingMode.class));
         if (cacheSize > 1 && deferUnmapping) {
-            inOrder.verify(fileMapper, never()).unmap(anyLong(), anyLong(), anyInt());
+            inOrder.verify(fileMapper, never()).unmap(anyLong(), anyLong(), anyLong());
         } else {
             inOrder.verify(fileMapper, once()).unmap(regionStartPosition, unmapAddress, regionSize);
         }
@@ -287,10 +288,10 @@ public class SyncRegionMapperTest {
         //then
         if (cacheSize > 1 && deferUnmapping) {
             //already mapped from before, still in ring cache
-            inOrder.verify(fileMapper, never()).map(anyLong(), anyInt(), any(MappingMode.class));
-            inOrder.verify(fileMapper, never()).unmap(anyLong(), anyLong(), anyInt());
+            inOrder.verify(fileMapper, never()).map(anyLong(), anyLong(), any(MappingMode.class));
+            inOrder.verify(fileMapper, never()).unmap(anyLong(), anyLong(), anyLong());
         } else {
-            inOrder.verify(fileMapper, once()).map(eq(prevRegionStartPosition), eq(regionSize), any(MappingMode.class));
+            inOrder.verify(fileMapper, once()).map(eq(prevRegionStartPosition), eq((long) regionSize), any(MappingMode.class));
             inOrder.verify(fileMapper, once()).unmap(nextRegionStartPosition, unmapAddress, regionSize);
         }
 
@@ -299,8 +300,8 @@ public class SyncRegionMapperTest {
         region.moveTo(lastRegionPosition);
 
         //then
-        inOrder.verify(fileMapper, once()).map(eq(lastRegionPosition), eq(regionSize), any(MappingMode.class));
-        inOrder.verify(fileMapper, once()).unmap(eq(prevRegionStartPosition), anyLong(), eq(regionSize));
+        inOrder.verify(fileMapper, once()).map(eq(lastRegionPosition), eq((long) regionSize), any(MappingMode.class));
+        inOrder.verify(fileMapper, once()).unmap(eq(prevRegionStartPosition), anyLong(), eq((long) regionSize));
     }
 
     private static VerificationMode once() {
@@ -325,6 +326,6 @@ public class SyncRegionMapperTest {
         inOrder.verify(fileMapper).map(2L * regionSize, regionSize, MappingMode.MAP_IF_EXISTS);
         inOrder.verify(fileMapper).nextFilePosition(2L * regionSize);
         verify(fileMapper, never()).sync(eq(2L * regionSize), anyLong(), anyInt(), anyInt());
-        verify(fileMapper, never()).unmap(eq(2L * regionSize), anyLong(), anyInt());
+        verify(fileMapper, never()).unmap(eq(2L * regionSize), anyLong(), anyLong());
     }
 }

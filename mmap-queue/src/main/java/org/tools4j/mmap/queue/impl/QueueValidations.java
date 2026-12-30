@@ -23,7 +23,6 @@
  */
 package org.tools4j.mmap.queue.impl;
 
-import org.tools4j.mmap.mapping.impl.MappingValidations;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
@@ -102,7 +101,10 @@ public enum QueueValidations {
     /** Validates the payload overlap size of a layout relative to its payload region size, expected to be valid */
     public static void validatePayloadOverlapSize(final int payloadRegionSize, final int payloadOverlapSize) {
         validateChosenPayloadOverlapSize(payloadOverlapSize);
-        MappingValidations.validateOverlapSize(payloadRegionSize, payloadOverlapSize);
+        if (payloadOverlapSize > payloadRegionSize) {
+            throw new IllegalArgumentException("Payload overlap size must be at most payload region size " +
+                    payloadRegionSize + " but was " + payloadOverlapSize);
+        }
     }
 
     /**
