@@ -27,9 +27,9 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 
 /**
- * Whether native calls through FFM are possible, shared by the native allocation of file space and the advice on
- * mapped pages: FFM needs Java 22 or later and 64-bit Linux for our calls, and native access enabled to avoid the
- * JVM's warning.
+ * Whether native calls through FFM are possible, shared by the native allocation of file space, the advice on
+ * mapped pages and contiguous mappings: FFM needs Java 22 or later, a platform supporting the call (each user checks
+ * its own), and native access enabled to avoid the JVM's warning.
  */
 enum NativeSupport {
     ;
@@ -50,7 +50,7 @@ enum NativeSupport {
     }
 
     private static final class NativeAccess {
-        static final boolean ENABLED = FFM_JDK && OS.LINUX && check();
+        static final boolean ENABLED = FFM_JDK && check();
 
         /** Returns Module.isNativeAccessEnabled() of this module, public API since Java 22 */
         private static boolean check() {

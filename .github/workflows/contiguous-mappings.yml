@@ -1,0 +1,73 @@
+name: contiguous-mappings
+# Runs the mmap-core tests, among them those of the contiguous mappings (FFM, Java 22+), on each platform with native
+# code: on pushes to mirror-mapping changing the native primitives, or by hand.
+on:
+  push:
+    branches:
+      - mirror-mapping
+    paths:
+      - 'mmap-core/src/main/java/org/tools4j/mmap/core/internal/ContiguousMapp*.java'
+      - 'mmap-core/src/main/java/org/tools4j/mmap/core/internal/FileChannels.java'
+      - 'mmap-core/src/main/java/org/tools4j/mmap/core/internal/NativeSupport.java'
+      - 'mmap-core/src/ffm/java/org/tools4j/mmap/core/internal/Ffm*ContiguousMapper.java'
+      - 'mmap-core/src/test/java/org/tools4j/mmap/core/internal/ContiguousMappingsTest.java'
+      - '.github/workflows/contiguous-mappings.yml'
+  workflow_dispatch:
+
+env:
+  GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.java.installations.auto-detect=false -Dorg.gradle.warning.mode=summary'
+
+permissions:
+  contents: read
+
+jobs:
+  core-tests:
+    name: mmap-core tests on Java 25 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'ubuntu-latest', 'ubuntu-24.04-arm', 'macos-latest', 'windows-latest' ]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Setup java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: '25'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+      - name: Run the mmap-core tests
+        run: ./gradlew :mmap-core:test
+      - name: Summarise the contiguous mapping tests
+        if: always()
+        shell: bash
+        run: |
+          report=mmap-core/build/test-results/test/TEST-org.tools4j.mmap.core.internal.ContiguousMappingsTest.xml
+          {
+            echo "### ContiguousMappingsTest on ${{ matrix.os }} ($(uname -m))"
+            if [ -f "$report" ]; then
+              grep -o '<testsuite [^>]*>' "$report" | grep -o '\(tests\|skipped\|failures\|errors\)="[0-9]*"' | tr '\n' ' '
+              echo
+              echo
+              grep -o '<testcase name="[^"]*"' "$report" | sed 's/<testcase name="\(.*\)"/- \1/' | while read -r line; do
+                name=${line#- }
+                if grep -A1 "<testcase name=\"$name\"" "$report" | grep -q '<skipped'; then echo "$line: skipped"
+                elif grep -A1 "<testcase name=\"$name\"" "$report" | grep -q '<failure'; then echo "$line: FAILED"
+                else echo "$line: passed"; fi
+              done
+            else
+              echo "no test report"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test reports and JVM crash reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: contiguous-mappings-${{ matrix.os }}
+          path: |
+            mmap-core/build/test-results/test/*.xml
+            **/hs_err_pid*.log
+          if-no-files-found: ignore
