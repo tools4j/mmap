@@ -28,8 +28,8 @@ import java.nio.channels.FileChannel;
 
 /**
  * Maps segments of equal length contiguously into one range of memory, implemented through FFM on Java 22 or later:
- * {@code FfmPosixContiguousMapper} on Linux and macOS, loaded by name by {@link ContiguousMappings}. Arguments are
- * validated by the caller.
+ * {@code FfmPosixContiguousMapper} on Linux and macOS, {@code FfmWindowsContiguousMapper} on Windows, loaded by name
+ * by {@link ContiguousMappings}. Arguments are validated by the caller.
  */
 interface ContiguousMapper {
     /**

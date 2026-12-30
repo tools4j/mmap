@@ -36,9 +36,9 @@ import java.nio.channels.FileChannel.MapMode;
  * one range of memory, so that an access running over the end of a segment continues in the next one. A file range
  * mapped twice in a row is a mirror: the bytes at the same offset in both segments are the same memory.
  * <p>
- * Through FFM on Java 22 or later, on 64-bit Linux and macOS: a range of address space is reserved, and each segment
- * mapped over its part of it. Supported only if {@link #support(boolean)} says so; mapping when unsupported throws an
- * {@link UnsupportedOperationException}.
+ * Through FFM on Java 22 or later, on 64-bit Linux, macOS and Windows (10 1803 or later): a range of address space is
+ * reserved, and each segment mapped over its part of it. Supported only if {@link #support(boolean)} says so; mapping
+ * when unsupported throws an {@link UnsupportedOperationException}.
  * <p>
  * Mapping allocates a little per call for the native calls, unmapping allocates nothing; for mappings made once per
  * file or buffer, not per access. Mappings are counted in {@link FileChannels#mappedBytes()} and
@@ -80,7 +80,8 @@ public enum ContiguousMappings {
      * @param segmentLength the length of each range, a positive multiple of the alignment
      * @param mode          {@link MapMode#READ_ONLY} or {@link MapMode#READ_WRITE}
      * @param alignment     the alignment of positions, length and mapping, a power of two and a multiple of
-     *                      {@link #GRANULARITY}, the huge page size for files on hugetlbfs
+     *                      {@link #GRANULARITY}, the huge page size for files on hugetlbfs; only the granularity on
+     *                      Windows
      * @return the address of the mapping, a multiple of the alignment
      * @throws IllegalArgumentException      if an argument is invalid
      * @throws UnsupportedOperationException if contiguous mappings are not supported
@@ -98,6 +99,10 @@ public enum ContiguousMappings {
                 throw new IllegalArgumentException("Position " + positions[i] + " is not a non-negative multiple " +
                         "of the alignment " + alignment);
             }
+        }
+        if (alignment > GRANULARITY && OS.WINDOWS) {
+            throw new IllegalArgumentException("Alignment " + alignment + " exceeds the granularity " + GRANULARITY +
+                    " on Windows");
         }
         if (mode != MapMode.READ_ONLY && mode != MapMode.READ_WRITE) {
             throw new IllegalArgumentException("Mode must be READ_ONLY or READ_WRITE: " + mode);
@@ -195,7 +200,7 @@ public enum ContiguousMappings {
         /** Why contiguous mappings are not possible, whatever the mode, or null if they may be */
         static final ContiguousMappingSupport UNSUPPORTED = !NativeSupport.FFM_JDK
                 ? ContiguousMappingSupport.JDK_UNSUPPORTED
-                : OS.LINUX || OS.MAC ? null : ContiguousMappingSupport.PLATFORM_UNSUPPORTED;
+                : OS.LINUX || OS.MAC || OS.WINDOWS ? null : ContiguousMappingSupport.PLATFORM_UNSUPPORTED;
         static final boolean NATIVE_ACCESS_ENABLED = UNSUPPORTED == null && NativeSupport.nativeAccessEnabled();
     }
 
@@ -205,6 +210,8 @@ public enum ContiguousMappings {
      */
     private static final class Mapper {
         static final String FFM_POSIX_CONTIGUOUS_MAPPER = "org.tools4j.mmap.core.internal.FfmPosixContiguousMapper";
+        static final String FFM_WINDOWS_CONTIGUOUS_MAPPER =
+                "org.tools4j.mmap.core.internal.FfmWindowsContiguousMapper";
         /** The mapper, or null if it cannot be created */
         static final ContiguousMapper MAPPER;
         /** Why the mapper cannot be created, or null if it was */
@@ -212,7 +219,7 @@ public enum ContiguousMappings {
         static {
             ContiguousMapper mapper = null;
             ContiguousMappingSupport failure = null;
-            final String className = FFM_POSIX_CONTIGUOUS_MAPPER;
+            final String className = OS.WINDOWS ? FFM_WINDOWS_CONTIGUOUS_MAPPER : FFM_POSIX_CONTIGUOUS_MAPPER;
             try {
                 mapper = Class.forName(className).asSubclass(ContiguousMapper.class)
                         .getDeclaredConstructor().newInstance();

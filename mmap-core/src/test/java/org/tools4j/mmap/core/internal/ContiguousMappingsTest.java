@@ -53,7 +53,8 @@ class ContiguousMappingsTest {
     /** The support in this JVM: tests run with native access enabled */
     private static final ContiguousMappingSupport EXPECTED_SUPPORT = Runtime.version().feature() < 22
             ? ContiguousMappingSupport.JDK_UNSUPPORTED
-            : OS.LINUX || OS.MAC ? ContiguousMappingSupport.SUPPORTED : ContiguousMappingSupport.PLATFORM_UNSUPPORTED;
+            : OS.LINUX || OS.MAC || OS.WINDOWS ? ContiguousMappingSupport.SUPPORTED
+            : ContiguousMappingSupport.PLATFORM_UNSUPPORTED;
 
     @TempDir
     Path tempDir;
@@ -137,6 +138,7 @@ class ContiguousMappingsTest {
     @Test
     void alignsMappingToAlignment() throws IOException {
         assumeSupported();
+        assumeTrue(!OS.WINDOWS, "alignment beyond the granularity is not supported on Windows");
         try (final RandomAccessFile file = file("aligned", HUGE_PAGE_SIZE, 5)) {
             final FileChannel channel = file.getChannel();
             final long address = ContiguousMappings.map(new FileChannel[]{channel, channel}, new long[2], 2,
