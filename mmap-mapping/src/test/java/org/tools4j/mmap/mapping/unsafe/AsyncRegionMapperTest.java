@@ -164,6 +164,23 @@ class AsyncRegionMapperTest {
         verify(fileMapper).map(2L * REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
     }
 
+    @ParameterizedTest(name = "touchAhead={0}")
+    @ValueSource(strings = {"ADAPTIVE", "REGION"})
+    void mapsAndTouchesAheadBackward(final TouchAheadMode touchAheadMode) {
+        final long last = (REGIONS - 1L) * REGION_SIZE;
+        final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0, 0, touchAheadMode);
+        assertEquals(address(last), mapper.map(last, MAP_OR_CREATE));
+        executeAsyncMapper();
+        verify(fileMapper).map(last - REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
+        verify(fileMapper).map(last - 2L * REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
+        //the regions below are taken from the slots, not mapped again
+        assertEquals(address(last - REGION_SIZE), mapper.map(last - REGION_SIZE, MAP_OR_CREATE));
+        assertEquals(address(last - 2L * REGION_SIZE), mapper.map(last - 2L * REGION_SIZE, MAP_OR_CREATE));
+        verify(fileMapper, times(1)).map(last - REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
+        verify(fileMapper, times(1)).map(last - 2L * REGION_SIZE, REGION_SIZE, MAP_OR_CREATE);
+        assertTrue(regionMapper.toString().contains("|touchAhead=" + touchAheadMode), regionMapper.toString());
+    }
+
     @Test
     void mapsAheadWithoutTouchingAhead() {
         final RegionMapper mapper = regionMapper((long) REGIONS * REGION_SIZE, 2, 0, 0, TouchAheadMode.OFF);

@@ -77,8 +77,8 @@ final class AdaptiveAheadToucher implements AheadToucher {
         if (bytes == 0) {
             return;
         }
-        //NOTE: regions below the requester's position are mapped ahead of a backward move
         if (position < windowToucher.state().position()) {
+            //moving backwards
             pageToucher.touch(address + regionSize - bytes, bytes);
         } else {
             pageToucher.touch(address, bytes);
