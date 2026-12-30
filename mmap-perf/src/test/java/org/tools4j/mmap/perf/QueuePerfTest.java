@@ -29,6 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.core.idle.IdleMode;
+import org.tools4j.mmap.mapping.config.TouchAheadMode;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.SyncMode;
@@ -57,6 +58,7 @@ public class QueuePerfTest {
             "--queue mmap --strategy AsyncMappingStrategy --rate 0 --reader iterator",
             "--queue mmap --senders 3 --receivers 2 --reader iterator",
             "--queue mmap --map-ahead 5 --mapping-idler busy_spin --region-size 64k",
+            "--queue mmap --touch-ahead region --region-size 64k",
             "--queue mmap --prefill both --region-size 64k",
             "--queue mmap --prefill payload --strategy SyncMappingStrategy",
             "--queue mmap --checksums on --senders 2",
@@ -147,6 +149,9 @@ public class QueuePerfTest {
         assertThat(defaults.syncRequest()).isZero();
         assertThat(defaults.durableOnly()).isFalse();
         assertThat(defaults.syncerIdler()).isNull();
+        assertThat(defaults.touchAhead()).isNull();
+        assertThat(Objects.requireNonNull(PerfOptions.parse("--touch-ahead", "adaptive")).touchAhead())
+                .isEqualTo(TouchAheadMode.ADAPTIVE);
         assertThat(defaults.mappingIdler()).isNull();
         assertThat(Objects.requireNonNull(PerfOptions.parse("--mapping-idler", "busy_spin")).mappingIdler())
                 .isEqualTo(IdleMode.BUSY_SPIN);
@@ -203,6 +208,8 @@ public class QueuePerfTest {
         assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--durable-only"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
         assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--syncer-idler", "busy_spin"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
+        assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--touch-ahead", "off"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");
         assertThatThrownBy(() -> PerfOptions.parse("--queue", "chronicle", "--mapping-idler", "busy_spin"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("only supported");

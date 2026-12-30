@@ -61,11 +61,12 @@ import static org.tools4j.mmap.core.internal.SystemProperties.formatDurationNano
  */
 public final class MmapPerfQueue implements PerfQueue {
 
+    private final File directory;
+    private final String fileStore;
     private final QueueConfig config;
     private final ReaderType readerType;
     private final int syncRequest;
     private final IdleMode syncerIdler;
-    private final String fileStore;
     private final Queue queue;
 
     /**
@@ -83,11 +84,12 @@ public final class MmapPerfQueue implements PerfQueue {
      */
     public MmapPerfQueue(final File directory, final QueueConfig config, final ReaderType readerType,
                          final int syncRequest, final IdleMode syncerIdler) {
+        this.directory = requireNonNull(directory);
+        this.fileStore = fileStoreType(directory);
         this.config = requireNonNull(config);
         this.readerType = requireNonNull(readerType);
         this.syncRequest = syncRequest;
         this.syncerIdler = syncerIdler;
-        this.fileStore = fileStoreType(directory);
         this.queue = Queue.open(directory, OpenMode.OPEN_OR_CREATE, config);
         try {
             checkSyncing();
@@ -139,7 +141,7 @@ public final class MmapPerfQueue implements PerfQueue {
         sb.append("queue                 : mmap\n");
         sb.append("reader                : ").append(readerType == ReaderType.POLLER ? "poller" :
                 "continuous iterator").append('\n');
-        ConfigPrinter.describeConfig(config, queue.layout(), sb);
+        ConfigPrinter.describeConfig(config, queue.layout(), directory, sb);
         sb.append("mappingIdler          : ").append(System.getProperty(
                 MappingConfigurations.MAPPING_RUNTIME_IDLER_PROPERTY,
                 MappingConfigurations.MAPPING_RUNTIME_IDLER_DEFAULT.name())).append('\n');
