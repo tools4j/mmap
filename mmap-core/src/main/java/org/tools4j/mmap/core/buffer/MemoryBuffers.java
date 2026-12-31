@@ -446,8 +446,10 @@ public enum MemoryBuffers {
      * Maps a {@linkplain MemoryBinding#FIXED fixed} direct buffer of {@code copies * size} bytes whose memory of
      * {@code size} bytes is mapped {@code copies} times one after the other: index {@code i} and
      * {@code i + size} access the same byte, so that an access running over the end of a copy continues at the start
-     * of the memory, for instance in a ring buffer whose entries never need to be split at its end. Aligned to
-     * {@link #mirrorGranularity()}, with ordered access and atomics.
+     * of the memory, for instance in a ring buffer whose entries never need to be split at its end, also known as a
+     * magic, virtual memory or double-mapped ring buffer. Aligned to {@link #mirrorGranularity()}, with ordered access
+     * and atomics. Copying between ranges of the buffer that are the same memory, overlapping modulo {@code size},
+     * gives undefined data, as copies detect overlapping ranges by their addresses only.
      * <p>
      * The memory is unmapped by a cleaner thread once neither this buffer nor any buffer wrapping it or a range of
      * it is referenced any more, which the garbage collector decides; until then it takes {@code copies * size} bytes
