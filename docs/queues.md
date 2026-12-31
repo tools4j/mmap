@@ -131,12 +131,14 @@ opening them affects no lock, but they change while the queue is used: read and 
 ## Entry length
 An entry is stored in the payload file of its appender as an 8-byte header, the data length and a checksum of the data
 (`EntryHeader`), followed by its data, at a position that is a multiple of 8, so that the data is 8-byte aligned.
-Payload regions are mapped with an overlap beyond their end (see
+With a payload overlap, every payload region is mapped together with the next one (see
 [Region overlap](mappings.md#region-overlap)), so that an entry is accessible in one piece from the region it starts
-in, also across a region end or the end of a payload file. Two entry lengths follow from the queue layout, available
-through `Queue.layout()`:
+in, also across a region end. Entries never cross the end of a payload file: in the last region of a file, an entry
+that does not fit starts in the next file. Two entry lengths follow from the queue layout, available through
+`Queue.layout()`:
 * the **safe entry length**, equal to the payload overlap size, `QueueLayoutConfig.safeEntryLength()`: an entry up
-  to this length fits at every position, and it is the capacity of `Appender.appending()` by default
+  to this length fits at every position but near the end of a payload file, and it is the capacity of
+  `Appender.appending()` by default
 * the **max entry length**, the payload region size plus the payload overlap size minus 8 bytes,
   `QueueLayoutConfig.maxEntryLength()`, for `Appender.appending(capacity)` and the `append(..)` methods: a longer entry
   that does not fit at the next position starts at the next payload region instead, leaving the rest of the current
@@ -144,14 +146,12 @@ through `Queue.layout()`:
 
 The payload overlap size is part of the queue layout, stored when the queue is created. Unless set through
 `QueueConfigurator.payloadOverlapSize(..)`, it is chosen when the queue is created: 0 on `hugetlbfs`, elsewhere 64 KB or
-the value of system property `mmap.queue.payloadOverlapSize`, if not set of `mmap.mapping.overlapSize`. It is a
-non-negative multiple of 4096 up to the payload region size, of 4096 rather than of the page size, so that a queue moves
-between systems with different page sizes, for instance from x86 to a Mac with 16 KB pages, where an overlap that is not
-a page multiple only maps a few unused KB of address space; on `hugetlbfs` it must be 0 or a multiple of the huge page
-size. Opening a queue fails with a configuration that does not meet this, also the unset 64 KB with a payload region
+the value of system property `mmap.queue.payloadOverlapSize`. It is a non-negative multiple of 4096 up to the payload
+region size, of 4096 rather than of the page size, so that a queue moves between systems with different page sizes,
+for instance from x86 to a Mac with 16 KB pages; on `hugetlbfs` it must be 0 or a multiple of the huge page size.
+Opening a queue fails with a configuration that does not meet this, also the unset 64 KB with a payload region
 smaller than that, and also if the queue exists already and its stored layout is used. An existing queue on `hugetlbfs`
-whose stored layout does not fit there, as of a queue copied there, fails to open too. Payload files are physically
-larger than the max payload file size by the overlap size.
+whose stored layout does not fit there, as of a queue copied there, fails to open too.
 
 The capacity of `Appender.appending()` is set per appender through `AppenderConfig.appendingCapacity()` (system
 property `mmap.queue.appenderAppendingCapacity`), by default the safe entry length, or 1 KB for a queue without

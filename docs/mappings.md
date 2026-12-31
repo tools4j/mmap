@@ -33,7 +33,7 @@ exists, in an existing directory) for mappings for reading, or a `ReadWriteOpenM
 `OPEN_OR_CREATE`, `RECREATE`) for mutable ones, e.g. `Mappings.dynamicMapping(file, OpenMode.READ_ONLY)` and
 `Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE)`; the other kind of open mode does not compile.
 
-`MappingConfig` and `MappingStrategyConfig` configure the file size, rolling files, region size, overlap size, region
+`MappingConfig` and `MappingStrategyConfig` configure the file size, rolling files, region size, overlap, region
 caching and async mapping and unmapping; defaults can be set via system properties.
 
 ## Quick example
@@ -118,39 +118,31 @@ Mapping ahead also touches the pages ahead of the mapping's position, so that th
 faults, see [Touching ahead](#touching-ahead).
 
 ## Region overlap
-Dynamic mappings map the file in regions of the region size, and every region with an overlap beyond its end: the
-region at position `k * regionSize` is mapped with `regionSize + overlapSize` bytes, the overlap being the first bytes
-of the next region, mapped a second time. A slice can extend to the end of the overlap, so that at least the overlap
-size of contiguous bytes is accessible from any position, also across a region end. `safeLength(alignment)` is the
-length that fits at every position that is a multiple of the alignment, the overlap size plus the alignment.
+Dynamic mappings map the file in regions of the region size, and every region together with the next one: the region
+at position `k * regionSize` is mapped with `2 * regionSize` bytes, the next region's bytes mapped a second time, as
+part of the next region's own mapping too. A slice can extend to the end of the next region, so that a whole region of
+contiguous bytes is accessible from any position, also across a region end. `safeLength(alignment)` is the length that
+fits at every position that is a multiple of the alignment, the region size plus the alignment. Positions, offsets and
+region indices are those of the region size; only the mapped length is doubled, in address space, not in memory.
 
-The last region of a file has its overlap too, so that the safe length holds at every position: **files are physically
-larger than the max file size by the overlap size.** The max file size is the size of the data a file holds, and the
-extra bytes at its end are only accessible through the overlap of its last region. With rolling files, the next file
-starts with its own bytes: the tail of a file is not continued in the next one, so data written across the max file
-size stays in the file it started in, and is read back through the same region.
+A mapping never extends beyond its file: files are exactly as large as their max file size, and **the last region of a
+file is mapped alone**, so the safe length does not hold there. With rolling files, the next file starts with its own
+bytes, so data written across the end of a file must start in the next file instead.
 
-Unless set through `MappingConfigurator.overlapSize(..)`, the overlap size is chosen for the file when a mapping is
-created (`MappingConfig.OVERLAP_SIZE_AUTO`): 0 on `hugetlbfs`, elsewhere 64 KB or the value of system property
-`mmap.mapping.overlapSize`. It is a multiple of the OS page size, at most the region size, and zero for no overlap; on
-`hugetlbfs` 0 or a multiple of the huge page size. A configuration with a region smaller than 64 KB must set a smaller
-overlap, as creating a mapping fails otherwise.
-
-**A file must be read with an overlap size no larger than the one it was written with.** A region can only be mapped
-for reading once the file covers the region plus the reader's overlap, so with a larger overlap, the last region of a
-file never becomes available: the writer does not grow the file beyond its own overlap. A smaller overlap is fine, but
-limits the contiguous bytes accessible to the reader's overlap. A writable mapping with a larger overlap than a file was
-created with grows the file by the difference.
+The overlap is on by default, `MappingConfig.overlap()`, and turned off with `MappingConfigurator.overlap(false)` or
+system property `mmap.mapping.overlap=false`, where a slice extends to the end of its region only. A read-only mapping
+of a region with overlap is available once the file covers the next region as well, unless it is the last region of the
+file; reading a file written without overlap, a region thus becomes available only once the writer gets to the next one.
 
 ## Huge pages
 Mappings use huge pages where the file system provides them, on Linux:
-* on `hugetlbfs`, every page is a huge page, typically 2 MB or 1 GB. The region size, the overlap size and the min and
-  max file sizes of a writable file must be multiples of the huge page size, which creating the file mapper checks; the
-  overlap size is 0 unless set. As `hugetlbfs` cannot write to files, new file space is never written: the file
-  initialiser `ZERO` allocates it through `fallocate` (zero fill method `AUTO` or `FALLOCATE`), or extends the file, whose
-  new pages the kernel zeroes itself, while `MINUS_ONE` and zero fill method `WRITE` are rejected.
+* on `hugetlbfs`, every page is a huge page, typically 2 MB or 1 GB. The region size and the min and max file sizes of a
+  writable file must be multiples of the huge page size, which creating the file mapper checks. As `hugetlbfs` cannot
+  write to files, new file space is never written: the file initialiser `ZERO` allocates it through `fallocate` (zero
+  fill method `AUTO` or `FALLOCATE`), or extends the file, whose new pages the kernel zeroes itself, while `MINUS_ONE`
+  and zero fill method `WRITE` are rejected.
 * on `tmpfs` mounted with `huge=always`, the kernel allocates transparent huge pages where it can. Files growing by
-  their min file size plus the overlap currently get mostly pages smaller than 2 MB.
+  their min file size currently get mostly pages smaller than 2 MB.
 
 Mappings are not advised to use transparent huge pages through `madvise`, so `tmpfs` mounted with `huge=advise`, like
 `/dev/shm`, uses small pages.

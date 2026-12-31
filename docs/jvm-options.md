@@ -52,6 +52,7 @@ skipped.
 | CPU pinning through FFM (`mmap.core.threadAffinity`, `AUTO` or `FFM`) | 22+, Linux | `--enable-native-access=ALL-UNNAMED` | warning by the JVM, see below |
 | CPU pinning through Agrona (`AUTO` or `AGRONA`, Agrona on the class path) | 17+, Linux on x86_64 or aarch64 | `--enable-native-access=ALL-UNNAMED` on Java 24+ | warning by the JVM on Java 24+, see below |
 | CPU pinning through the `taskset` command (`AUTO` or `TASKSET`) | 17+, Linux | none | |
+| Mirrored buffers (`MemoryBuffers.mirrored(..)`) | 22+, Linux, macOS, Windows | `--enable-native-access=ALL-UNNAMED` | warning by the JVM, see below |
 | Zero fill through `fallocate` (`FileInitialiser.ZERO`, `mmap.mapping.zeroFill`) | 22+, Linux | `--enable-native-access=ALL-UNNAMED` | zeros are written, see [Zero fill](#zero-fill) |
 | Pre-touching through `madvise` (`mmap.mapping.preTouch`) | 22+, Linux 5.14+ | `--enable-native-access=ALL-UNNAMED` | pages are touched instead, see [Pre-touching](#pre-touching) |
 | Birth time of a queue's sync file through `statx`, to tell a restored copy from the queue (see [crash recovery](crash-recovery.md#sync-file)) | 22+, Linux | `--enable-native-access=ALL-UNNAMED` | not read, without a warning: only the inode number is compared |
@@ -65,6 +66,7 @@ not enabled with `--enable-native-access`, for FFM since Java 22 and for JNI sin
 ([JEP 472](https://openjdk.org/jeps/472)). A future JDK will deny it by default, unless enabled with the option, which
 remains the supported way to allow it; the FFM API itself is final. Without the option once it is denied:
 * memory access through FFM fails when the first memory buffer is used
+* mirrored buffers are not supported: `MemoryBuffers.mirroringSupported()` returns false, and `mirrored(..)` throws
 * CPU pinning in mode `AUTO` falls back to the next backend, ultimately `taskset`, so threads are still pinned; in mode
   `FFM` or `AGRONA`, threads run unpinned and the error listener gets a warning
 * zero fill writes zeros instead of calling `fallocate`, see [Zero fill](#zero-fill)
