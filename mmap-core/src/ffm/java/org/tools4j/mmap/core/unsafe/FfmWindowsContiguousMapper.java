@@ -50,6 +50,8 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  */
 @Unsafe
 final class FfmWindowsContiguousMapper implements ContiguousMapper {
+    /** The allocation granularity of Windows, of the addresses and offsets of views */
+    private static final int ALLOCATION_GRANULARITY = 64 * 1024;
     private static final long NULL = 0;
     private static final long INVALID_HANDLE_VALUE = -1;
     private static final int PAGE_NOACCESS = 0x01;
@@ -112,6 +114,11 @@ final class FfmWindowsContiguousMapper implements ContiguousMapper {
     private static MemorySegment find(final SymbolLookup lookup, final String name) {
         return lookup.find(name).orElseThrow(() -> new UnsupportedOperationException(
                 "Contiguous mappings through FFM need " + name + ", Windows 10 1803 or later"));
+    }
+
+    @Override
+    public int granularity() {
+        return ALLOCATION_GRANULARITY;
     }
 
     @Override

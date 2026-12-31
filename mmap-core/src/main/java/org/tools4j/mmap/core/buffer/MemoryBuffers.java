@@ -50,6 +50,8 @@ import java.nio.ByteBuffer;
  *         <td>{@link MemoryBinding#EXPANDABLE EXPANDABLE}</td><td>yes</td></tr>
  *     <tr><th scope="row">{@link #expandableDirect(int) expandableDirect(..)}</th>
  *         <td>new direct memory, aligned, growing</td><td>{@code EXPANDABLE}</td><td>yes</td></tr>
+ *     <tr><th scope="row">{@link #mirrored(int, int) mirrored(..)}</th><td>new direct memory, mapped several
+ *         times one after the other</td><td>{@code FIXED}</td><td>yes</td></tr>
  *     <tr><th scope="row">{@link #slice(MemoryBuffer, int, int) slice(..)}</th><td>a range of another buffer's
  *         memory, shared</td><td>{@code FIXED}</td><td>as the other buffer</td></tr>
  *     <tr><th scope="row">{@link #readOnly(MemoryBuffer) readOnly(..)}</th><td>another buffer's memory or a range,
@@ -416,5 +418,57 @@ public enum MemoryBuffers {
      */
     public static MutableMemoryBuffer expandableDirect(final int initialCapacity, final int alignment) {
         return MemoryBufferImpl.expandableDirect(initialCapacity, alignment);
+    }
+
+    /**
+     * Returns whether {@linkplain #mirrored(int, int) mirrored} buffers are supported: on Java 22 or later, through
+     * FFM, on 64-bit Linux, macOS and Windows; also if native access is not enabled, as long as the JVM allows it with
+     * a warning of its own.
+     *
+     * @return true if mirrored buffers are supported
+     */
+    public static boolean mirroringSupported() {
+        return MemoryBufferImpl.mirroringSupported();
+    }
+
+    /**
+     * Returns the granularity of the size of {@linkplain #mirrored(int, int) mirrored} buffers: the page size, 64 KB
+     * on Windows.
+     *
+     * @return the granularity in bytes, a power of two
+     * @throws UnsupportedOperationException if mirrored buffers are not {@linkplain #mirroringSupported() supported}
+     */
+    public static int mirrorGranularity() {
+        return MemoryBufferImpl.mirrorGranularity();
+    }
+
+    /**
+     * Maps a {@linkplain MemoryBinding#FIXED fixed} direct buffer of {@code copies * size} bytes whose memory of
+     * {@code size} bytes is mapped {@code copies} times one after the other: index {@code i} and
+     * {@code i + size} access the same byte, so that an access running over the end of a copy continues at the start
+     * of the memory, for instance in a ring buffer whose entries never need to be split at its end. Aligned to
+     * {@link #mirrorGranularity()}, with ordered access and atomics.
+     * <p>
+     * The memory is unmapped by a cleaner thread once neither this buffer nor any buffer wrapping it or a range of
+     * it is referenced any more, which the garbage collector decides; until then it takes {@code copies * size} bytes
+     * of address space and {@code size} bytes of memory. Without native access enabled with
+     * {@code --enable-native-access=ALL-UNNAMED}, the JVM warns once on the first call.
+     * <p>
+     * Allocates per call the buffer, the owner of its memory, its registration with the cleaner and a little for the
+     * native calls; on the first call also the cleaner and its daemon thread. For buffers kept for long, not per
+     * access.
+     *
+     * @param size the size of the memory in bytes, a positive multiple of {@link #mirrorGranularity()}
+     * @param copies the number of times the memory is mapped, positive
+     * @return the buffer, zeroed
+     * @throws IllegalArgumentException      if the copies are not positive, the size is not a positive multiple of
+     *                                       {@link #mirrorGranularity()}, or {@code copies * size} exceeds the
+     *                                       maximum capacity of a buffer
+     * @throws UnsupportedOperationException if mirrored buffers are not {@linkplain #mirroringSupported() supported},
+     *                                       checked before the size
+     * @throws java.io.UncheckedIOException  if mapping fails
+     */
+    public static MutableMemoryBuffer mirrored(final int size, final int copies) {
+        return MemoryBufferImpl.mirrored(size, copies);
     }
 }

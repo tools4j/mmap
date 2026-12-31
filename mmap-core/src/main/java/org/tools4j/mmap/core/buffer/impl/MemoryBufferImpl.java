@@ -30,6 +30,8 @@ import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
 import org.tools4j.mmap.core.config.CoreConfigurations;
 import org.tools4j.mmap.core.text.Utf8;
+import org.tools4j.mmap.core.unsafe.ContiguousMappingSupport;
+import org.tools4j.mmap.core.unsafe.ContiguousMappings;
 import org.tools4j.mmap.core.unsafe.MemoryAccess;
 import org.tools4j.mmap.core.unsafe.SystemMemoryAccess;
 import org.tools4j.mmap.core.unsafe.Unsafe;
@@ -281,6 +283,51 @@ public final class MemoryBufferImpl implements MemoryBufferFlyweight {
         validateCapacity(capacity, alignment);
         final MemoryBufferImpl buffer = new MemoryBufferImpl(FIXED);
         buffer.wrapAllocatedDirect(capacity, alignment);
+        return buffer;
+    }
+
+    /**
+     * Returns whether mirrored buffers are supported, also where the JVM warns as native access is not enabled.
+     *
+     * @return true if supported
+     */
+    public static boolean mirroringSupported() {
+        return ContiguousMappings.support(true) == ContiguousMappingSupport.SUPPORTED;
+    }
+
+    /**
+     * Returns the granularity of the size of mirrored memory: the page size, 64 KB on Windows.
+     *
+     * @return the granularity in bytes
+     * @throws UnsupportedOperationException if mirroring is not supported
+     */
+    public static int mirrorGranularity() {
+        return ContiguousMappings.granularity();
+    }
+
+    /**
+     * Maps a direct buffer whose memory is mapped the given number of times one after the other.
+     *
+     * @param size the size of the memory, a positive multiple of {@link #mirrorGranularity()}
+     * @param copies the number of times the memory is mapped, positive
+     * @return the buffer
+     */
+    public static MutableMemoryBuffer mirrored(final int size, final int copies) {
+        if (copies <= 0) {
+            throw new IllegalArgumentException("Copies must be positive but was " + copies);
+        }
+        final int granularity = mirrorGranularity();
+        if (size <= 0 || size % granularity != 0) {
+            throw new IllegalArgumentException("Size must be a positive multiple of " + granularity + " but was " +
+                    size);
+        }
+        if ((long) size * copies > MAX_CAPACITY) {
+            throw new IllegalArgumentException(copies + " copies of " + size + " bytes exceed the maximum capacity " +
+                    MAX_CAPACITY);
+        }
+        final MirroredMemory memory = MirroredMemory.map(size, copies);
+        final MemoryBufferImpl buffer = new MemoryBufferImpl(FIXED);
+        buffer.wrapDirect(memory.address, size * copies, 0, memory);
         return buffer;
     }
 

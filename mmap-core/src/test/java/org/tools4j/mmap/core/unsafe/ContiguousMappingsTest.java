@@ -41,21 +41,22 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-import static org.tools4j.mmap.core.unsafe.ContiguousMappings.GRANULARITY;
 
 /**
  * Unit test for {@link ContiguousMappings}.
  */
 class ContiguousMappingsTest {
 
-    private static final long SEGMENT_LENGTH = 2L * GRANULARITY;
-    private static final long HUGE_PAGE_SIZE = 2L * 1024 * 1024;
-
     /** The support in this JVM: tests run with native access enabled */
     private static final ContiguousMappingSupport EXPECTED_SUPPORT = Runtime.version().feature() < 22
             ? ContiguousMappingSupport.JDK_UNSUPPORTED
             : OS.LINUX || OS.MAC || OS.WINDOWS ? ContiguousMappingSupport.SUPPORTED
             : ContiguousMappingSupport.PLATFORM_UNSUPPORTED;
+    private static final int EXPECTED_GRANULARITY = OS.WINDOWS ? 64 * 1024 : UnsafeAccess.pageSize();
+    private static final int GRANULARITY = EXPECTED_SUPPORT == ContiguousMappingSupport.SUPPORTED
+            ? ContiguousMappings.granularity() : EXPECTED_GRANULARITY;
+    private static final long SEGMENT_LENGTH = 2L * GRANULARITY;
+    private static final long HUGE_PAGE_SIZE = 2L * 1024 * 1024;
 
     @TempDir
     Path tempDir;
@@ -67,8 +68,15 @@ class ContiguousMappingsTest {
     }
 
     @Test
+    void granularityIsPageSizeOr64KbOnWindows() {
+        assumeSupported();
+        assertEquals(EXPECTED_GRANULARITY, ContiguousMappings.granularity());
+    }
+
+    @Test
     void mappingWithoutSupportThrows() {
         assumeTrue(EXPECTED_SUPPORT != ContiguousMappingSupport.SUPPORTED);
+        assertThrows(UnsupportedOperationException.class, ContiguousMappings::granularity);
         assertThrows(UnsupportedOperationException.class, () ->
                 ContiguousMappings.mapAnonymous(SEGMENT_LENGTH, 2, GRANULARITY));
     }
@@ -203,6 +211,7 @@ class ContiguousMappingsTest {
 
     @Test
     void rejectsInvalidArguments() throws IOException {
+        assumeSupported();
         try (final RandomAccessFile file = file("invalid", SEGMENT_LENGTH, 6)) {
             final FileChannel[] channels = {file.getChannel(), file.getChannel()};
             final long[] positions = new long[2];

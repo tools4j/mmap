@@ -34,6 +34,13 @@ import java.nio.channels.FileChannel;
 @Unsafe
 interface ContiguousMapper {
     /**
+     * Returns the granularity of segment positions and lengths: the page size, 64 KB on Windows.
+     *
+     * @return the granularity in bytes, a power of two
+     */
+    int granularity();
+
+    /**
      * Maps the given ranges of the given files one after the other into one range of memory.
      *
      * @param channels      the channels of the files, open for reading, and for writing if writable

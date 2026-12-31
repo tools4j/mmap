@@ -71,6 +71,7 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
     private static final StructLayout CALL_STATE_LAYOUT = Linker.Option.captureStateLayout();
     private static final VarHandle CALL_STATE_ERRNO = CALL_STATE_LAYOUT.varHandle(PathElement.groupElement(ERRNO));
 
+    private final int granularity;
     private final MethodHandle mmap;
     private final MethodHandle munmap;
     private final MethodHandle munmapCapturingErrno;
@@ -92,6 +93,9 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
         }
         final Linker linker = Linker.nativeLinker();
         final Linker.Option errno = Linker.Option.captureCallState(ERRNO);
+        //int getpagesize(void)
+        this.granularity = pageSize(linker.downcallHandle(find(linker, "getpagesize"),
+                FunctionDescriptor.of(JAVA_INT)));
         //void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset), pointers passed as longs
         this.mmap = linker.downcallHandle(find(linker, "mmap"), FunctionDescriptor.of(JAVA_LONG, JAVA_LONG,
                 JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG), errno);
@@ -129,9 +133,22 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
         }
     }
 
+    private static int pageSize(final MethodHandle getpagesize) {
+        try {
+            return (int) getpagesize.invokeExact();
+        } catch (final Throwable e) {
+            throw new IllegalStateException("Failed to get the page size", e);
+        }
+    }
+
     private static MemorySegment find(final Linker linker, final String name) {
         return linker.defaultLookup().find(name).orElseThrow(() -> new UnsupportedOperationException(
                 "Contiguous mappings through FFM need " + name + ", not found in the C library"));
+    }
+
+    @Override
+    public int granularity() {
+        return granularity;
     }
 
     @Override
@@ -165,7 +182,7 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
 
     private long mapMemoryFile(final Arena arena, final MemorySegment callState, final long segmentLength,
                                final int count, final long alignment) throws IOException {
-        final int hugePages = alignment > ContiguousMappings.GRANULARITY
+        final int hugePages = alignment > granularity
                 ? MFD_HUGETLB | (Long.numberOfTrailingZeros(alignment) << MFD_HUGE_SHIFT) : 0;
         final int fd = memfdCreate(callState, arena.allocateFrom("mmap-contiguous"), MFD_CLOEXEC | hugePages);
         if (fd < 0) {
@@ -223,7 +240,7 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
 
     /** Reserves an aligned range of address space, inaccessible until mapped over */
     private long reserve(final MemorySegment callState, final long length, final long alignment) throws IOException {
-        final long extra = alignment > ContiguousMappings.GRANULARITY ? alignment : 0;
+        final long extra = alignment > granularity ? alignment : 0;
         final long reserved = mmap(callState, 0L, length + extra, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0L);
         if (reserved == MAP_FAILED) {
             throw failure("mmap reserving " + (length + extra) + " bytes", callState);
