@@ -21,12 +21,13 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
+import org.tools4j.mmap.core.platform.OS;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -36,7 +37,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
+import static org.tools4j.mmap.core.unsafe.Pages.PAGE_SIZE;
 
 /**
  * Unit test for {@link Pages}.
@@ -56,7 +57,7 @@ class PagesTest {
     void populatesWritableAndReadOnlyMappingsLeavingTheirDataUnchanged() throws IOException {
         try (final RandomAccessFile file = new RandomAccessFile(tempDir.resolve("pages.map").toFile(), "rw")) {
             file.setLength(LENGTH);
-            final long writable = FileChannels.map(file.getChannel(), MapMode.READ_WRITE, 0, LENGTH);
+            final long writable = FileMappings.map(file.getChannel(), MapMode.READ_WRITE, 0, LENGTH);
             try {
                 final MemoryBufferFlyweight buffer = MemoryBuffers.flyweight();
                 buffer.wrap(writable, LENGTH);
@@ -64,7 +65,7 @@ class PagesTest {
                     buffer.putLong(offset, offset + 1);
                 }
                 assertEquals(SUPPORTED, Pages.populate(writable, LENGTH, true, false));
-                final long readOnly = FileChannels.map(file.getChannel(), MapMode.READ_ONLY, 0, LENGTH);
+                final long readOnly = FileMappings.map(file.getChannel(), MapMode.READ_ONLY, 0, LENGTH);
                 try {
                     assertEquals(SUPPORTED, Pages.populate(readOnly, LENGTH, false, false));
                     buffer.wrap(readOnly, LENGTH);
@@ -73,10 +74,10 @@ class PagesTest {
                         assertEquals(offset + 1, buffer.getLong(offset), "offset=" + offset);
                     }
                 } finally {
-                    FileChannels.unmap(readOnly, LENGTH);
+                    FileMappings.unmap(readOnly, LENGTH);
                 }
             } finally {
-                FileChannels.unmap(writable, LENGTH);
+                FileMappings.unmap(writable, LENGTH);
             }
         }
     }
@@ -86,12 +87,12 @@ class PagesTest {
         assumeTrue(OS.LINUX, "Windows cannot map a read-only file beyond its end, other platforms have no madvise");
         try (final RandomAccessFile file = new RandomAccessFile(tempDir.resolve("short.map").toFile(), "rw")) {
             file.setLength(PAGE_SIZE);
-            final long address = FileChannels.map(file.getChannel(), MapMode.READ_ONLY, 0, LENGTH);
+            final long address = FileMappings.map(file.getChannel(), MapMode.READ_ONLY, 0, LENGTH);
             try {
                 final PageAdviceResult population = Pages.populate(address, LENGTH, false, false);
                 assertEquals(SUPPORTED == PageAdviceResult.ADVISED ? PageAdviceResult.FAILED : SUPPORTED, population);
             } finally {
-                FileChannels.unmap(address, LENGTH);
+                FileMappings.unmap(address, LENGTH);
             }
             assertEquals(PAGE_SIZE, file.length(), "not extended");
         }

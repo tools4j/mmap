@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import org.tools4j.mmap.core.platform.OS;
 
 /**
  * The boot ID of the host, an ID of the running operating system that changes with every boot and differs between

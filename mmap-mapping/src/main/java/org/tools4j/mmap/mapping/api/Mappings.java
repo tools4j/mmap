@@ -26,8 +26,8 @@ package org.tools4j.mmap.mapping.api;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.config.CoreConfigurations;
-import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.core.internal.LockFile;
+import org.tools4j.mmap.core.unsafe.FileMappings;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.impl.DynamicMappingImpl;
@@ -413,7 +413,7 @@ public enum Mappings {
      * @see #mappingCount()
      */
     public static long mappedBytes() {
-        return FileChannels.mappedBytes();
+        return FileMappings.mappedBytes();
     }
 
     /**
@@ -424,6 +424,6 @@ public enum Mappings {
      * @return the number of memory mappings currently mapped by this library
      */
     public static long mappingCount() {
-        return FileChannels.mappingCount();
+        return FileMappings.mappingCount();
     }
 }

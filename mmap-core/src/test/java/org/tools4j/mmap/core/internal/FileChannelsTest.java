@@ -25,17 +25,16 @@ package org.tools4j.mmap.core.internal;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
-import org.tools4j.mmap.core.buffer.MemoryBuffers;
+import org.tools4j.mmap.core.platform.OS;
+import org.tools4j.mmap.core.unsafe.Pages;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
-import java.nio.channels.FileChannel;
-import java.nio.channels.FileChannel.MapMode;
-import java.nio.file.Files;
 import java.lang.management.ManagementFactory;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -58,147 +57,6 @@ class FileChannelsTest {
         final byte[] bytes = new byte[LENGTH];
         bytes[0] = 1;
         return Files.write(tempDir.resolve("channels.map"), bytes);
-    }
-
-    private static byte writeAndReadThroughMapping(final Path path, final MapMode mode) throws IOException {
-        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw");
-             final FileChannel channel = raf.getChannel()) {
-            final long address = FileChannels.map(channel, mode, 0, LENGTH);
-            try {
-                final MemoryBufferFlyweight buffer = MemoryBuffers.flyweight();
-                buffer.wrap(address, LENGTH);
-                buffer.putByte(0, (byte) 2);
-                return buffer.getByte(0);
-            } finally {
-                FileChannels.unmap(address, LENGTH);
-            }
-        }
-    }
-
-    @Test
-    void mapAndUnmapCountBytesAndMappings() throws IOException {
-        final Path path = file();
-        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw");
-             final FileChannel channel = raf.getChannel()) {
-            final long bytes = FileChannels.mappedBytes();
-            final long count = FileChannels.mappingCount();
-            final long address = FileChannels.map(channel, MapMode.READ_WRITE, 0, LENGTH);
-            assertEquals(bytes + LENGTH, FileChannels.mappedBytes());
-            assertEquals(count + 1, FileChannels.mappingCount());
-            FileChannels.unmap(address, LENGTH);
-            assertEquals(bytes, FileChannels.mappedBytes());
-            assertEquals(count, FileChannels.mappingCount());
-        }
-    }
-
-    @Test
-    void failedMapCountsNothing() throws IOException {
-        final Path path = file();
-        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "r");
-             final FileChannel channel = raf.getChannel()) {
-            final long bytes = FileChannels.mappedBytes();
-            final long count = FileChannels.mappingCount();
-            assertThrows(UncheckedIOException.class, () -> FileChannels.map(channel, MapMode.READ_WRITE, 0, LENGTH));
-            assertEquals(bytes, FileChannels.mappedBytes());
-            assertEquals(count, FileChannels.mappingCount());
-        }
-    }
-
-    @Test
-    void readWriteMappingWritesToFile() throws IOException {
-        final Path path = file();
-        assertEquals(2, writeAndReadThroughMapping(path, MapMode.READ_WRITE));
-        assertEquals(2, Files.readAllBytes(path)[0]);
-    }
-
-    @Test
-    void forceWritesModifiedRangeAnywhereInMapping() throws IOException {
-        final Path path = file();
-        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw");
-             final FileChannel channel = raf.getChannel()) {
-            raf.setLength(2L * LENGTH);
-            final long address = FileChannels.map(channel, MapMode.READ_WRITE, 0, 2L * LENGTH);
-            try {
-                final MemoryBufferFlyweight buffer = MemoryBuffers.flyweight();
-                buffer.wrap(address, 2 * LENGTH);
-                buffer.putByte(LENGTH - 1, (byte) 3);
-                buffer.putByte(LENGTH, (byte) 4);
-                //unaligned, spanning both pages
-                FileChannels.force(null, channel, address + LENGTH - 1, 2);
-                FileChannels.force(null, channel, address, 2L * LENGTH);
-                FileChannels.force(null, channel, address + 7, 0);
-            } finally {
-                FileChannels.unmap(address, 2L * LENGTH);
-            }
-        }
-        final byte[] content = Files.readAllBytes(path);
-        assertEquals(3, content[LENGTH - 1]);
-        assertEquals(4, content[LENGTH]);
-    }
-
-    @Test
-    void forceCountsSyncsInLockFileWhileHandlesAreOpen() throws IOException {
-        final Path path = file();
-        final File lockFile = LockFile.fileFor(path.toFile());
-        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw");
-             final FileChannel channel = raf.getChannel()) {
-            final long address = FileChannels.map(channel, MapMode.READ_WRITE, 0, LENGTH);
-            try {
-                try (final LockFile lock = LockFile.openReadWrite(lockFile);
-                     final LockFile other = LockFile.openReadWrite(lockFile)) {
-                    assertEquals(0, other.syncCount());
-                    FileChannels.force(lock, channel, address, LENGTH);
-                    FileChannels.force(null, channel, address, LENGTH);
-                    FileChannels.force(lock, channel, address, LENGTH);
-                    assertEquals(2, other.syncCount());
-                }
-                try (final LockFile reopened = LockFile.openReadWrite(lockFile)) {
-                    assertEquals(0, reopened.syncCount());
-                }
-            } finally {
-                FileChannels.unmap(address, LENGTH);
-            }
-        }
-    }
-
-    @Test
-    void forceOfReadOnlyMappingSucceeds() throws IOException {
-        final Path path = file();
-        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "r");
-             final FileChannel channel = raf.getChannel()) {
-            final long address = FileChannels.map(channel, MapMode.READ_ONLY, 0, LENGTH);
-            try {
-                FileChannels.force(null, channel, address, LENGTH);
-            } finally {
-                FileChannels.unmap(address, LENGTH);
-            }
-        }
-    }
-
-    @Test
-    void forceAllocatesNothing() throws IOException {
-        final com.sun.management.ThreadMXBean threads =
-                (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();//guaranteed on HotSpot
-        final Path path = file();
-        try (final RandomAccessFile raf = new RandomAccessFile(path.toFile(), "rw");
-             final FileChannel channel = raf.getChannel()) {
-            final long address = FileChannels.map(channel, MapMode.READ_WRITE, 0, LENGTH);
-            try {
-                final int cycles = 1000;
-                for (int i = 0; i < cycles; i++) {
-                    FileChannels.force(null, channel, address, LENGTH);
-                }
-                final long before = threads.getCurrentThreadAllocatedBytes();
-                for (int i = 0; i < cycles; i++) {
-                    FileChannels.force(null, channel, address, LENGTH);
-                }
-                final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
-                //NOTE: tolerate sporadic bytes as in LockFileTest.lockAndUnlockAllocateNothing
-                assertTrue(allocated < cycles, "allocated " + allocated + " bytes in " + cycles + " cycles");
-            } finally {
-                FileChannels.unmap(address, LENGTH);
-            }
-        }
     }
 
     @Test
@@ -286,13 +144,6 @@ class FileChannelsTest {
     }
 
     @Test
-    void privateMappingIsCopyOnWrite() throws IOException {
-        final Path path = file();
-        assertEquals(2, writeAndReadThroughMapping(path, MapMode.PRIVATE));
-        assertEquals(1, Files.readAllBytes(path)[0], "private mapping does not write through to the file");
-    }
-
-    @Test
     void fileSystemWithoutNativeAllocationIsRememberedForTheLockFile() throws IOException {
         final AtomicInteger calls = new AtomicInteger();
         final FileChannels.Allocation unsupported = (fd, position, length, withoutNativeAccess) -> {
@@ -366,4 +217,5 @@ class FileChannelsTest {
     private File lockFile() {
         return LockFile.fileFor(dataFile());
     }
+
 }

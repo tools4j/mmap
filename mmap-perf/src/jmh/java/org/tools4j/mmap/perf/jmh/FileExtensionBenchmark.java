@@ -47,7 +47,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.concurrent.TimeUnit;
 
-import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
+import static org.tools4j.mmap.core.unsafe.Pages.PAGE_SIZE;
 import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
 
 /**

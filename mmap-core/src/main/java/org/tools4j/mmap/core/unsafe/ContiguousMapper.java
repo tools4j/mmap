@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -31,6 +31,7 @@ import java.nio.channels.FileChannel;
  * {@code FfmPosixContiguousMapper} on Linux and macOS, {@code FfmWindowsContiguousMapper} on Windows, loaded by name
  * by {@link ContiguousMappings}. Arguments are validated by the caller.
  */
+@Unsafe
 interface ContiguousMapper {
     /**
      * Maps the given ranges of the given files one after the other into one range of memory.

@@ -24,6 +24,7 @@
 package org.tools4j.mmap.core.internal;
 
 import org.tools4j.mmap.core.idle.Idler;
+import org.tools4j.mmap.core.unsafe.FileChannelInternals;
 
 import java.io.Closeable;
 import java.io.File;
@@ -83,8 +84,8 @@ public final class LockFile implements Closeable {
 
     private LockFile(final FileGuard guard, final FileChannel channel) {
         this.guard = requireNonNull(guard);
-        this.fd = FileChannels.fileDescriptor(channel);
-        this.dispatcher = FileChannels.dispatcher(channel);
+        this.fd = FileChannelInternals.fileDescriptor(channel);
+        this.dispatcher = FileChannelInternals.dispatcher(channel);
     }
 
     /**
@@ -264,10 +265,17 @@ public final class LockFile implements Closeable {
     }
 
     /**
-     * Returns the number of syncs of the files guarded by the lock file completed so far in this JVM, through
-     * {@link FileChannels#force(LockFile, FileChannel, long, long)} with any handle of the file, for instance to touch
-     * pages again, which syncing write-protects. Counted as long as a handle of the file is open, from zero again
-     * after all were closed.
+     * Counts a completed sync of a file guarded by the lock file, in the {@linkplain #syncCount() sync count} shared by
+     * all handles of the lock file; called by whoever synced a mapping of the file. Allocates nothing.
+     */
+    public void countSync() {
+        guard.countSync();
+    }
+
+    /**
+     * Returns the number of syncs of the files guarded by the lock file completed so far in this JVM, as
+     * {@linkplain #countSync() counted} with any handle of the file, for instance to touch pages again, which syncing
+     * write-protects. Counted as long as a handle of the file is open, from zero again after all were closed.
      *
      * @return the number of syncs completed
      */

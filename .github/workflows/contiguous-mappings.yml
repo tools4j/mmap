@@ -6,11 +6,12 @@ on:
     branches:
       - mirror-mapping
     paths:
-      - 'mmap-core/src/main/java/org/tools4j/mmap/core/internal/ContiguousMapp*.java'
-      - 'mmap-core/src/main/java/org/tools4j/mmap/core/internal/FileChannels.java'
-      - 'mmap-core/src/main/java/org/tools4j/mmap/core/internal/NativeSupport.java'
-      - 'mmap-core/src/ffm/java/org/tools4j/mmap/core/internal/Ffm*ContiguousMapper.java'
-      - 'mmap-core/src/test/java/org/tools4j/mmap/core/internal/ContiguousMappingsTest.java'
+      - 'mmap-core/src/main/java/org/tools4j/mmap/core/unsafe/ContiguousMapp*.java'
+      - 'mmap-core/src/main/java/org/tools4j/mmap/core/unsafe/FileChannelInternals.java'
+      - 'mmap-core/src/main/java/org/tools4j/mmap/core/unsafe/FileMappings.java'
+      - 'mmap-core/src/main/java/org/tools4j/mmap/core/unsafe/NativeSupport.java'
+      - 'mmap-core/src/ffm/java/org/tools4j/mmap/core/unsafe/Ffm*ContiguousMapper.java'
+      - 'mmap-core/src/test/java/org/tools4j/mmap/core/unsafe/ContiguousMappingsTest.java'
       - '.github/workflows/contiguous-mappings.yml'
   workflow_dispatch:
 

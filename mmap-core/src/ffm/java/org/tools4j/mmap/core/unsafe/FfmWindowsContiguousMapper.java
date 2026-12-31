@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
 import java.io.IOException;
 import java.lang.foreign.Arena;
@@ -34,6 +34,7 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
 import java.nio.channels.FileChannel;
+import org.tools4j.mmap.core.platform.OS;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
@@ -47,6 +48,7 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * once mapped, the views keep them. Mapping captures the last error in a confined arena, which it allocates; unmapping
  * allocates nothing if successful.
  */
+@Unsafe
 final class FfmWindowsContiguousMapper implements ContiguousMapper {
     private static final long NULL = 0;
     private static final long INVALID_HANDLE_VALUE = -1;
@@ -122,7 +124,7 @@ final class FfmWindowsContiguousMapper implements ContiguousMapper {
             int views = 0;
             try {
                 for (; views < count; views++) {
-                    final long fileHandle = FileChannels.nativeHandle(channels[views]);
+                    final long fileHandle = FileChannelInternals.nativeHandle(channels[views]);
                     final long section = createFileMapping(callState, fileHandle, protection, 0);
                     try {
                         mapView(callState, section, address + views * segmentLength, positions[views],

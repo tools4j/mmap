@@ -144,6 +144,7 @@ public final class FixedMappingImpl implements FixedMutableMapping {
     }
 
     @Override
+    @Unsafe
     public long address() {
         return buffer.address();
     }

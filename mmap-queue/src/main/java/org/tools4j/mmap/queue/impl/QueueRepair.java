@@ -25,8 +25,8 @@ package org.tools4j.mmap.queue.impl;
 
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
-import org.tools4j.mmap.core.internal.Pages;
 import org.tools4j.mmap.core.internal.FileIdentity;
+import org.tools4j.mmap.core.unsafe.Pages;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;

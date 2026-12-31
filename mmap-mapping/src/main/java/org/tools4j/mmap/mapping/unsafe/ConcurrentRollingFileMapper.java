@@ -28,7 +28,7 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.concurrent.AtomicArray;
 import org.tools4j.mmap.core.config.CoreConfigurations;
-import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.unsafe.FileMappings;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
@@ -373,7 +373,7 @@ public final class ConcurrentRollingFileMapper implements Describable {
             }
             //NOTE: unmapping needs no file mapper, the mapping outlives the file if it was evicted meanwhile; hence
             //      also thread-safe, e.g. for async unmapping via the owner
-            FileChannels.unmap(address, length);
+            FileMappings.unmap(address, length);
         }
 
         @Override

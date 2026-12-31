@@ -25,7 +25,7 @@ package org.tools4j.mmap.mapping.unsafe;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.unsafe.FileMappings;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 
@@ -120,6 +120,6 @@ class ReadOnlyFileMapperTest {
         mapper.close();
         assertThrows(IllegalStateException.class, () -> mapper.map(0, REGION_SIZE, MAP_OR_CREATE));
         assertThrows(IllegalStateException.class, () -> mapper.unmap(0, address, REGION_SIZE));
-        FileChannels.unmap(address, REGION_SIZE);
+        FileMappings.unmap(address, REGION_SIZE);
     }
 }

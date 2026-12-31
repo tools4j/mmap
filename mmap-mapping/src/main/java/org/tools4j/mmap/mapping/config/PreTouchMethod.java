@@ -23,7 +23,7 @@
  */
 package org.tools4j.mmap.mapping.config;
 
-import org.tools4j.mmap.core.internal.Pages;
+import org.tools4j.mmap.core.unsafe.Pages;
 
 /**
  * How mapping ahead pre-touches the pages of a region, faulting them in before the thread using the region gets

@@ -27,7 +27,7 @@ import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.config.CoreConfigurations;
-import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.unsafe.FileMappings;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
@@ -156,7 +156,7 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
         if (channel == null) {
             throw new IllegalStateException("Failed to open file channel for file " + file);
         }
-        return FileChannels.map(channel, accessMode.mapMode(), position, length);
+        return FileMappings.map(channel, accessMode.mapMode(), position, length);
     }
 
     /** Returns whether the file is at least the given length, as a creator that crashed may have left it shorter */
@@ -173,7 +173,7 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
         assert address > NULL_ADDRESS;
         assert position > NULL_POSITION;
         validateNotClosed(this);
-        FileChannels.unmap(address, length);
+        FileMappings.unmap(address, length);
     }
 
     @Override

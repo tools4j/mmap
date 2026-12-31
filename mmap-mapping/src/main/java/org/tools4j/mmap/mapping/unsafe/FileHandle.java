@@ -27,8 +27,8 @@ import org.tools4j.mmap.core.base.Closeable;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
-import org.tools4j.mmap.core.internal.FileChannels;
 import org.tools4j.mmap.core.internal.LockFile;
+import org.tools4j.mmap.core.unsafe.FileMappings;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.config.ZeroFillMethod;
@@ -171,8 +171,8 @@ final class FileHandle implements Closeable {
     }
 
     /**
-     * Syncs a range of a mapping of the file through {@link FileChannels#force(LockFile, FileChannel, long, long)},
-     * opening the file as it is unless open already, counted in the sync count of its lock file if it has one.
+     * Syncs a range of a mapping of the file through {@link FileMappings#sync(FileChannel, long, long)}, opening the
+     * file as it is unless open already, counted in the sync count of its lock file if it has one.
      *
      * @param address the address of the range
      * @param length  the length of the range
@@ -184,7 +184,10 @@ final class FileHandle implements Closeable {
         if (open == null) {
             throw new IllegalStateException("File to sync does not exist: " + file);
         }
-        FileChannels.force(open.lock, open.channel, address, length);
+        FileMappings.sync(open.channel, address, length);
+        if (open.lock != null) {
+            open.lock.countSync();
+        }
     }
 
     /**

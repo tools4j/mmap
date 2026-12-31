@@ -24,11 +24,12 @@
 package org.tools4j.mmap.core.internal;
 
 import org.junit.jupiter.api.Test;
+import org.tools4j.mmap.core.platform.OS;
 
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 

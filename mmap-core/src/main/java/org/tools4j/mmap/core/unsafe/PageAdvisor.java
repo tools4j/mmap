@@ -21,12 +21,13 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
 /**
  * Gives advice on mapped pages natively with {@code madvise}, implemented through FFM on Java 22 or later in
  * {@code FfmPageAdvisor}, loaded by name by {@link Pages}.
  */
+@Unsafe
 interface PageAdvisor {
     /**
      * Gives the advice for the given range, retrying if interrupted by a signal; allocates nothing on the Java heap if

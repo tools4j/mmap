@@ -31,7 +31,7 @@ import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.internal.FileAllocation;
 import org.tools4j.mmap.core.internal.LockFile;
-import org.tools4j.mmap.core.internal.OS;
+import org.tools4j.mmap.core.platform.OS;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.config.ZeroFillMethod;

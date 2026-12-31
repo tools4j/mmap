@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
 /**
  * The result of advice on mapped pages through {@code madvise}, see {@link Pages}: {@link #ADVISED}, {@link #FAILED},

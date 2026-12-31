@@ -25,6 +25,7 @@ package org.tools4j.mmap.mapping.impl;
 
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.MutableMapping;
 
@@ -52,6 +53,7 @@ public enum NullMapping implements MutableMapping {
     }
 
     @Override
+    @Unsafe
     public long address() {
         return NULL_ADDRESS;
     }

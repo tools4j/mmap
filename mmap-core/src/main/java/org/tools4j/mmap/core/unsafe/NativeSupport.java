@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -31,13 +31,13 @@ import java.lang.invoke.MethodType;
  * mapped pages and contiguous mappings: FFM needs Java 22 or later, a platform supporting the call (each user checks
  * its own), and native access enabled to avoid the JVM's warning.
  */
-enum NativeSupport {
+public enum NativeSupport {
     ;
 
     /** The Java version from which on FFM is available */
-    static final int FFM_JAVA_VERSION = 22;
+    public static final int FFM_JAVA_VERSION = 22;
     /** Whether the running JVM has FFM */
-    static final boolean FFM_JDK = Runtime.version().feature() >= FFM_JAVA_VERSION;
+    public static final boolean FFM_JDK = Runtime.version().feature() >= FFM_JAVA_VERSION;
 
     /**
      * Returns whether native access is enabled for mmap-core, with {@code --enable-native-access}; false before
@@ -45,7 +45,7 @@ enum NativeSupport {
      *
      * @return true if native access is enabled
      */
-    static boolean nativeAccessEnabled() {
+    public static boolean nativeAccessEnabled() {
         return NativeAccess.ENABLED;
     }
 

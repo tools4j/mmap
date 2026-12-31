@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.IntFunction;
 
-import static org.tools4j.mmap.core.internal.CacheLines.PADDING_LENGTH;
+import static org.tools4j.mmap.core.platform.CacheLines.PADDING_LENGTH;
 
 /**
  * Fixed-capacity, lock-free, allocation-free-after-setup LRU cache keyed by int index, for at most {@code capacity}

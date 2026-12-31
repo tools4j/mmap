@@ -21,12 +21,13 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
+import org.tools4j.mmap.core.platform.OS;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -40,7 +41,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-import static org.tools4j.mmap.core.internal.ContiguousMappings.GRANULARITY;
+import static org.tools4j.mmap.core.unsafe.ContiguousMappings.GRANULARITY;
 
 /**
  * Unit test for {@link ContiguousMappings}.
@@ -168,15 +169,15 @@ class ContiguousMappingsTest {
     void mapsAnonymousHugePagesOrFailsLeavingNothingMapped() {
         assumeSupported();
         assumeTrue(OS.LINUX);
-        final long bytes = FileChannels.mappedBytes();
-        final long count = FileChannels.mappingCount();
+        final long bytes = FileMappings.mappedBytes();
+        final long count = FileMappings.mappingCount();
         final long address;
         try {
             address = ContiguousMappings.mapAnonymous(HUGE_PAGE_SIZE, 2, HUGE_PAGE_SIZE);
         } catch (final UncheckedIOException e) {
             //no huge pages reserved, as on CI
-            assertEquals(bytes, FileChannels.mappedBytes());
-            assertEquals(count, FileChannels.mappingCount());
+            assertEquals(bytes, FileMappings.mappedBytes());
+            assertEquals(count, FileMappings.mappingCount());
             return;
         }
         try {
@@ -190,14 +191,14 @@ class ContiguousMappingsTest {
     @Test
     void countsMappedBytesAndOneMappingPerContiguousMapping() {
         assumeSupported();
-        final long bytes = FileChannels.mappedBytes();
-        final long count = FileChannels.mappingCount();
+        final long bytes = FileMappings.mappedBytes();
+        final long count = FileMappings.mappingCount();
         final long address = ContiguousMappings.mapAnonymous(SEGMENT_LENGTH, 2, GRANULARITY);
-        assertEquals(bytes + 2 * SEGMENT_LENGTH, FileChannels.mappedBytes());
-        assertEquals(count + 1, FileChannels.mappingCount());
+        assertEquals(bytes + 2 * SEGMENT_LENGTH, FileMappings.mappedBytes());
+        assertEquals(count + 1, FileMappings.mappingCount());
         ContiguousMappings.unmap(address, SEGMENT_LENGTH, 2);
-        assertEquals(bytes, FileChannels.mappedBytes());
-        assertEquals(count, FileChannels.mappingCount());
+        assertEquals(bytes, FileMappings.mappedBytes());
+        assertEquals(count, FileMappings.mappingCount());
     }
 
     @Test

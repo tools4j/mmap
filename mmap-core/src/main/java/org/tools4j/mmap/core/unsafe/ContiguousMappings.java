@@ -21,15 +21,15 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
-import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileChannel.MapMode;
+import org.tools4j.mmap.core.platform.OS;
 
 /**
  * Contiguous mappings: segments of equal length, ranges of files or anonymous memory, mapped one after the other into
@@ -41,9 +41,10 @@ import java.nio.channels.FileChannel.MapMode;
  * when unsupported throws an {@link UnsupportedOperationException}.
  * <p>
  * Mapping allocates a little per call for the native calls, unmapping allocates nothing; for mappings made once per
- * file or buffer, not per access. Mappings are counted in {@link FileChannels#mappedBytes()} and
- * {@link FileChannels#mappingCount()}, one per contiguous mapping.
+ * file or buffer, not per access. Mappings are counted in {@link FileMappings#mappedBytes()} and
+ * {@link FileMappings#mappingCount()}, one per contiguous mapping.
  */
+@Unsafe
 public enum ContiguousMappings {
     ;
 
@@ -115,7 +116,7 @@ public enum ContiguousMappings {
             throw new UncheckedIOException("Failed to map " + count + " segments of " + segmentLength + " bytes " +
                     "contiguously", e);
         }
-        FileChannels.countMapped(count * segmentLength);
+        FileMappings.countMapped(count * segmentLength);
         return address;
     }
 
@@ -148,7 +149,7 @@ public enum ContiguousMappings {
             throw new UncheckedIOException("Failed to map " + copies + " copies of " + segmentLength + " bytes " +
                     "contiguously", e);
         }
-        FileChannels.countMapped(copies * segmentLength);
+        FileMappings.countMapped(copies * segmentLength);
         return address;
     }
 
@@ -167,7 +168,7 @@ public enum ContiguousMappings {
             throw new UncheckedIOException("Failed to unmap " + count + " segments of " + segmentLength + " bytes " +
                     "at address " + address, e);
         }
-        FileChannels.countUnmapped(count * segmentLength);
+        FileMappings.countUnmapped(count * segmentLength);
     }
 
     private static void validateSegments(final int count, final long segmentLength, final long alignment) {
@@ -209,9 +210,9 @@ public enum ContiguousMappings {
      * JVM warns unless native access is enabled
      */
     private static final class Mapper {
-        static final String FFM_POSIX_CONTIGUOUS_MAPPER = "org.tools4j.mmap.core.internal.FfmPosixContiguousMapper";
+        static final String FFM_POSIX_CONTIGUOUS_MAPPER = "org.tools4j.mmap.core.unsafe.FfmPosixContiguousMapper";
         static final String FFM_WINDOWS_CONTIGUOUS_MAPPER =
-                "org.tools4j.mmap.core.internal.FfmWindowsContiguousMapper";
+                "org.tools4j.mmap.core.unsafe.FfmWindowsContiguousMapper";
         /** The mapper, or null if it cannot be created */
         static final ContiguousMapper MAPPER;
         /** Why the mapper cannot be created, or null if it was */

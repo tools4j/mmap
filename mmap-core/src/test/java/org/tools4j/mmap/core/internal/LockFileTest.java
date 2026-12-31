@@ -124,6 +124,23 @@ class LockFileTest {
     }
 
     @Test
+    void syncsAreCountedForAllHandlesWhileOneIsOpen() throws IOException {
+        assertEquals(0, lock2.syncCount());
+        lock1.countSync();
+        lock3.countSync();
+        assertEquals(2, lock2.syncCount());
+        try (final LockFile other = LockFile.openReadWrite(newLockFile)) {
+            assertEquals(0, other.syncCount());
+        }
+        lock1.close();
+        lock2.close();
+        lock3.close();
+        try (final LockFile reopened = LockFile.openReadWrite(lockFile)) {
+            assertEquals(0, reopened.syncCount());
+        }
+    }
+
+    @Test
     void zeroWaitTriesOnlyOnce() {
         lock1.lock();
         try {

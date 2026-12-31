@@ -21,24 +21,19 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.platform;
 
-/**
- * Cache line constants for padding values written by different threads onto different cache lines.
- */
-public enum CacheLines {
+public enum OS {
     ;
+    public static final String NAME = java.lang.System.getProperty("os.name").toLowerCase();
+    public static final boolean WINDOWS = NAME.startsWith("win");
+    public static final boolean LINUX = NAME.startsWith("linux");
+    public static final boolean MAC = NAME.startsWith("mac");
 
-    /**
-     * Cache line length in bytes assumed for padding, pinned rather than detected so that layouts are the same on all
-     * platforms; 64 bytes on x86 and most ARM processors.
-     */
-    public static final int CACHE_LINE_LENGTH = 64;
-
-    /**
-     * Padding in bytes on each side of a value written by one thread and read by another in a hot loop: two cache
-     * lines, as Intel's adjacent-line prefetcher fetches lines in 128-byte pairs, and some ARM processors, Apple's for
-     * instance, have 128-byte lines.
-     */
-    public static final int PADDING_LENGTH = 2 * CACHE_LINE_LENGTH;
+    public static <T> T ifWindows(final T value, final T defaultValue) {
+        if (WINDOWS) {
+            return value;
+        }
+        return defaultValue;
+    }
 }

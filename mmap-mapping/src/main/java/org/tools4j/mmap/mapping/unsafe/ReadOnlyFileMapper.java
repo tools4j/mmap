@@ -27,7 +27,7 @@ import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.config.CoreConfigurations;
-import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.unsafe.FileMappings;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
@@ -100,7 +100,7 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
             if (end > fileSizeCache && end > (fileSizeCache = channel.size())) {
                 return NULL_ADDRESS;
             }
-            return FileChannels.map(channel, AccessMode.READ_ONLY.mapMode(), position, length);
+            return FileMappings.map(channel, AccessMode.READ_ONLY.mapMode(), position, length);
         } catch (final IOException e) {
             throw new UncheckedIOException("Failed to map position " + position + " with length " + length +
                     " of file " + file, e);
@@ -123,7 +123,7 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
         assert address > NULL_ADDRESS;
         assert position > NULL_POSITION;
         validateNotClosed(this);
-        FileChannels.unmap(address, length);
+        FileMappings.unmap(address, length);
     }
 
     @Override

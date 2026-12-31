@@ -25,10 +25,10 @@ package org.tools4j.mmap.mapping.unsafe;
 
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
-import org.tools4j.mmap.core.internal.Pages;
+import org.tools4j.mmap.core.unsafe.Pages;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 
-import static org.tools4j.mmap.core.internal.CacheLines.PADDING_LENGTH;
+import static org.tools4j.mmap.core.platform.CacheLines.PADDING_LENGTH;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 
