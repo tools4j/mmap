@@ -12,6 +12,8 @@ on:
       - 'mmap-core/src/main/java/org/tools4j/mmap/core/unsafe/NativeSupport.java'
       - 'mmap-core/src/ffm/java/org/tools4j/mmap/core/unsafe/Ffm*ContiguousMapper.java'
       - 'mmap-core/src/test/java/org/tools4j/mmap/core/unsafe/ContiguousMappingsTest.java'
+      - 'mmap-core/src/main/java/org/tools4j/mmap/core/buffer/impl/MirroredMemory.java'
+      - 'mmap-core/src/test/java/org/tools4j/mmap/core/buffer/impl/MirroredMemoryTest.java'
       - '.github/workflows/contiguous-mappings.yml'
   workflow_dispatch:
 
@@ -42,27 +44,30 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
       - name: Run the mmap-core tests
         run: ./gradlew :mmap-core:test
-      - name: Summarise the contiguous mapping tests
+      - name: Summarise the contiguous mapping and mirrored memory tests
         if: always()
         shell: bash
         run: |
-          report=mmap-core/build/test-results/test/TEST-org.tools4j.mmap.core.internal.ContiguousMappingsTest.xml
-          {
-            echo "### ContiguousMappingsTest on ${{ matrix.os }} ($(uname -m))"
-            if [ -f "$report" ]; then
-              grep -o '<testsuite [^>]*>' "$report" | grep -o '\(tests\|skipped\|failures\|errors\)="[0-9]*"' | tr '\n' ' '
+          for test in unsafe.ContiguousMappingsTest buffer.impl.MirroredMemoryTest; do
+            report=mmap-core/build/test-results/test/TEST-org.tools4j.mmap.core.$test.xml
+            {
+              echo "### ${test##*.} on ${{ matrix.os }} ($(uname -m))"
+              if [ -f "$report" ]; then
+                grep -o '<testsuite [^>]*>' "$report" | grep -o '\(tests\|skipped\|failures\|errors\)="[0-9]*"' | tr '\n' ' '
+                echo
+                echo
+                grep -o '<testcase name="[^"]*"' "$report" | sed 's/<testcase name="\(.*\)"/- \1/' | while read -r line; do
+                  name=${line#- }
+                  if grep -A1 "<testcase name=\"$name\"" "$report" | grep -q '<skipped'; then echo "$line: skipped"
+                  elif grep -A1 "<testcase name=\"$name\"" "$report" | grep -q '<failure'; then echo "$line: FAILED"
+                  else echo "$line: passed"; fi
+                done
+              else
+                echo "no test report"
+              fi
               echo
-              echo
-              grep -o '<testcase name="[^"]*"' "$report" | sed 's/<testcase name="\(.*\)"/- \1/' | while read -r line; do
-                name=${line#- }
-                if grep -A1 "<testcase name=\"$name\"" "$report" | grep -q '<skipped'; then echo "$line: skipped"
-                elif grep -A1 "<testcase name=\"$name\"" "$report" | grep -q '<failure'; then echo "$line: FAILED"
-                else echo "$line: passed"; fi
-              done
-            else
-              echo "no test report"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
       - name: Upload test reports and JVM crash reports
         if: failure()
         uses: actions/upload-artifact@v7

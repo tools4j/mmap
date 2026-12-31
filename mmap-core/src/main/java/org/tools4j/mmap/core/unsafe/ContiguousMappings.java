@@ -48,8 +48,15 @@ import org.tools4j.mmap.core.platform.OS;
 public enum ContiguousMappings {
     ;
 
-    /** The granularity of segment positions and lengths: the OS page size, 64 KB on Windows. */
-    public static final int GRANULARITY = OS.WINDOWS ? 64 * 1024 : UnsafeAccess.pageSize();
+    /**
+     * Returns the granularity of segment positions and lengths: the OS page size, 64 KB on Windows.
+     *
+     * @return the granularity in bytes, a power of two
+     * @throws UnsupportedOperationException if contiguous mappings are not supported
+     */
+    public static int granularity() {
+        return mapper().granularity();
+    }
 
     /**
      * Returns whether contiguous mappings are supported.
@@ -81,7 +88,7 @@ public enum ContiguousMappings {
      * @param segmentLength the length of each range, a positive multiple of the alignment
      * @param mode          {@link MapMode#READ_ONLY} or {@link MapMode#READ_WRITE}
      * @param alignment     the alignment of positions, length and mapping, a power of two and a multiple of
-     *                      {@link #GRANULARITY}, the huge page size for files on hugetlbfs; only the granularity on
+     *                      {@link #granularity()}, the huge page size for files on hugetlbfs; only the granularity on
      *                      Windows
      * @return the address of the mapping, a multiple of the alignment
      * @throws IllegalArgumentException      if an argument is invalid
@@ -90,7 +97,9 @@ public enum ContiguousMappings {
      */
     public static long map(final FileChannel[] channels, final long[] positions, final int count,
                            final long segmentLength, final MapMode mode, final long alignment) {
-        validateSegments(count, segmentLength, alignment);
+        final ContiguousMapper mapper = mapper();
+        final int granularity = mapper.granularity();
+        validateSegments(count, segmentLength, alignment, granularity);
         if (count > channels.length || count > positions.length) {
             throw new IllegalArgumentException("Count " + count + " exceeds " + channels.length + " channels or " +
                     positions.length + " positions");
@@ -101,14 +110,13 @@ public enum ContiguousMappings {
                         "of the alignment " + alignment);
             }
         }
-        if (alignment > GRANULARITY && OS.WINDOWS) {
-            throw new IllegalArgumentException("Alignment " + alignment + " exceeds the granularity " + GRANULARITY +
+        if (alignment > granularity && OS.WINDOWS) {
+            throw new IllegalArgumentException("Alignment " + alignment + " exceeds the granularity " + granularity +
                     " on Windows");
         }
         if (mode != MapMode.READ_ONLY && mode != MapMode.READ_WRITE) {
             throw new IllegalArgumentException("Mode must be READ_ONLY or READ_WRITE: " + mode);
         }
-        final ContiguousMapper mapper = mapper();
         final long address;
         try {
             address = mapper.map(channels, positions, count, segmentLength, mode == MapMode.READ_WRITE, alignment);
@@ -128,7 +136,7 @@ public enum ContiguousMappings {
      * @param segmentLength the length of the memory, a positive multiple of the alignment
      * @param copies        the number of times it is mapped, positive
      * @param alignment     the alignment of length and mapping, a power of two and a multiple of
-     *                      {@link #GRANULARITY}; a larger one means huge pages of that size, on Linux only
+     *                      {@link #granularity()}; a larger one means huge pages of that size, on Linux only
      * @return the address of the mapping, a multiple of the alignment
      * @throws IllegalArgumentException      if an argument is invalid
      * @throws UnsupportedOperationException if contiguous mappings are not supported
@@ -136,12 +144,13 @@ public enum ContiguousMappings {
      *                                       available
      */
     public static long mapAnonymous(final long segmentLength, final int copies, final long alignment) {
-        validateSegments(copies, segmentLength, alignment);
-        if (alignment > GRANULARITY && !OS.LINUX) {
-            throw new IllegalArgumentException("Huge pages need Linux, alignment " + alignment + " exceeds the " +
-                    "granularity " + GRANULARITY);
-        }
         final ContiguousMapper mapper = mapper();
+        final int granularity = mapper.granularity();
+        validateSegments(copies, segmentLength, alignment, granularity);
+        if (alignment > granularity && !OS.LINUX) {
+            throw new IllegalArgumentException("Huge pages need Linux, alignment " + alignment + " exceeds the " +
+                    "granularity " + granularity);
+        }
         final long address;
         try {
             address = mapper.mapAnonymous(segmentLength, copies, alignment);
@@ -171,10 +180,11 @@ public enum ContiguousMappings {
         FileMappings.countUnmapped(count * segmentLength);
     }
 
-    private static void validateSegments(final int count, final long segmentLength, final long alignment) {
-        if (alignment < GRANULARITY || (alignment & (alignment - 1)) != 0) {
+    private static void validateSegments(final int count, final long segmentLength, final long alignment,
+                                         final int granularity) {
+        if (alignment < granularity || (alignment & (alignment - 1)) != 0) {
             throw new IllegalArgumentException("Alignment " + alignment + " is not a power of two of at least " +
-                    GRANULARITY);
+                    granularity);
         }
         if (count < 1) {
             throw new IllegalArgumentException("Count " + count + " is not positive");
