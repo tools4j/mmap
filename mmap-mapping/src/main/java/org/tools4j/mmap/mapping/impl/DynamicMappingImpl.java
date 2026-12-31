@@ -105,6 +105,7 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
     }
 
     @Override
+    @Unsafe
     public long address() {
         return mappedRegionAddress + offset;//works also for NULL_ADDRESS
     }

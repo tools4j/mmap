@@ -21,23 +21,24 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
-
-import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
+package org.tools4j.mmap.core.platform;
 
 /**
- * Unit test for {@link OS}.
+ * Cache line constants for padding values written by different threads onto different cache lines.
  */
-public class OSTest {
-    @Test
-    public void ifWindows() {
-        boolean isWindows = System.getProperty("os.name", "unknown").toLowerCase().startsWith("win");
-        if (isWindows) {
-            assertEquals("win", OS.ifWindows("win", "nonwin"));
-        } else {
-            assertEquals("nonwin", OS.ifWindows("win", "nonwin"));
-        }
-    }
+public enum CacheLines {
+    ;
+
+    /**
+     * Cache line length in bytes assumed for padding, pinned rather than detected so that layouts are the same on all
+     * platforms; 64 bytes on x86 and most ARM processors.
+     */
+    public static final int CACHE_LINE_LENGTH = 64;
+
+    /**
+     * Padding in bytes on each side of a value written by one thread and read by another in a hot loop: two cache
+     * lines, as Intel's adjacent-line prefetcher fetches lines in 128-byte pairs, and some ARM processors, Apple's for
+     * instance, have 128-byte lines.
+     */
+    public static final int PADDING_LENGTH = 2 * CACHE_LINE_LENGTH;
 }

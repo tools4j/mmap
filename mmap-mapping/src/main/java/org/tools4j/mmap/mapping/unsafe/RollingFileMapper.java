@@ -27,7 +27,7 @@ import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.config.CoreConfigurations;
-import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.unsafe.FileMappings;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
@@ -350,7 +350,7 @@ public class RollingFileMapper implements FileMapper, Describable {
         validateNotClosed(this);
         validateWithinFile(position, length);
         //NOTE: unmapping needs no file mapper, the mapping outlives the file if it was closed meanwhile
-        FileChannels.unmap(address, length);
+        FileMappings.unmap(address, length);
     }
 
     @Override

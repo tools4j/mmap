@@ -25,7 +25,7 @@ package org.tools4j.mmap.queue.config;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.tools4j.mmap.core.internal.OS;
+import org.tools4j.mmap.core.platform.OS;
 
 import java.io.File;
 import java.io.IOException;

@@ -28,7 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
-import org.tools4j.mmap.core.internal.FileChannels;
+import org.tools4j.mmap.core.unsafe.FileMappings;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
 
@@ -270,7 +270,7 @@ class ConcurrentRollingFileMapperTest {
         assertThrows(IllegalStateException.class, () -> sibling.map(regionPosition(0), REGION_SIZE, MAP_OR_CREATE));
         assertThrows(IllegalStateException.class, () -> FileMappers.forThread(owner));
         assertThrows(IllegalStateException.class, () -> sibling.unmap(regionPosition(0), address, REGION_SIZE));
-        FileChannels.unmap(address, REGION_SIZE);
+        FileMappings.unmap(address, REGION_SIZE);
         owner.close();//idempotent
     }
 

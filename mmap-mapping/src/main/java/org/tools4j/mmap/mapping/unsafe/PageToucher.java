@@ -25,9 +25,9 @@ package org.tools4j.mmap.mapping.unsafe;
 
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
-import org.tools4j.mmap.core.internal.PageAdviceResult;
-import org.tools4j.mmap.core.internal.Pages;
 import org.tools4j.mmap.core.unsafe.MemoryAccess;
+import org.tools4j.mmap.core.unsafe.PageAdviceResult;
+import org.tools4j.mmap.core.unsafe.Pages;
 import org.tools4j.mmap.core.unsafe.SystemMemoryAccess;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.config.PreTouchMethod;
@@ -36,7 +36,7 @@ import java.io.File;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static java.util.Objects.requireNonNull;
-import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
+import static org.tools4j.mmap.core.unsafe.Pages.PAGE_SIZE;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.PRE_TOUCH_PROPERTY;
 
 /**

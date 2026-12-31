@@ -26,8 +26,8 @@ package org.tools4j.mmap.mapping.unsafe;
 import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
-import org.tools4j.mmap.core.config.CoreConfigurations;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.core.config.CoreConfigurations;
 import org.tools4j.mmap.core.unsafe.Unsafe;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
@@ -37,8 +37,8 @@ import org.tools4j.mmap.mapping.impl.RecurringRunner;
 import org.tools4j.mmap.mapping.impl.RecurringRunner.StoppableRecurring;
 
 import static java.util.Objects.requireNonNull;
-import static org.tools4j.mmap.core.internal.CacheLines.CACHE_LINE_LENGTH;
 import static org.tools4j.mmap.core.internal.Validations.validatePowerOfTwo;
+import static org.tools4j.mmap.core.platform.CacheLines.CACHE_LINE_LENGTH;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateCloseTimeout;
 

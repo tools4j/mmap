@@ -28,9 +28,9 @@ import org.tools4j.mmap.core.base.Describable;
 import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.base.LifecycleListener;
 import org.tools4j.mmap.core.base.NanoClock;
+import org.tools4j.mmap.core.idle.Idler;
 import org.tools4j.mmap.core.internal.Closeables;
 import org.tools4j.mmap.core.internal.SystemProperties;
-import org.tools4j.mmap.core.idle.Idler;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.AsyncRuntime;
 import org.tools4j.mmap.mapping.impl.RecurringRunner;
@@ -51,7 +51,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
-import static org.tools4j.mmap.core.internal.CacheLines.PADDING_LENGTH;
+import static org.tools4j.mmap.core.platform.CacheLines.PADDING_LENGTH;
 
 /**
  * Implementation of {@link Durability}, one per queue instance, in two parts. The state part reads the

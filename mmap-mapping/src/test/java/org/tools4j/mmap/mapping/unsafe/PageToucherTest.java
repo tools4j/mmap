@@ -32,8 +32,8 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
-import org.tools4j.mmap.core.internal.FileChannels;
-import org.tools4j.mmap.core.internal.PageAdviceResult;
+import org.tools4j.mmap.core.unsafe.FileMappings;
+import org.tools4j.mmap.core.unsafe.PageAdviceResult;
 import org.tools4j.mmap.mapping.config.PreTouchMethod;
 
 import java.io.File;
@@ -46,7 +46,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.tools4j.mmap.core.internal.Pages.PAGE_SIZE;
+import static org.tools4j.mmap.core.unsafe.Pages.PAGE_SIZE;
 
 /**
  * Unit test for {@link PageToucher}.
@@ -111,8 +111,8 @@ class PageToucherTest {
         final File fileName = tempDir.resolve(preTouchMethod + ".map").toFile();
         try (final RandomAccessFile file = new RandomAccessFile(fileName, "rw")) {
             file.setLength(LENGTH);
-            final long writable = FileChannels.map(file.getChannel(), MapMode.READ_WRITE, 0, LENGTH);
-            final long readOnly = FileChannels.map(file.getChannel(), MapMode.READ_ONLY, 0, LENGTH);
+            final long writable = FileMappings.map(file.getChannel(), MapMode.READ_WRITE, 0, LENGTH);
+            final long readOnly = FileMappings.map(file.getChannel(), MapMode.READ_ONLY, 0, LENGTH);
             try {
                 final MemoryBufferFlyweight mapping = MemoryBuffers.flyweight();
                 mapping.wrap(writable, LENGTH);
@@ -127,8 +127,8 @@ class PageToucherTest {
                     assertEquals(offset + 1, mapping.getLong(offset), "offset=" + offset);
                 }
             } finally {
-                FileChannels.unmap(readOnly, LENGTH);
-                FileChannels.unmap(writable, LENGTH);
+                FileMappings.unmap(readOnly, LENGTH);
+                FileMappings.unmap(writable, LENGTH);
             }
         }
     }

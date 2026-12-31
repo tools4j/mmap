@@ -97,8 +97,8 @@ public interface FileMapper extends Closeable {
 
     /**
      * Writes the modified pages in the given range of a mapping of this mapper to the storage device, and waits until
-     * they are written, through {@link org.tools4j.mmap.core.internal.FileChannels#force(
-     * org.tools4j.mmap.core.internal.LockFile, java.nio.channels.FileChannel, long, long) FileChannels.force(..)};
+     * they are written, through {@link org.tools4j.mmap.core.unsafe.FileMappings#sync(java.nio.channels.FileChannel,
+     * long, long) FileMappings.sync(..)};
      * does nothing for read-only mappers, whose mappings have no modified pages.
      * The same thread safety applies as to {@link #map(long, long, MappingMode) map}.
      *

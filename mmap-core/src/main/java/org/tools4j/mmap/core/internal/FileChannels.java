@@ -23,7 +23,9 @@
  */
 package org.tools4j.mmap.core.internal;
 
-import org.tools4j.mmap.core.unsafe.Unsafe;
+import org.tools4j.mmap.core.platform.OS;
+import org.tools4j.mmap.core.unsafe.FileChannelInternals;
+import org.tools4j.mmap.core.unsafe.NativeSupport;
 import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 
 import java.io.File;
@@ -33,163 +35,27 @@ import java.io.UncheckedIOException;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileChannel.MapMode;
 import java.nio.file.StandardOpenOption;
-import java.util.concurrent.atomic.AtomicLongArray;
-
-import static org.tools4j.mmap.core.internal.CacheLines.CACHE_LINE_LENGTH;
 
 /**
- * Maps, unmaps, syncs and locks files without allocating, through the JDK's internal file channel implementation and
- * its file dispatcher, reached through the trusted lookup; mapping goes through the file dispatcher on Java 21 or
- * later, and through the file channel implementation on Java 17, syncing through the internals behind
- * {@link java.nio.MappedByteBuffer#force(int, int) MappedByteBuffer.force(..)}. All internals are reached through
- * method handles typed with public types only, so that they are invoked exactly, without boxing or allocation. File
- * space is allocated natively with {@code fallocate} through FFM, on 64-bit Linux with Java 22 or later.
+ * Locks, allocates, identifies and syncs files without addresses, through the JDK's internal file dispatcher and file
+ * key, reached through the trusted lookup, and natively through FFM: file space with {@code fallocate} and birth times
+ * with {@code statx}, on 64-bit Linux with Java 22 or later. All internals are reached through method handles typed
+ * with public types only, so that they are invoked exactly, without boxing or allocation. Mapping files is up to
+ * {@link org.tools4j.mmap.core.unsafe.FileMappings}.
  * <p>
  * Locking is package-private: all locks are taken on lock files through {@link LockFile}, which needs to see them all,
  * since OS locks belong to the process. Allocating is public only with the handle of the lock file guarding the data
- * file, its lock held exclusively, whose guard remembers a file system without native allocation. Mapping and unmapping
- * are public, for the file mappers, which pass the same length to unmap as to map, and so is syncing. The bytes
- * currently mapped and the number of mappings are counted, for {@link #mappedBytes()} and {@link #mappingCount()}.
+ * file, its lock held exclusively, whose guard remembers a file system without native allocation.
  */
-@Unsafe
 public enum FileChannels {
     ;
     /** Result of {@link #lock(Object, FileDescriptor, boolean)}: locked as requested */
     static final int LOCKED = 0;
     /** Result of {@link #lock(Object, FileDescriptor, boolean)}: locked exclusively, though a shared lock was requested */
     static final int RET_EX_LOCK = 1;
-
-    private static final int MAP_READ_ONLY = 0;
-    private static final int MAP_READ_WRITE = 1;
-    private static final int MAP_PRIVATE = 2;
-
-    //NOTE: bytes and count share a cache line, written together on the rare map and unmap, padded on both sides with
-    //      a cache line, as array objects are only 8-byte aligned, so that no other data shares their line(s)
-    private static final int COUNTER_PADDING = CACHE_LINE_LENGTH / Long.BYTES;
-    private static final int MAPPED_BYTES = COUNTER_PADDING;
-    private static final int MAPPING_COUNT = COUNTER_PADDING + 1;
-    private static final AtomicLongArray COUNTERS = new AtomicLongArray(MAPPING_COUNT + 1 + COUNTER_PADDING);
-
-    /**
-     * Returns the number of bytes currently mapped through {@link #map(FileChannel, MapMode, long, long)} or
-     * {@link ContiguousMappings} and not unmapped yet, the virtual address space taken by mappings of this library, not
-     * the memory they use.
-     *
-     * @return the bytes currently mapped
-     */
-    public static long mappedBytes() {
-        return COUNTERS.get(MAPPED_BYTES);
-    }
-
-    /**
-     * Returns the number of mappings currently mapped through {@link #map(FileChannel, MapMode, long, long)} or
-     * {@link ContiguousMappings} and not unmapped yet, a contiguous mapping counting as one.
-     *
-     * @return the number of mappings currently mapped
-     */
-    public static long mappingCount() {
-        return COUNTERS.get(MAPPING_COUNT);
-    }
-
-    /**
-     * Map a range of a file and return the address at which the range begins.
-     *
-     * @param fileChannel to be mapped.
-     * @param mode        for the mapped region.
-     * @param offset      within the file the mapped region should start.
-     * @param length      of the mapped region.
-     * @return the address at which the mapping starts.
-     * @throws UncheckedIOException if mapping fails with an I/O error
-     */
-    public static long map(final FileChannel fileChannel,
-                           final MapMode mode,
-                           final long offset,
-                           final long length) {
-        final long address;
-        try {
-            address = (long) Internals.MAP.invokeExact(fileChannel, protection(mode), offset, length, false);
-        } catch (final IOException ex) {
-            throw new UncheckedIOException("Failed to map " + length + " bytes at offset " + offset + " with mode " +
-                    mode, ex);
-        } catch (final RuntimeException | Error ex) {
-            throw ex;
-        } catch (final Throwable ex) {
-            throw new IllegalStateException("Failed to map " + length + " bytes at offset " + offset + " with mode " +
-                    mode, ex);
-        }
-        countMapped(length);
-        return address;
-    }
-
-    /**
-     * Unmap a region of a file.
-     *
-     * @param address     at which the mapping begins.
-     * @param length      of the mapped region.
-     * @throws UncheckedIOException if unmapping fails with an I/O error
-     */
-    public static void unmap(final long address, final long length) {
-        try {
-            Internals.UNMAP.invokeExact(address, length);
-        } catch (final IOException ex) {
-            throw new UncheckedIOException("Failed to unmap " + length + " bytes at address " + address, ex);
-        } catch (final RuntimeException | Error ex) {
-            throw ex;
-        } catch (final Throwable ex) {
-            throw new IllegalStateException("Failed to unmap " + length + " bytes at address " + address, ex);
-        }
-        countUnmapped(length);
-    }
-
-    static void countMapped(final long length) {
-        COUNTERS.getAndAdd(MAPPED_BYTES, length);
-        COUNTERS.getAndIncrement(MAPPING_COUNT);
-    }
-
-    static void countUnmapped(final long length) {
-        COUNTERS.getAndAdd(MAPPED_BYTES, -length);
-        COUNTERS.getAndDecrement(MAPPING_COUNT);
-    }
-
-    /**
-     * Writes the modified pages in the given range of a mapping of the file to the storage device, and waits until
-     * they are written: {@code msync} with {@code MS_SYNC} on Linux and macOS, on macOS without flushing the
-     * drive's write cache, and {@code FlushViewOfFile} followed by {@code FlushFileBuffers} of the channel's file on
-     * Windows. The
-     * range may start and end anywhere in the mapping, it is extended to whole pages. Allocates nothing if successful.
-     * A completed sync is counted in the {@linkplain LockFile#syncCount() sync count} of the lock file.
-     *
-     * @param lock        a handle of the lock file guarding the mapped file, or null if the file has none, which then
-     *                    counts no syncs
-     * @param fileChannel the channel of the mapped file, needed on Windows only
-     * @param address     the address of the range, in a mapping of the file mapped through
-     *                    {@link #map(FileChannel, MapMode, long, long)}
-     * @param length      the length of the range, not beyond the end of the mapping
-     * @throws UncheckedIOException if writing fails with an I/O error, for instance if the disk is full
-     */
-    public static void force(final LockFile lock, final FileChannel fileChannel, final long address,
-                             final long length) {
-        try {
-            Internals.FORCE.invokeExact(fileChannel, address, false, 0L, length);
-        } catch (final UncheckedIOException ex) {
-            throw new UncheckedIOException("Failed to sync " + length + " bytes at address " + address,
-                    ex.getCause());
-        } catch (final RuntimeException | Error ex) {
-            throw ex;
-        } catch (final Throwable ex) {
-            throw new IllegalStateException("Failed to sync " + length + " bytes at address " + address, ex);
-        }
-        if (lock != null) {
-            lock.guard.countSync();
-        }
-    }
 
     /**
      * Syncs the given directory, so that the files created, renamed or deleted in it are on the storage device, with
@@ -242,7 +108,7 @@ public enum FileChannels {
         if (guard.hints.fallocateUnsupported()) {
             return FileAllocation.SKIPPED;
         }
-        final FileAllocation result = allocation.allocate(fileDescriptor(dataChannel), position, length,
+        final FileAllocation result = allocation.allocate(FileChannelInternals.fileDescriptor(dataChannel), position, length,
                 withoutNativeAccess);
         if (result == FileAllocation.FILE_SYSTEM_UNSUPPORTED) {
             guard.hints.setFallocateUnsupported();
@@ -285,46 +151,8 @@ public enum FileChannels {
         if (allocator == null) {
             return Allocator.FAILURE;
         }
-        return allocator.allocate(fdNumber(fd), position, length) ? FileAllocation.ALLOCATED :
+        return allocator.allocate(FileChannelInternals.fdNumber(fd), position, length) ? FileAllocation.ALLOCATED :
                 FileAllocation.FILE_SYSTEM_UNSUPPORTED;
-    }
-
-    private static int fdNumber(final FileDescriptor fd) {
-        try {
-            return (int) Internals.GET_FD_NUMBER.invokeExact(fd);
-        } catch (final Throwable e) {
-            throw new IllegalStateException("Failed to get the number of file descriptor " + fd, e);
-        }
-    }
-
-    /**
-     * Returns the native handle of the channel's file: the file descriptor's number on Linux and macOS, the file
-     * handle on Windows. Allocates nothing.
-     *
-     * @param channel the file channel, open
-     * @return the native handle
-     */
-    @SuppressWarnings("unused")//used by the FFM contiguous mappers, in the ffm source set
-    static long nativeHandle(final FileChannel channel) {
-        final FileDescriptor fd = fileDescriptor(channel);
-        if (!OS.WINDOWS) {
-            return fdNumber(fd);
-        }
-        try {
-            return (long) Internals.GET_FD_HANDLE.invokeExact(fd);
-        } catch (final Throwable e) {
-            throw new IllegalStateException("Failed to get the handle of file descriptor " + fd, e);
-        }
-    }
-
-    private static int protection(final MapMode mode) {
-        if (mode == MapMode.READ_ONLY) {
-            return MAP_READ_ONLY;
-        }
-        if (mode == MapMode.READ_WRITE) {
-            return MAP_READ_WRITE;
-        }
-        return MAP_PRIVATE;
     }
 
     /**
@@ -340,7 +168,7 @@ public enum FileChannels {
      * @throws IOException if the file cannot be identified
      */
     public static long fileId(final FileChannel channel) throws IOException {
-        final FileDescriptor fd = fileDescriptor(channel);
+        final FileDescriptor fd = FileChannelInternals.fileDescriptor(channel);
         try {
             return (long) FileIds.FILE_ID.invokeExact(fd);
         } catch (final IOException | RuntimeException | Error e) {
@@ -365,23 +193,7 @@ public enum FileChannels {
     public static long birthTime(final FileChannel channel) throws IOException {
         final BirthTimeReader reader = BirthTimes.READER;
         return reader == null ? FileIdentity.UNKNOWN_BIRTH_TIME :
-                reader.birthTime(fdNumber(fileDescriptor(channel)));
-    }
-
-    static FileDescriptor fileDescriptor(final FileChannel channel) {
-        try {
-            return (FileDescriptor) Internals.GET_FILE_DESCRIPTOR.invokeExact(channel);
-        } catch (final Throwable e) {
-            throw new IllegalStateException("Failed to get the file descriptor of " + channel, e);
-        }
-    }
-
-    static Object dispatcher(final FileChannel channel) {
-        try {
-            return (Object) Internals.GET_DISPATCHER.invokeExact(channel);
-        } catch (final Throwable e) {
-            throw new IllegalStateException("Failed to get the file dispatcher of " + channel, e);
-        }
+                reader.birthTime(FileChannelInternals.fdNumber(FileChannelInternals.fileDescriptor(channel)));
     }
 
     /**
@@ -408,62 +220,13 @@ public enum FileChannels {
         }
     }
 
-    //TODO FFM: map with the public FileChannel.map(mode, position, size, arena) of Java 22 instead of JDK internals
-    //through the trusted lookup, unmapping by closing the arena (measure the cost of closing shared arenas)
     private static final class Internals {
-        static final MethodHandle GET_FILE_DESCRIPTOR;
-        static final MethodHandle GET_DISPATCHER;
-        /** (FileChannel, int protection, long position, long length, boolean sync) to address */
-        static final MethodHandle MAP;
-        /** (long address, long length) */
-        static final MethodHandle UNMAP;
-        /** (FileChannel, long address, boolean isSync, long index, long length), isSync being for persistent memory */
-        static final MethodHandle FORCE;
         static final MethodHandle LOCK;
         static final MethodHandle RELEASE;
-        /** (FileDescriptor) to the descriptor's number */
-        static final MethodHandle GET_FD_NUMBER;
-        /** (FileDescriptor) to the descriptor's handle, on Windows */
-        static final MethodHandle GET_FD_HANDLE;
         static {
             try {
                 final MethodHandles.Lookup lookup = UnsafeAccess.trustedLookup();
-                final Class<?> fileChannelClass = Class.forName("sun.nio.ch.FileChannelImpl");
                 final Class<?> dispatcherClass = Class.forName("sun.nio.ch.FileDispatcher");
-                GET_FILE_DESCRIPTOR = lookup.unreflectGetter(fileChannelClass.getDeclaredField("fd"))
-                        .asType(MethodType.methodType(FileDescriptor.class, FileChannel.class));
-                //static since Java 21, an instance field of the channel before
-                final Field dispatcherField = fileChannelClass.getDeclaredField("nd");
-                final MethodHandle dispatcherGetter = lookup.unreflectGetter(dispatcherField);
-                final boolean staticDispatcher = Modifier.isStatic(dispatcherField.getModifiers());
-                GET_DISPATCHER = staticDispatcher
-                        ? MethodHandles.dropArguments(dispatcherGetter.asType(MethodType.methodType(Object.class)), 0,
-                                FileChannel.class)
-                        : dispatcherGetter.asType(MethodType.methodType(Object.class, FileChannel.class));
-                final MethodType mapType = MethodType.methodType(long.class, FileChannel.class, int.class,
-                        long.class, long.class, boolean.class);
-                final MethodType unmapType = MethodType.methodType(void.class, long.class, long.class);
-                final Method dispatcherMap = dispatcherMap(dispatcherClass);
-                if (staticDispatcher && dispatcherMap != null) {
-                    //Java 21+: mapping through the file dispatcher, shared by all channels
-                    final Object dispatcher = dispatcherGetter.invoke();
-                    MAP = MethodHandles.filterArguments(lookup.unreflect(dispatcherMap).bindTo(dispatcher), 0,
-                            GET_FILE_DESCRIPTOR).asType(mapType);
-                    UNMAP = lookup.unreflect(dispatcherClass.getDeclaredMethod("unmap", long.class, long.class))
-                            .bindTo(dispatcher).asType(unmapType);
-                } else {
-                    //Java 17: mapping through the file channel implementation
-                    //noinspection JavaReflectionMemberAccess
-                    MAP = lookup.unreflect(fileChannelClass.getDeclaredMethod("map0", int.class, long.class,
-                            long.class, boolean.class)).asType(mapType);
-                    //noinspection JavaReflectionMemberAccess
-                    UNMAP = lookup.unreflect(fileChannelClass.getDeclaredMethod("unmap0", long.class, long.class))
-                            .asType(unmapType);
-                }
-                FORCE = MethodHandles.filterArguments(lookup.findStatic(
-                        Class.forName("java.nio.MappedMemoryUtils"), "force", MethodType.methodType(void.class,
-                                FileDescriptor.class, long.class, boolean.class, long.class, long.class)),
-                        0, GET_FILE_DESCRIPTOR);
                 LOCK = lookup.findVirtual(dispatcherClass, "lock", MethodType.methodType(int.class,
                                 FileDescriptor.class, boolean.class, long.class, long.class, boolean.class))
                         .asType(MethodType.methodType(int.class, Object.class, FileDescriptor.class, boolean.class,
@@ -472,20 +235,8 @@ public enum FileChannels {
                                 FileDescriptor.class, long.class, long.class))
                         .asType(MethodType.methodType(void.class, Object.class, FileDescriptor.class, long.class,
                                 long.class));
-                GET_FD_NUMBER = lookup.findGetter(FileDescriptor.class, "fd", int.class);
-                GET_FD_HANDLE = lookup.findGetter(FileDescriptor.class, "handle", long.class);
             } catch (final Throwable e) {
-                throw new IllegalStateException("Failed to access the JDK's file channel internals", e);
-            }
-        }
-
-        /** Returns the file dispatcher's map method of Java 21 or later, or null on Java 17 */
-        private static Method dispatcherMap(final Class<?> dispatcherClass) {
-            try {
-                return dispatcherClass.getDeclaredMethod("map", FileDescriptor.class, int.class, long.class,
-                        long.class, boolean.class);
-            } catch (final NoSuchMethodException e) {
-                return null;
+                throw new IllegalStateException("Failed to access the JDK's file dispatcher", e);
             }
         }
     }

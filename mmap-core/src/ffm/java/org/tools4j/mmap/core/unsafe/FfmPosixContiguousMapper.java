@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
 import java.io.IOException;
 import java.lang.foreign.Arena;
@@ -33,6 +33,7 @@ import java.lang.foreign.StructLayout;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
 import java.nio.channels.FileChannel;
+import org.tools4j.mmap.core.platform.OS;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
@@ -47,6 +48,7 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * {@code mach_vm_remap} on macOS. Mapping captures errno in a confined arena, which it allocates; unmapping allocates
  * nothing if successful, only a failing call is repeated with errno capture.
  */
+@Unsafe
 final class FfmPosixContiguousMapper implements ContiguousMapper {
     private static final int PROT_NONE = 0;
     private static final int PROT_READ = 1;
@@ -141,7 +143,7 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
             final long address = reserve(callState, count * segmentLength, alignment);
             try {
                 for (int i = 0; i < count; i++) {
-                    final int fd = (int) FileChannels.nativeHandle(channels[i]);
+                    final int fd = (int) FileChannelInternals.nativeHandle(channels[i]);
                     mapFixed(callState, address + i * segmentLength, segmentLength, prot, fd, positions[i]);
                 }
             } catch (final IOException | RuntimeException | Error e) {

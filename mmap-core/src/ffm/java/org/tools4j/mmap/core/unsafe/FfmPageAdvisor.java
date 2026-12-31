@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
@@ -41,6 +41,7 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * name by {@link Pages} on Java 22 or later only. The downcall without errno capture is tried first, so that a
  * successful call allocates nothing; only a failing one is repeated with errno capture, in a confined arena.
  */
+@Unsafe
 final class FfmPageAdvisor implements PageAdvisor {
     //errno value of Linux, the same on x86_64 and aarch64
     private static final int EINTR = 4;

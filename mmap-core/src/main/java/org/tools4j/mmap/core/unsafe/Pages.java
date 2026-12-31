@@ -21,12 +21,12 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.unsafe;
 
-import org.tools4j.mmap.core.unsafe.UnsafeAccess;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.tools4j.mmap.core.platform.OS;
 
 /**
  * Advice on mapped pages through {@code madvise}, on 64-bit Linux with Java 22 or later, through FFM: populating them,
@@ -119,7 +119,7 @@ public enum Pages {
      * JVM warns unless native access is enabled
      */
     private static final class Advisor {
-        static final String FFM_PAGE_ADVISOR = "org.tools4j.mmap.core.internal.FfmPageAdvisor";
+        static final String FFM_PAGE_ADVISOR = "org.tools4j.mmap.core.unsafe.FfmPageAdvisor";
         /** The advisor, or null if it cannot be created */
         static final PageAdvisor ADVISOR;
         /** Why the advisor cannot be created, or null if it was */

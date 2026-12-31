@@ -21,19 +21,23 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-package org.tools4j.mmap.core.internal;
+package org.tools4j.mmap.core.platform;
 
-public enum OS {
-    ;
-    public static final String NAME = java.lang.System.getProperty("os.name").toLowerCase();
-    public static final boolean WINDOWS = NAME.startsWith("win");
-    public static final boolean LINUX = NAME.startsWith("linux");
-    public static final boolean MAC = NAME.startsWith("mac");
+import org.junit.jupiter.api.Test;
 
-    public static <T> T ifWindows(final T value, final T defaultValue) {
-        if (WINDOWS) {
-            return value;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * Unit test for {@link OS}.
+ */
+public class OSTest {
+    @Test
+    public void ifWindows() {
+        boolean isWindows = System.getProperty("os.name", "unknown").toLowerCase().startsWith("win");
+        if (isWindows) {
+            assertEquals("win", OS.ifWindows("win", "nonwin"));
+        } else {
+            assertEquals("nonwin", OS.ifWindows("win", "nonwin"));
         }
-        return defaultValue;
     }
 }
