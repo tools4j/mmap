@@ -64,11 +64,10 @@ public interface MappingConfig {
      * size of contiguous bytes is accessible from any position through the mapping of the region the position lies
      * in. Without overlap, only the bytes up to the end of the region are.
      * <p>
-     * The mapping of a region with overlap ends at the end of the file if the region is the last one of a file that
-     * does not roll, or of a rolling file whose next file cannot be mapped behind it.
+     * The mapping of the last region of a file ends at the end of the file, without overlap.
      * <p>
      * A read-only mapping of a region with overlap is only available once the file covers the next region as well,
-     * or for the last region of a rolling file, once the next file exists. Writers with overlap create the space when
+     * unless it is the last region of the file. Writers with overlap create the space when
      * they map a region; reading a file written without overlap, a region becomes available only once the writer gets
      * to the next one.
      *

@@ -16,6 +16,9 @@ Package `org.tools4j.mmap.core.buffer` of `mmap-core`, with `MemoryBuffers` as t
 * the array or byte buffer holding a buffer's memory (`byteArray()`, `longArray()`, `byteBuffer()`, with `wrapOffset()`
   the offset of index 0 in it), to pass it to APIs taking arrays or byte buffers, such as channels; like `address()`
   for direct memory, it gives access to the memory itself, also of a read-only buffer
+* mirrored buffers (`mirrored(size, copies)`), memory mapped several times one after the other, so that an access
+  running over the end of a copy continues at the start of the memory, e.g. for a ring buffer whose entries never need
+  to be split at its end; on Java 22 or later through FFM, on Linux, macOS and Windows
 * little endian unless another byte order is given, all accesses bounds checked
 * ordered and atomic accesses (`putLongRelease`, `getLongAcquire`, `compareAndSetLong`, `getAndBitwiseOrLong`, ...) on
   direct memory and on heap memory backed by a `long[]`, as allocated by `MemoryBuffers.allocateHeap(..)`, at naturally

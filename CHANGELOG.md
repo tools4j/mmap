@@ -28,34 +28,32 @@ Notable changes per release. Entries are curated from the commits since the prev
   mapping of a file opened for reading only, or the reverse, does not compile. `Queue.open(..)` still takes any
   `OpenMode`. As `OpenMode` is no longer an enum, `OpenMode.values()` and `valueOf(..)` are gone, and switches need the
   enum types.
-- Dynamic mappings map every region with an overlap beyond its end, the first bytes of the next region, so that at least
-  the overlap size of contiguous bytes is accessible from any position: `MappingConfig.overlapSize()`, unless set
-  (`MappingConfig.OVERLAP_SIZE_AUTO`) chosen for the file when a mapping is created, 0 on `hugetlbfs`, elsewhere 64 KB
-  or the value of system property `mmap.mapping.overlapSize`; at most the region size, so that a region smaller than
-  64 KB needs a smaller overlap. The max length at a position and `DynamicMapping.STRETCH_LENGTH` extend to the end of
-  the overlap, and the new `DynamicMapping.safeLength(alignment)` is the length that fits at every aligned position. The
-  last region of a file is mapped with its overlap too, so that **files are physically larger than the max file size by
-  the overlap size**; with rolling files, this tail is not continued in the next file. A file must be read with an
-  overlap size no larger than the one it was written with, or the last region of the file never becomes available to the
-  reader. `overlapSize(0)` restores the previous behaviour and file sizes. `RegionMetrics` has the new `overlapSize()`,
-  `mappingSize()`, `maxLengthAtPosition(..)` and `safeLength(..)`, and no longer extends `RegionAware`, which is
-  removed; the `@Unsafe` `RegionMappers` factories take `RegionMetrics` instead of a region size.
-- Queues map their payload with an overlap, the payload overlap size stored in the queue layout,
-  `QueueLayoutConfig.payloadOverlapSize()`: unless set through `QueueConfigurator.payloadOverlapSize(..)`
+- Dynamic mappings map every region together with the next one, so that a whole region of contiguous bytes is
+  accessible from any position, also across a region end: `MappingConfig.overlap()`, true by default, set with
+  `MappingConfigurator.overlap(..)` or system property `mmap.mapping.overlap`. The max length at a position and
+  `DynamicMapping.STRETCH_LENGTH` extend to the end of the next region, and the new
+  `DynamicMapping.safeLength(alignment)` is the length that fits at every aligned position, the region size plus the
+  alignment. A mapping never extends beyond its file, so files keep their size, and the last region of a file is
+  mapped alone, where the safe length does not hold. A read-only mapping of a region is available once the file covers
+  the next region as well, unless it is the last region of the file. `overlap(false)` restores the previous behaviour.
+  `RegionMetrics` has the new `overlapSize()`, `mappingSize(..)`, `maxLengthAtPosition(..)` and `safeLength(..)`,
+  and no longer extends `RegionAware`, which is removed; the `@Unsafe` `RegionMappers` factories take `RegionMetrics`
+  instead of a region size.
+- Queues map every payload region together with the next one if the payload overlap size stored in the queue layout
+  is positive, `QueueLayoutConfig.payloadOverlapSize()`: unless set through `QueueConfigurator.payloadOverlapSize(..)`
   (`QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO`), chosen when the queue is created, 0 on `hugetlbfs`, elsewhere 64 KB
-  or the value of system property `mmap.queue.payloadOverlapSize`, if not set of `mmap.mapping.overlapSize`; a
-  non-negative multiple of 4096 up to the payload region size, on `hugetlbfs` 0 or a multiple of the huge page size,
-  checked whenever a queue is opened, also with an existing queue. An entry up to the new
-  `QueueLayoutConfig.safeEntryLength()`, equal to the payload overlap size, fits at every position, also across region
-  and file ends; the new `Appender.appending()` has this capacity by default, or 1 KB without overlap, and the new
-  `AppenderConfig.appendingCapacity()` (system property `mmap.queue.appenderAppendingCapacity`) sets it.
-  `Appender.appending(capacity)` and the `append(..)` methods accept entries up to the new
-  `QueueLayoutConfig.maxEntryLength()`, the payload region size plus the payload overlap size minus 8 bytes (was the
-  payload region size minus 4 bytes), starting a longer entry at the next payload region if it does not fit at the next
-  position. **`AppendingContext.ensureCapacity(..)` is removed**: use `appending()`, or `appending(capacity)` with the
-  capacity needed. The new `Queue.layout()` returns the layout stored with the queue. Payload files are larger than the
-  max payload file size by the overlap size. The queue format version is 3: queues created with earlier versions can't
-  be opened.
+  or the value of system property `mmap.queue.payloadOverlapSize`; a non-negative multiple of 4096 up to the payload
+  region size, on `hugetlbfs` 0 or a multiple of the huge page size, checked whenever a queue is opened, also with an
+  existing queue. An entry up to the new `QueueLayoutConfig.safeEntryLength()`, equal to the payload overlap size, fits
+  at every position, also across a region end; entries never cross the end of a payload file, so in the last region of
+  a file, an entry that does not fit starts in the next file. The new `Appender.appending()` has this capacity by
+  default, or 1 KB without overlap, and the new `AppenderConfig.appendingCapacity()` (system property
+  `mmap.queue.appenderAppendingCapacity`) sets it. `Appender.appending(capacity)` and the `append(..)` methods accept
+  entries up to the new `QueueLayoutConfig.maxEntryLength()`, the payload region size plus the payload overlap size
+  minus 8 bytes (was the payload region size minus 4 bytes), starting a longer entry at the next payload region if it
+  does not fit at the next position. **`AppendingContext.ensureCapacity(..)` is removed**: use `appending()`, or
+  `appending(capacity)` with the capacity needed. The new `Queue.layout()` returns the layout stored with the queue.
+  The queue format version is 3: queues created with earlier versions can't be opened.
 - Mappings and queues expose mmap-core's memory buffers instead of Agrona's: `MutableMapping.buffer()` and
   `AppendingContext.buffer()` return a `MutableMemoryBuffer`, `Mapping.buffer()`, `Entry.buffer()` and the buffer
   passed to `EntryHandler.onEntry(..)` are `MemoryBuffer`s, and `Appender.append(MemoryBuffer, int, int)` replaces
@@ -77,8 +75,8 @@ Notable changes per release. Entries are curated from the commits since the prev
   `CpuPinning` and `CpuBinding`, and from `org.tools4j.mmap.mapping.impl` the public `CpuLists` and `SystemCpus`;
   `PinnedThreadFactory` and `PinnedCpuBinding` are no longer public, as `CpuPinning.threadFactory(..)` and
   `pinCurrentThread(..)` create them.
-- `FileChannels`, mapping and unmapping file regions by address, moved from `org.tools4j.mmap.mapping.unsafe` to
-  `org.tools4j.mmap.core.internal` in `mmap-core`, next to the file locks reaching the same JDK internals.
+- Mapping and unmapping file regions by address moved from `FileChannels` in `org.tools4j.mmap.mapping.unsafe` to
+  `FileMappings` in `org.tools4j.mmap.core.unsafe` in `mmap-core`.
 - Async runtimes wait with mmap-core's `Idler` (`org.tools4j.mmap.core.idle`) instead of Agrona's `IdleStrategy`:
   `AsyncRuntime.create(..)`, `AsyncRuntimeInstances.newMappingRuntime(..)` and `newUnmappingRuntime(..)`, and the
   configurators' `mappingRuntimeUsing(..)` and `unmappingRuntimeUsing(..)` take an `Idler`, e.g. `Idler.backoff()`,
@@ -137,6 +135,13 @@ Notable changes per release. Entries are curated from the commits since the prev
   taking arrays or byte buffers. Memory is accessed through `jdk.internal.misc.Unsafe`, or with
   `-Dmmap.core.memoryAccess=FFM` through the Foreign Function and Memory API on Java 22 or later; the alignment check
   of ordered accesses can be disabled with `-Dmmap.core.alignmentCheck=false`.
+- Mirrored buffers, `MemoryBuffers.mirrored(size, copies)`: memory mapped the given number of times one after the
+  other, so that an access running over the end of a copy continues at the start of the memory, for instance for a
+  ring buffer whose entries never need to be split at its end (a magic or double-mapped ring buffer). Fixed direct
+  buffers with ordered access and atomics, unmapped once no buffer references the memory any more; on Java 22 or later
+  through the Foreign Function and Memory API, on 64-bit Linux, macOS and Windows, with
+  `--enable-native-access=ALL-UNNAMED` to avoid a warning by the JVM. `MemoryBuffers.mirroringSupported()` tells
+  whether they are supported, `mirrorGranularity()` gives the granularity of their size.
 - CPU pinning no longer needs Agrona and supports Linux on all architectures: the CPU affinity is set through the
   Foreign Function and Memory API on Java 22 or later, otherwise through Agrona if on the class path (now an optional
   dependency of `mmap-core`), otherwise through the `taskset` command; the system property `mmap.core.threadAffinity`
@@ -164,10 +169,11 @@ Notable changes per release. Entries are curated from the commits since the prev
   `--enable-native-access=ALL-UNNAMED`. The system property `mmap.mapping.preTouch` selects the method: `AUTO` (the
   default, through `madvise` if native access is enabled), `MADVISE` (whenever the JVM allows it, warning when
   touching instead) or `TOUCH` (always touching), see [Pre-touching](docs/jvm-options.md#pre-touching).
-- Writable files and queues on `hugetlbfs`, mapped with huge pages: region, overlap and file sizes must be multiples of
-  the huge page size, new file space is allocated through `fallocate` or by extending the file, never written
-  (`MINUS_ONE` and zero fill method `WRITE` are rejected there), and queues there don't sync (sync mode `ON` is rejected)
-  and have a meta file of one huge page; a queue's stored layout is checked when it is opened, see
+- Writable files and queues on `hugetlbfs`, mapped with huge pages: region and file sizes and a queue's payload
+  overlap size must be multiples of the huge page size, new file space is allocated through `fallocate` or by
+  extending the file, never written (`MINUS_ONE` and zero fill method `WRITE` are rejected there), and queues there
+  don't sync (sync mode `ON` is rejected) and have a meta file of one huge page; a queue's stored layout is checked
+  when it is opened, see
   [Huge pages](docs/mappings.md#huge-pages) and [Huge pages](docs/queues.md#huge-pages) of queues.
 - `ErrorLogThrottle` (`org.tools4j.mmap.core.logging`), which the logging error listener uses to suppress
   repetitions of recent errors, is public, so that own error listeners can throttle alike, with the repeat interval

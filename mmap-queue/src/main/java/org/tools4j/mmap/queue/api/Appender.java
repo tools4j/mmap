@@ -125,7 +125,8 @@ public interface Appender extends DurabilityStatus, Closeable {
      * appender, by default the
      * {@linkplain org.tools4j.mmap.queue.config.QueueLayoutConfig#safeEntryLength() safe entry length}, the payload
      * overlap size, 64 KB by default; see {@link Queue#layout()}. An entry of up to the safe entry length is appended
-     * at the next payload position, a longer one as with {@link #appending(int)}.
+     * at the next payload position, but near the end of a payload file, which entries never cross, a longer one as
+     * with {@link #appending(int)}.
      * <p>
      * Coding of the entry has to be committed when completed (or it can be aborted). This is best performed by using a
      * try-resource block:

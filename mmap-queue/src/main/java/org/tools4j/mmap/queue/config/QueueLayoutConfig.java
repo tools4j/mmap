@@ -82,13 +82,11 @@ public interface QueueLayoutConfig {
     int payloadRegionSize();
 
     /**
-     * Returns the payload overlap size, the number of bytes mapped beyond the end of every payload region, which
-     * defines the {@linkplain #safeEntryLength() safe entry length}. Payload files are physically larger than the max
-     * payload file size by the overlap size.
+     * Returns the payload overlap size, which defines the {@linkplain #safeEntryLength() safe entry length}; if
+     * positive, every payload region is mapped together with the next one.
      * <p>
      * The overlap size is a multiple of 4096 rather than of the page size, so that a queue moves between systems with
-     * different page sizes; on systems with larger pages, an overlap that is not a page multiple only maps some unused
-     * address space. It is no greater than the payload region size, and on {@code hugetlbfs} 0 or a multiple of the
+     * different page sizes. It is no greater than the payload region size, and on {@code hugetlbfs} 0 or a multiple of the
      * huge page size; opening a queue fails with a configuration that does not meet this, also if the queue exists
      * and its stored layout is used instead.
      *
@@ -101,8 +99,9 @@ public interface QueueLayoutConfig {
      * Returns the safe entry length, equal to the payload overlap size: an entry is stored as an 8-byte
      * {@linkplain org.tools4j.mmap.queue.api.EntryHeader entry header} followed by its data, starting at a payload
      * position that is a multiple of 8, where the overlap plus 8 bytes are always accessible in one piece from the
-     * region the position lies in, also across a region end or the max payload file size; so an entry of up to the safe
-     * entry length fits at every position. It is the default capacity of
+     * region the position lies in, also across a region end; so an entry of up to the safe entry length fits at every
+     * position, but near the end of a payload file: entries never cross it, and one that does not fit before it starts
+     * in the next file. It is the default capacity of
      * {@link org.tools4j.mmap.queue.api.Appender#appending()} if positive; with a payload overlap size of zero, any
      * entry may start at the next payload region.
      * <p>
