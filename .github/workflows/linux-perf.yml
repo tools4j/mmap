@@ -12,6 +12,9 @@ on:
         description: 'Fewer runs per scenario (--quick)'
         type: boolean
         default: true
+      before_ref:
+        description: 'The commit the windows topic compares with'
+        default: '760d3868'
 
 permissions:
   contents: read
@@ -28,6 +31,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          # the whole history, for the commit the windows topic compares with
+          fetch-depth: 0
       - name: Setup java
         uses: actions/setup-java@v6
         with:
@@ -40,6 +46,7 @@ jobs:
         env:
           TOPICS: ${{ inputs.topics }}
           QUICK: ${{ inputs.quick && '--quick' || '' }}
+          BEFORE_REF: ${{ inputs.before_ref }}
         # topics split into words on purpose
         run: mmap-perf/linux-perf.sh run $QUICK --out "$RUNNER_TEMP/linux-perf" $TOPICS
       - name: Publish the summary as annotations

@@ -11,13 +11,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PERF="$ROOT/mmap-perf"
 DEFAULT_TOPICS=(check hugepages sync-cost sync-latency zerofill checksums)
-ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-back jmh-matrix chronicle)
+ALL_TOPICS=("${DEFAULT_TOPICS[@]}" touch-ahead touch-back windows jmh-matrix chronicle)
 GB_KB=$((1024 * 1024))
 
 DISK_DIR="${DISK_DIR:-$ROOT/build/linux-perf-queues}"
 SHM_DIR="${SHM_DIR:-/dev/shm}"
 THP_ALWAYS_DIR="${THP_ALWAYS_DIR:-/mnt/mmap-thp-always}"
 HUGETLBFS_DIR="${HUGETLBFS_DIR:-/mnt/mmap-huge}"
+BEFORE_REF="${BEFORE_REF:-760d3868}"
 PIN_SET="${PIN+set}"
 PIN="${PIN-2-}"
 SETUP_HINT="run sudo mmap-perf/linux-perf-setup.sh setup"
@@ -62,6 +63,12 @@ Topics:
   touch-back     IteratorTouchAheadBenchmark on disk and on /dev/shm: an entry iterator reading forward and
                  backward, 10M entries of 100 bytes and 3M of 1000 bytes, touching ahead OFF, ADAPTIVE and REGION,
                  with the reading thread's page faults per 1000 entries (2 x 10 min)
+  windows        perf-baseline.sh runs of latency, throughput, senders-2, length-1000 and length-10000 (at 30k msg/s
+                 on disk) on disk without background syncing, /dev/shm and hugetlbfs, comparing the windows of
+                 regions mapped with the next one and mirror windows at file ends with those of BEFORE_REF (a
+                 region plus a 64 KB tail, on hugetlbfs a 2 MB one), with 2 GB and 8 MB payload files, the latter
+                 also with mirror mapping OFF, without overlap and with sync mapping; the variants of a location
+                 run round by round (3 runs of 64 min)
   jmh-matrix     jmh-matrix.sh run --with all, all buffer benchmarks of all implementations (about 3 h)
   chronicle      mmap and Chronicle Queue alternately at mmap-perf's defaults, mmap without background syncing,
                  RUNS times each (5 min)
@@ -81,6 +88,7 @@ Environment (defaults in brackets):
                   multithreading off, which linux-perf-setup.sh does [2-, on hybrid CPUs the performance cores
                   but the first two]
   RUNS            runs per perf-baseline.sh scenario and of chronicle [5, 2 with --quick]
+  BEFORE_REF      the commit the windows topic compares with, built in a git worktree under build [760d3868]
 
 The /mnt directories are mounted by linux-perf-setup.sh, which needs root; without them, the runs needing them are
 skipped, or point the variables to other mounts. Keep the machine otherwise idle while it runs.
@@ -103,6 +111,7 @@ runs_of() {
             touch-ahead) echo ta-adaptive ta-region ta-region-touch ta-adaptive-touch ta-off \
                 ta-adaptive-sync ta-region-sync ta-region-shm ta-region-touch-shm ta-adaptive-shm ;;
             touch-back) echo touch-back-disk touch-back-shm ;;
+            windows) echo windows-disk windows-shm windows-hugetlbfs ;;
             jmh-matrix) echo jmh-matrix ;;
             chronicle) echo chronicle ;;
             *) if baseline "$topic" > /dev/null || other "$topic" > /dev/null; then
@@ -159,6 +168,9 @@ other() {
         zerofill-shm) echo "shm|FileExtensionBenchmark on /dev/shm|3" ;;
         touch-back-disk) echo "disk|IteratorTouchAheadBenchmark on disk, forward and backward|10" ;;
         touch-back-shm) echo "shm|IteratorTouchAheadBenchmark on /dev/shm, forward and backward|10" ;;
+        windows-disk) echo "disk|windows against $BEFORE_REF's, on disk|64" ;;
+        windows-shm) echo "shm|windows against $BEFORE_REF's, on /dev/shm|64" ;;
+        windows-hugetlbfs) echo "hugetlbfs|windows against $BEFORE_REF's, on hugetlbfs|64" ;;
         long-checksum) echo "none|LongChecksumBenchmark|2" ;;
         range-checksum) echo "none|RangeChecksumBenchmark|4" ;;
         jmh-matrix) echo "none|jmh-matrix.sh run --with all|180" ;;
@@ -341,6 +353,7 @@ run_item() {
         jmh-matrix)
             FORKS="${QUICK:+1}" "$PERF/jmh-matrix.sh" run --with all -o "$dir/results" > "$dir/console.log" 2>&1 ;;
         chronicle) chronicle "$dir" "$target" ;;
+        windows-*) windows "$dir" "$target" "$location" ;;
     esac
 }
 
@@ -434,6 +447,99 @@ chronicle() {
         done
     done
     "$PERF/perf-baseline.sh" table "$dir/results" > "$dir/table.txt"
+}
+
+# the variants of the windows topic: name|build (before or after)|JAVA_OPTS|mmap-perf options
+WINDOW_FILES="-Dmmap.queue.minPayloadFileSize=8388608 -Dmmap.queue.maxPayloadFileSize=8388608"
+WINDOW_VARIANTS=(
+    "before|before||"
+    "after|after||"
+    "small-before|before|$WINDOW_FILES|"
+    "small-after|after|$WINDOW_FILES|"
+    "small-mirror-off|after|$WINDOW_FILES -Dmmap.mapping.mirrorMapping=OFF|"
+    "small-no-overlap|after|$WINDOW_FILES -Dmmap.queue.payloadOverlapSize=0|"
+    "small-sync-before|before|$WINDOW_FILES|--strategy SyncMappingStrategyWithAsyncUnmapping"
+    "small-sync-after|after|$WINDOW_FILES|--strategy SyncMappingStrategyWithAsyncUnmapping"
+)
+
+# the comparisons of the windows variants: before|after|title
+WINDOW_COMPARISONS=(
+    "before|after|$BEFORE_REF (before) and now (after), 2 GB payload files"
+    "small-before|small-after|$BEFORE_REF (before) and now (after), 8 MB payload files"
+    "small-sync-before|small-sync-after|$BEFORE_REF (before) and now (after), 8 MB payload files, sync mapping"
+    "small-mirror-off|small-after|Mirror mapping OFF (before) and AUTO (after), 8 MB payload files"
+    "small-no-overlap|small-after|No overlap (before) and overlap (after), 8 MB payload files"
+    "after|small-after|2 GB (before) and 8 MB (after) payload files, now"
+)
+
+# the jar of BEFORE_REF, built once in a git worktree
+before_jar() {
+    local tree="$ROOT/build/linux-perf-before/$BEFORE_REF"
+    local jar="$tree/mmap-perf/build/install/mmap-perf/lib/mmap-perf.jar"
+    if [[ ! -e "$jar" ]]; then
+        git rev-parse --verify -q "$BEFORE_REF^{commit}" > /dev/null ||
+            { echo "No commit $BEFORE_REF: git fetch it, or set BEFORE_REF" >&2; return 1; }
+        [[ -d "$tree" ]] || git worktree add -q --detach "$tree" "$BEFORE_REF" >&2 || return 1
+        (cd "$tree" && JAVA_OPTS="" ./gradlew -q :mmap-perf:installDist) >&2 || return 1
+    fi
+    echo "$jar"
+}
+
+# the windows variants of a location in turn, RUNS rounds, each round of a variant in its own results directory
+windows() {
+    local dir=$1 target=$2 location=$3 before after round
+    before="$(before_jar 2> "$dir/build-before.log")" ||
+        { echo "Building $BEFORE_REF failed, see $dir/build-before.log" >&2; return 1; }
+    after="$PERF/build/install/mmap-perf/lib/mmap-perf.jar"
+    local scenarios="latency throughput senders-2 length-1000 length-10000" perf_opts="$(pin_opts)"
+    if [[ "$location" == disk ]]; then
+        scenarios="latency throughput senders-2 length-1000 length-10000-30k"
+        perf_opts+=" --sync-interval 0"
+    fi
+    for ((round = 1; round <= RUNS; round++)); do
+        local variant
+        for variant in "${WINDOW_VARIANTS[@]}"; do
+            local name jar sampler status=0
+            name="$(field "$variant" 1)"
+            jar="$before"
+            if [[ "$(field "$variant" 2)" == after ]]; then jar="$after"; fi
+            mkdir -p "$dir/$name"
+            fault_sampler "$dir/$name/faults" &
+            sampler=$!
+            echo "$(date +%T) round $round: $name" >> "$dir/console.log"
+            RUNS=1 JAR="$jar" QUEUE_DIR="$target" JAVA_OPTS="$(field "$variant" 3)" \
+                PERF_OPTS="$perf_opts $(field "$variant" 4)" SELECTED="$scenarios" \
+                "$PERF/perf-baseline.sh" run "$dir/$name/round-$round" >> "$dir/console.log" 2>&1 || status=$?
+            kill "$sampler" 2>/dev/null || true
+            wait "$sampler" 2>/dev/null || true
+            [[ "$status" == 0 ]] || return "$status"
+        done
+    done
+    local variant
+    for variant in "${WINDOW_VARIANTS[@]}"; do
+        thread_fault_totals "$dir/$(field "$variant" 1)/faults" > "$dir/$(field "$variant" 1)/faults.txt"
+    done
+}
+
+# the comparisons of the windows variants of a location, and the page faults of the threads faulting most
+windows_summary() {
+    local dir=$1 comparison variant
+    for comparison in "${WINDOW_COMPARISONS[@]}"; do
+        printf '\n### %s\n\n```\n' "$(field "$comparison" 3)"
+        "$PERF/perf-baseline.sh" compare "$dir/$(field "$comparison" 1)"/round-* -- \
+            "$dir/$(field "$comparison" 2)"/round-* || true
+        echo '```'
+    done
+    printf '\n### Page faults per thread\n\nMinor and major page faults over all rounds, the 4 threads with the most'
+    printf ' minor faults per variant.\n\n```\n'
+    printf '%-18s %-16s %10s %8s\n' variant thread minflt majflt
+    for variant in "${WINDOW_VARIANTS[@]}"; do
+        local name
+        name="$(field "$variant" 1)"
+        head -4 "$dir/$name/faults.txt" 2>/dev/null | awk -v variant="$name" \
+            '{ printf "%-18s %-16s %10s %8s\n", (NR == 1 ? variant : ""), $3, $1, $2 }'
+    done
+    echo '```'
 }
 
 # prints the facts of the machine the results depend on
@@ -770,6 +876,7 @@ summary() {
                     echo '```' ;;
                 jmh-matrix) printf '\n## JMH matrix\n\nSee jmh-matrix/console.log and jmh-matrix/results.\n' ;;
                 chronicle) printf '\n## mmap and Chronicle Queue\n\n```\n'; cat "$out/$item/table.txt"; echo '```' ;;
+                windows-*) printf '\n## Windows: %s\n' "$(description_of "$item")"; windows_summary "$out/$item" ;;
             esac
         done
         vmstat_table "$out" "$items"

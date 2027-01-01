@@ -56,6 +56,8 @@ Environment (defaults in brackets):
   PERF_OPTS []                  further mmap-perf options for all scenarios, e.g. --pin 2-
   JAVA_OPTS []                  JVM options, e.g. -Dmmap.queue.pollerHeaderRegionCacheSize=4
   JAVA_HOME                     the JDK building and running mmap-perf
+  JAR []                        an mmap-perf jar built already, e.g. of another commit, run instead of building
+                                this repository's
 
 With the defaults a run takes about 8 minutes and needs about 4 GB of free disk space for the queue files of one
 run at a time (length-1000 being the largest); keep the machine otherwise idle. On macOS the run prevents idle
@@ -155,16 +157,20 @@ check_free_space() {
 run_scenarios() {
     local out="$1"
     local java="${JAVA_HOME:+$JAVA_HOME/bin/}java"
-    local jar="mmap-perf/build/install/mmap-perf/lib/mmap-perf.jar"
+    local jar="${JAR:-mmap-perf/build/install/mmap-perf/lib/mmap-perf.jar}"
     local queue_dir="${QUEUE_DIR:-$("$java" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.io.tmpdir = //p')}"
     check_free_space "$queue_dir"
 
-    echo "Building mmap-perf"
-    #JAVA_OPTS is for the perf JVMs, not for Gradle's
-    JAVA_OPTS="" ./gradlew -q :mmap-perf:installDist > "$out/build.log" 2>&1 ||
-        { echo "Build failed, see $out/build.log" >&2; exit 1; }
+    if [[ -z "${JAR:-}" ]]; then
+        echo "Building mmap-perf"
+        #JAVA_OPTS is for the perf JVMs, not for Gradle's
+        JAVA_OPTS="" ./gradlew -q :mmap-perf:installDist > "$out/build.log" 2>&1 ||
+            { echo "Build failed, see $out/build.log" >&2; exit 1; }
+    fi
+    local repo
+    repo="$(dirname "$jar")"
     {
-        echo "commit: $(git rev-parse --short HEAD) ($(git rev-parse --abbrev-ref HEAD))$(git diff --quiet HEAD || echo ', with uncommitted changes')"
+        echo "commit: $(git -C "$repo" rev-parse --short HEAD) ($(git -C "$repo" rev-parse --abbrev-ref HEAD))$(git -C "$repo" diff --quiet HEAD || echo ', with uncommitted changes')"
         echo "date:   $(date '+%Y-%m-%d %H:%M')"
         echo "java:   $("$java" -version 2>&1 | tail -1)"
         echo "os:     $(uname -sm)"
