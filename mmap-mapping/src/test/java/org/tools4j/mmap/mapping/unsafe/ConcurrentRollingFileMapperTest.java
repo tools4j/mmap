@@ -26,14 +26,21 @@ package org.tools4j.mmap.mapping.unsafe;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.core.buffer.MutableMemoryBuffer;
+import org.tools4j.mmap.core.unsafe.ContiguousMappingSupport;
+import org.tools4j.mmap.core.unsafe.ContiguousMappings;
 import org.tools4j.mmap.core.unsafe.FileMappings;
 import org.tools4j.mmap.mapping.api.AccessMode;
 import org.tools4j.mmap.mapping.api.FileInitialiser;
+import org.tools4j.mmap.mapping.config.MappingConfigurations;
+import org.tools4j.mmap.mapping.config.MirrorMappingMode;
+import org.tools4j.mmap.mapping.impl.RollingFiles;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -54,6 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
@@ -65,7 +73,6 @@ import static org.tools4j.mmap.mapping.unsafe.MappingMode.MAP_OR_CREATE;
  * regions of evicted files), owner and sibling per-thread file mapper semantics, and concurrent mapping via owner and sibling.
  */
 class ConcurrentRollingFileMapperTest {
-
     private static final long MAX_WAIT_MILLIS = 10_000;
     /** Maps per thread of the concurrent test */
     private static final int ITERATIONS = 5_000;
@@ -73,6 +80,10 @@ class ConcurrentRollingFileMapperTest {
     private static final int REGIONS_PER_FILE = 2;
     private static final long MAX_FILE_SIZE = (long) REGIONS_PER_FILE * REGION_SIZE;
     private static final FileInitialiser FILE_INITIALISER = FileInitialiser.LAZY;
+    private static final com.sun.management.ThreadMXBean THREAD_MX_BEAN =
+            (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+    private static final int ALLOCATION_WARMUP_MAPPINGS = 20_000;
+    private static final int ALLOCATION_MEASURED_MAPPINGS = 10_000;
 
     @TempDir
     Path tempDir;
@@ -85,7 +96,7 @@ class ConcurrentRollingFileMapperTest {
                                                                   final int filesToCreateAhead,
                                                                   final int maxOpenFiles) {
         return (ConcurrentRollingFileMapper.PerThreadFileMapper) ConcurrentRollingFileMapper.forReadWrite(baseFile,
-                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, filesToCreateAhead, maxOpenFiles,
+                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, false, filesToCreateAhead, maxOpenFiles,
                 FILE_INITIALISER);
     }
 
@@ -115,6 +126,129 @@ class ConcurrentRollingFileMapperTest {
             return TestBuffers.wrap(address, REGION_SIZE).getLong(slot * Long.BYTES);
         } finally {
             mapper.unmap(regionPosition(region), address, REGION_SIZE);
+        }
+    }
+
+    /**
+     * With mirror mapping, the window of the last region of a file continues with the next file, also mapped by a
+     * sibling, each per-thread file mapper holding both files while mapping; syncing across the file end syncs both.
+     */
+    @Test
+    void mirrorWindowContinuesInNextFile() {
+        assumeTrue(ContiguousMappings.support(false) == ContiguousMappingSupport.SUPPORTED, "mirror mapping");
+        final File baseFile = baseFile("mirror.map");
+        final int windowSize = 2 * REGION_SIZE;
+        final int fileEnd = REGION_SIZE - Integer.BYTES;
+        try (final FileMapper owner = ConcurrentRollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE, false,
+                0, MAX_FILE_SIZE, REGION_SIZE, true, 0, 4, FILE_INITIALISER);
+             final FileMapper reader = ConcurrentRollingFileMapper.forReadOnly(baseFile, MAX_FILE_SIZE, REGION_SIZE,
+                     true, 4, FILE_INITIALISER)) {
+            final FileMapper sibling = FileMappers.forThread(owner);
+            assertTrue(sibling.continuousAcrossFiles(), "sibling");
+            for (int fileIndex = 0; fileIndex < 3; fileIndex++) {
+                final FileMapper mapper = fileIndex % 2 == 0 ? owner : sibling;
+                final long lastRegion = filePosition(fileIndex) + regionPosition(REGIONS_PER_FILE - 1);
+                assertEquals(NULL_ADDRESS, reader.map(lastRegion, windowSize, MAP_IF_EXISTS), "file " + fileIndex);
+                final long address = mapper.map(lastRegion, windowSize, MAP_OR_CREATE);
+                assertNotEquals(NULL_ADDRESS, address, "file " + fileIndex);
+                TestBuffers.wrap(address, windowSize).putLong(fileEnd, valueFor(fileIndex));
+                final long syncs = mapper.syncCount();
+                mapper.sync(lastRegion, address, fileEnd, Long.BYTES);
+                assertEquals(syncs + 2, mapper.syncCount(), "both files synced, file " + fileIndex);
+                mapper.unmap(lastRegion, address, windowSize);
+            }
+            for (int fileIndex = 2; fileIndex >= 0; fileIndex--) {
+                final long lastRegion = filePosition(fileIndex) + regionPosition(REGIONS_PER_FILE - 1);
+                final long read = reader.map(lastRegion, windowSize, MAP_IF_EXISTS);
+                assertNotEquals(NULL_ADDRESS, read, "file " + fileIndex);
+                assertEquals(valueFor(fileIndex), TestBuffers.wrap(read, windowSize).getLong(fileEnd),
+                        "across the end of file " + fileIndex);
+                reader.unmap(lastRegion, read, windowSize);
+            }
+        }
+    }
+
+    /**
+     * A writer not mirror mapping creates the next file up to a region when mapping the last region of a file, so
+     * that a reader mirror mapping finds the window before the writer rolls to the next file.
+     */
+    @ParameterizedTest(name = "expandFile={0}, maxOpenFiles={1}")
+    @CsvSource({"false, 2", "true, 2", "false, 4", "true, 4"})
+    void lastRegionMappedWithoutMirrorMappingCreatesNextFileForMirroringReaders(final boolean expandFile, final int maxOpenFiles) {
+        assumeTrue(ContiguousMappings.support(false) == ContiguousMappingSupport.SUPPORTED, "mirror mapping");
+        final File baseFile = baseFile("next.map");
+        final int windowSize = 2 * REGION_SIZE;
+        final long lastRegion = MAX_FILE_SIZE - REGION_SIZE;
+        final int lastLong = REGION_SIZE - Long.BYTES;
+        final long value = 0x0102030405060708L;
+        final FileMapper writer;
+        System.setProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY, MirrorMappingMode.OFF.name());
+        try {
+            writer = ConcurrentRollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE, expandFile, 0,
+                    MAX_FILE_SIZE, REGION_SIZE, true, 0, maxOpenFiles, FILE_INITIALISER);
+        } finally {
+            System.clearProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY);
+        }
+        try (writer;
+             final FileMapper reader = ConcurrentRollingFileMapper.forReadOnly(baseFile, MAX_FILE_SIZE, REGION_SIZE, true, 4,
+                     FILE_INITIALISER)) {
+            assertFalse(writer.continuousAcrossFiles(), "writer");
+            assertTrue(reader.continuousAcrossFiles(), "reader");
+            writer.unmap(0, writer.map(0, REGION_SIZE, MAP_OR_CREATE), REGION_SIZE);
+            final File nextFile = RollingFiles.fileForIndex(baseFile, 1);
+            assertFalse(nextFile.exists(), "next file before mapping the last region");
+            assertEquals(NULL_ADDRESS, reader.map(lastRegion, windowSize, MAP_IF_EXISTS), "before");
+
+            final long address = writer.map(lastRegion, REGION_SIZE, MAP_OR_CREATE);
+            assertNotEquals(NULL_ADDRESS, address);
+            TestBuffers.wrap(address, REGION_SIZE).putLong(lastLong, value);
+            writer.unmap(lastRegion, address, REGION_SIZE);
+            assertTrue(nextFile.length() >= REGION_SIZE, "next file length " + nextFile.length());
+
+            final long window = reader.map(lastRegion, windowSize, MAP_IF_EXISTS);
+            assertNotEquals(NULL_ADDRESS, window, "window of the last region");
+            assertEquals(value, TestBuffers.wrap(window, windowSize).getLong(lastLong));
+            reader.unmap(lastRegion, window, windowSize);
+        }
+    }
+
+    /** Mapping and unmapping the mirror window of a file and the next one, both open, allocates nothing */
+    @Test
+    void mirrorWindowMappingAllocatesNoGarbage() {
+        assumeTrue(ContiguousMappings.support(false) == ContiguousMappingSupport.SUPPORTED, "mirror mapping");
+        final int windowSize = 2 * REGION_SIZE;
+        final long lastRegion = regionPosition(REGIONS_PER_FILE - 1);
+        try (final FileMapper mapper = ConcurrentRollingFileMapper.forReadWrite(baseFile("allocation.map"),
+                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, true, 0, 4, FILE_INITIALISER)) {
+            mapAndUnmap(mapper, lastRegion, windowSize, ALLOCATION_WARMUP_MAPPINGS);
+            final long before = THREAD_MX_BEAN.getCurrentThreadAllocatedBytes();
+            mapAndUnmap(mapper, lastRegion, windowSize, ALLOCATION_MEASURED_MAPPINGS);
+            final long allocated = THREAD_MX_BEAN.getCurrentThreadAllocatedBytes() - before;
+            //NOTE: tolerates sporadic bytes, e.g. when the JIT deoptimizes, not an allocation per mapping
+            assertTrue(allocated < ALLOCATION_MEASURED_MAPPINGS,
+                    "allocated " + allocated + " bytes mapping " + ALLOCATION_MEASURED_MAPPINGS + " windows");
+        }
+    }
+
+    private static void mapAndUnmap(final FileMapper mapper, final long position, final int length, final int times) {
+        for (int i = 0; i < times; i++) {
+            final long address = mapper.map(position, length, MAP_OR_CREATE);
+            assertNotEquals(NULL_ADDRESS, address);
+            mapper.unmap(position, address, length);
+        }
+    }
+
+    /** A mirror mapping per-thread file mapper beyond those the max open files allow fails, saying how to resolve it */
+    @Test
+    void mirrorMappingRejectsSiblingBeyondMaxOpenFiles() {
+        assumeTrue(ContiguousMappings.support(false) == ContiguousMappingSupport.SUPPORTED, "mirror mapping");
+        try (final FileMapper owner = ConcurrentRollingFileMapper.forReadWrite(baseFile("siblings.map"),
+                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, true, 0, 4, FILE_INITIALISER)) {
+            assertTrue(FileMappers.forThread(owner).continuousAcrossFiles(), "sibling within max open files");
+            final IllegalStateException e = assertThrows(IllegalStateException.class,
+                    () -> FileMappers.forThread(owner));
+            assertTrue(e.getMessage().contains("needs at least 6 open files"), e.getMessage());
+            assertTrue(e.getMessage().contains("maxOpenFiles is 4"), e.getMessage());
         }
     }
 
@@ -156,7 +290,7 @@ class ConcurrentRollingFileMapperTest {
             writeRegion(writer, 0, 0);
         }
         try (final FileMapper reader = ConcurrentRollingFileMapper.forReadOnly(baseFile("ro.map"), MAX_FILE_SIZE,
-                REGION_SIZE, 2, FILE_INITIALISER)) {
+                REGION_SIZE, false, 2, FILE_INITIALISER)) {
             assertEquals(AccessMode.READ_ONLY, reader.accessMode());
             assertEquals(valueFor(0), readRegion(reader, 0, 0));
             assertEquals(NULL_ADDRESS, reader.map(filePosition(1), REGION_SIZE, MAP_OR_CREATE));
@@ -398,7 +532,7 @@ class ConcurrentRollingFileMapperTest {
     void expandableFilesGrowOnDemand() {
         final File baseFile = baseFile("grow.map");
         try (final FileMapper mapper = ConcurrentRollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE,
-                true, 0, MAX_FILE_SIZE, REGION_SIZE, 0, 2, FILE_INITIALISER)) {
+                true, 0, MAX_FILE_SIZE, REGION_SIZE, false, 0, 2, FILE_INITIALISER)) {
             writeRegion(mapper, 0, 0);
             assertEquals(REGION_SIZE, baseFile("grow_0.map").length());
             writeRegion(mapper, REGIONS_PER_FILE + 1, 0);
@@ -419,7 +553,7 @@ class ConcurrentRollingFileMapperTest {
     void invalidConfigurationIsRejected() {
         final File baseFile = baseFile("invalid.map");
         assertThrows(IllegalArgumentException.class, () -> ConcurrentRollingFileMapper.forReadWrite(baseFile,
-                AccessMode.READ_WRITE, false, 0, REGION_SIZE + REGION_SIZE / 2, REGION_SIZE, 0, 2,
+                AccessMode.READ_WRITE, false, 0, REGION_SIZE + REGION_SIZE / 2, REGION_SIZE, false, 0, 2,
                 FILE_INITIALISER));
         assertThrows(IllegalArgumentException.class, () -> readWrite(baseFile, 2, 2),
                 "filesToCreateAhead must be smaller than maxOpenFiles");

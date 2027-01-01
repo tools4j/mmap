@@ -84,6 +84,17 @@ public interface FileMapper extends Closeable {
     long mappingLimit();
 
     /**
+     * Returns whether a mapping of the last region of a file may continue with the next file, a rolling mapper
+     * mirror mapping the region together with the first region of the next file, see
+     * {@link org.tools4j.mmap.mapping.config.MirrorMappingMode}.
+     *
+     * @return true if mappings continue across files, false if a mapping lies within one file
+     */
+    default boolean continuousAcrossFiles() {
+        return false;
+    }
+
+    /**
      * Unmaps previously mapped address of the region starting at absolute position with length.
      *
      * @param position absolute position

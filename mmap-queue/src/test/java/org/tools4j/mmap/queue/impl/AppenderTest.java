@@ -28,6 +28,7 @@ import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -37,10 +38,14 @@ import org.tools4j.mmap.core.base.NanoClock;
 import org.tools4j.mmap.core.buffer.MemoryBuffer;
 import org.tools4j.mmap.core.buffer.MemoryBufferFlyweight;
 import org.tools4j.mmap.core.buffer.MemoryBuffers;
+import org.tools4j.mmap.core.unsafe.ContiguousMappingSupport;
+import org.tools4j.mmap.core.unsafe.ContiguousMappings;
 import org.tools4j.mmap.mapping.api.DynamicMapping;
 import org.tools4j.mmap.mapping.api.DynamicMutableMapping;
 import org.tools4j.mmap.mapping.api.Mappings;
 import org.tools4j.mmap.mapping.api.OpenMode;
+import org.tools4j.mmap.mapping.config.MappingConfigurations;
+import org.tools4j.mmap.mapping.config.MirrorMappingMode;
 import org.tools4j.mmap.queue.api.Appender;
 import org.tools4j.mmap.queue.api.AppendingContext;
 import org.tools4j.mmap.queue.api.Entry;
@@ -74,6 +79,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -82,6 +88,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -508,9 +515,71 @@ class AppenderTest {
         return IntStream.of(4096, 4 * REGION_SIZE);
     }
 
-    @ParameterizedTest(name = "payloadOverlapSize={0}")
-    @MethodSource("payloadOverlapSizes")
-    void entriesOfSafeLengthCrossRegionAndRolledFileEnds(final int payloadOverlapSize) {
+    static Stream<Arguments> payloadOverlapSizesAndMirrorMapping() {
+        return payloadOverlapSizes().boxed().flatMap(size -> Stream.of(Arguments.of(size, true),
+                Arguments.of(size, false)));
+    }
+
+    /**
+     * Entries of the safe length cross region ends, and with mirror mapping also file ends; without, an entry that
+     * would cross a file end starts in the next file.
+     */
+    @ParameterizedTest(name = "payloadOverlapSize={0}, mirrorMapping={1}")
+    @MethodSource("payloadOverlapSizesAndMirrorMapping")
+    void entriesOfSafeLengthCrossRegionAndRolledFileEnds(final int payloadOverlapSize, final boolean mirrorMapping) {
+        if (mirrorMapping) {
+            assumeTrue(ContiguousMappings.support(false) == ContiguousMappingSupport.SUPPORTED, "mirror mapping");
+        } else {
+            System.setProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY, MirrorMappingMode.OFF.name());
+        }
+        try {
+            assertEntriesOfSafeLengthCrossRegionAndRolledFileEnds(payloadOverlapSize, mirrorMapping);
+        } finally {
+            System.clearProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY);
+        }
+    }
+
+    /**
+     * Entries in the last payload region of a file appended without mirror mapping can be read by a mirror mapping
+     * reader before the appender rolls to the next file, as the appender creates the next file entering the region.
+     */
+    @Test
+    void entriesInLastPayloadRegionAppendedWithoutMirrorMappingAreReadWithMirrorMapping() {
+        assumeTrue(ContiguousMappings.support(false) == ContiguousMappingSupport.SUPPORTED, "mirror mapping");
+        final File dir = tempDir.resolve("queue").toFile();
+        final QueueConfig config = smallConfig(true);
+        final int entryLength = 1000;
+        final int entryBytes = EntryHeader.HEADER_LENGTH + entryLength;
+        //all in the first payload file, the last ones in its last region
+        final int entries = (int) (config.maxPayloadFileSize() / entryBytes) - 1;
+        final AppenderConfig appenderConfig = AppenderConfig.configure()
+                .mappingStrategy(MappingStrategy.SyncMappingStrategy)
+                .payloadFilesToCreateAhead(0);
+        final List<String> expected = new ArrayList<>();
+        System.setProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY, MirrorMappingMode.OFF.name());
+        try (final Queue writerQueue = Queue.open(dir, OpenMode.CREATE, config);
+             final Appender appender = writerQueue.createAppender(appenderConfig)) {
+            try {
+                expected.add(append(appender, filler(entryLength, 0)));
+            } finally {
+                System.clearProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY);
+            }
+            for (int i = 1; i < entries; i++) {
+                expected.add(append(appender, filler(entryLength, i)));
+            }
+            try (final Queue readerQueue = Queue.open(dir, OpenMode.READ_ONLY, config)) {
+                assertEquals(expected, pollAll(readerQueue.createPoller()));
+            }
+        }
+        final List<Long> positions = payloadPositions(dir, config, entries);
+        final long lastPosition = positions.get(entries - 1);
+        final long lastRegion = config.maxPayloadFileSize() - config.payloadRegionSize();
+        assertTrue(lastPosition >= lastRegion && lastPosition + entryBytes <= config.maxPayloadFileSize(),
+                "last entry at " + lastPosition + " in the last region of the first file");
+    }
+
+    private void assertEntriesOfSafeLengthCrossRegionAndRolledFileEnds(final int payloadOverlapSize,
+                                                                      final boolean mirrorMapping) {
         final File dir = tempDir.resolve("queue").toFile();
         final int regionSize = 4 * REGION_SIZE;
         final long maxFileSize = 2L * regionSize;
@@ -550,13 +619,13 @@ class AppenderTest {
             final File payloadFile = new File(dir, "queue_data_0_" + fileIndex + ".mmq");
             assertEquals(maxFileSize, payloadFile.length(), payloadFile.getName());
         }
-        //entries cross region ends, and are skipped to the next file only if they would cross a file end
         final int entryBytes = EntryHeader.HEADER_LENGTH + safeEntryLength;
         final List<Long> positions = payloadPositions(dir, config, entries);
         for (int index = 1; index < entries; index++) {
             final long next = Headers.nextPayloadPosition(positions.get(index - 1), entryBytes);
             final long nextFile = (next / maxFileSize + 1) * maxFileSize;
-            assertEquals(next + entryBytes > nextFile ? nextFile : next, positions.get(index), "index " + index);
+            final boolean skipped = !mirrorMapping && next + entryBytes > nextFile;
+            assertEquals(skipped ? nextFile : next, positions.get(index), "index " + index);
         }
     }
 

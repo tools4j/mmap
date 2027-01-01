@@ -50,7 +50,7 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
  * multiple threads.
  */
 @Unsafe
-public class FixedSizeFileMapper implements FileMapper, Describable {
+public class FixedSizeFileMapper implements SingleFileMapper, Describable {
     private final File file;
     private final long fileSize;
     private final AccessMode accessMode;
@@ -137,12 +137,18 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
 
     @Override
     public long map(final long position, final long length, final MappingMode mode) {
+        final FileChannel channel = channel(position, length, mode);
+        return channel == null ? NULL_ADDRESS : FileMappings.map(channel, accessMode.mapMode(), position, length);
+    }
+
+    @Override
+    public FileChannel channel(final long position, final long length, final MappingMode mode) {
         assert position >= 0;
         assert length >= 0;
         final boolean ifExists = mode == MappingMode.MAP_IF_EXISTS && accessMode != AccessMode.READ_ONLY;
         if (position + length > fileSize) {
             if (ifExists) {
-                return NULL_ADDRESS;
+                return null;
             }
             throw new IllegalArgumentException("Attempt to map [" + position + ", " + (position + length - 1) + "] " +
                     "exceeds fixed file size " + fileSize + " for file " + file);
@@ -151,12 +157,12 @@ public class FixedSizeFileMapper implements FileMapper, Describable {
         final FileChannel channel = accessMode == AccessMode.READ_ONLY || ifExists ? fileHandle.channelIfExists() :
                 fileHandle.channelOrCreate();
         if (ifExists && (channel == null || !fileCovers(channel, position + length))) {
-            return NULL_ADDRESS;
+            return null;
         }
         if (channel == null) {
             throw new IllegalStateException("Failed to open file channel for file " + file);
         }
-        return FileMappings.map(channel, accessMode.mapMode(), position, length);
+        return channel;
     }
 
     /** Returns whether the file is at least the given length, as a creator that crashed may have left it shorter */

@@ -56,7 +56,7 @@ import static org.tools4j.mmap.mapping.impl.MappingValidations.validateRegionSiz
  * multiple threads.
  */
 @Unsafe
-public class ExpandableSizeFileMapper implements FileMapper, Describable {
+public class ExpandableSizeFileMapper implements SingleFileMapper, Describable {
     private final File file;
     private final long minFileSize;
     private final long maxFileSize;
@@ -144,29 +144,36 @@ public class ExpandableSizeFileMapper implements FileMapper, Describable {
 
     @Override
     public long map(final long position, final long length, final MappingMode mode) {
+        final FileChannel channel = channel(position, length, mode);
+        return channel == null ? NULL_ADDRESS : FileMappings.map(channel, AccessMode.READ_WRITE.mapMode(), position,
+                length);
+    }
+
+    @Override
+    public FileChannel channel(final long position, final long length, final MappingMode mode) {
         assert position >= 0;
         assert length >= 0;
         //NOTE: relying on fileHandle's closed check
         final boolean ifExists = mode == MappingMode.MAP_IF_EXISTS;
         if (position + length > mappingLimit()) {
             if (ifExists) {
-                return NULL_ADDRESS;
+                return null;
             }
             throw new IllegalArgumentException("Attempt to map [" + position + ", " + (position + length - 1) + "] " +
                     "exceeds max file size " + maxFileSize + " for file " + file);
         }
         final FileChannel channel = ifExists ? fileHandle.channelIfExists() : fileHandle.channelOrCreate();
         if (channel == null || !channel.isOpen()) {
-            return NULL_ADDRESS;
+            return null;
         }
         if (ifExists) {
             if (!fileCovers(channel, position + length)) {
-                return NULL_ADDRESS;
+                return null;
             }
         } else {
             ensureFileLength(position + length);
         }
-        return FileMappings.map(channel, AccessMode.READ_WRITE.mapMode(), position, length);
+        return channel;
     }
 
     /**

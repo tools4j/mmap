@@ -45,8 +45,8 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * {@link ContiguousMappings} on Java 22 or later only. A placeholder of the whole length is reserved with
  * {@code VirtualAlloc2} and split into one placeholder per segment, each then replaced by a view of a section mapped
  * with {@code MapViewOfFile3}: of the segment's file, or of the paging file for anonymous memory. Sections are closed
- * once mapped, the views keep them. Mapping captures the last error in a confined arena, which it allocates; unmapping
- * allocates nothing if successful.
+ * once mapped, the views keep them. Mapping and unmapping allocate nothing if successful: the downcalls without capture
+ * of the last error are tried first, only a failing one is repeated with capture, in a confined arena.
  */
 @Unsafe
 final class FfmWindowsContiguousMapper implements ContiguousMapper {
@@ -68,9 +68,13 @@ final class FfmWindowsContiguousMapper implements ContiguousMapper {
             CALL_STATE_LAYOUT.varHandle(PathElement.groupElement(LAST_ERROR));
 
     private final MethodHandle createFileMapping;
+    private final MethodHandle createFileMappingCapturingError;
     private final MethodHandle virtualAlloc2;
+    private final MethodHandle virtualAlloc2CapturingError;
     private final MethodHandle virtualFree;
+    private final MethodHandle virtualFreeCapturingError;
     private final MethodHandle mapViewOfFile3;
+    private final MethodHandle mapViewOfFile3CapturingError;
     private final MethodHandle unmapViewOfFile;
     private final MethodHandle closeHandle;
 
@@ -87,22 +91,34 @@ final class FfmWindowsContiguousMapper implements ContiguousMapper {
                 .or(SymbolLookup.libraryLookup("kernel32.dll", Arena.global()));
         //HANDLE CreateFileMappingW(HANDLE hFile, LPSECURITY_ATTRIBUTES attributes, DWORD protect,
         //DWORD maximumSizeHigh, DWORD maximumSizeLow, LPCWSTR name), pointers and handles passed as longs
-        this.createFileMapping = linker.downcallHandle(find(lookup, "CreateFileMappingW"),
-                FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG),
-                lastError);
+        final MemorySegment createFileMappingFunction = find(lookup, "CreateFileMappingW");
+        final FunctionDescriptor createFileMappingDescriptor = FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG,
+                JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG);
+        this.createFileMapping = linker.downcallHandle(createFileMappingFunction, createFileMappingDescriptor);
+        this.createFileMappingCapturingError = linker.downcallHandle(createFileMappingFunction,
+                createFileMappingDescriptor, lastError);
         //PVOID VirtualAlloc2(HANDLE process, PVOID baseAddress, SIZE_T size, ULONG allocationType,
         //ULONG pageProtection, MEM_EXTENDED_PARAMETER *extendedParameters, ULONG parameterCount)
-        this.virtualAlloc2 = linker.downcallHandle(find(lookup, "VirtualAlloc2"),
-                FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_LONG,
-                        JAVA_INT), lastError);
+        final MemorySegment virtualAlloc2Function = find(lookup, "VirtualAlloc2");
+        final FunctionDescriptor virtualAlloc2Descriptor = FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG,
+                JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_LONG, JAVA_INT);
+        this.virtualAlloc2 = linker.downcallHandle(virtualAlloc2Function, virtualAlloc2Descriptor);
+        this.virtualAlloc2CapturingError = linker.downcallHandle(virtualAlloc2Function, virtualAlloc2Descriptor,
+                lastError);
         //BOOL VirtualFree(LPVOID address, SIZE_T size, DWORD freeType)
-        this.virtualFree = linker.downcallHandle(find(lookup, "VirtualFree"),
-                FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_INT), lastError);
+        final MemorySegment virtualFreeFunction = find(lookup, "VirtualFree");
+        final FunctionDescriptor virtualFreeDescriptor = FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_LONG,
+                JAVA_INT);
+        this.virtualFree = linker.downcallHandle(virtualFreeFunction, virtualFreeDescriptor);
+        this.virtualFreeCapturingError = linker.downcallHandle(virtualFreeFunction, virtualFreeDescriptor, lastError);
         //PVOID MapViewOfFile3(HANDLE fileMapping, HANDLE process, PVOID baseAddress, ULONG64 offset, SIZE_T viewSize,
         //ULONG allocationType, ULONG pageProtection, MEM_EXTENDED_PARAMETER *extendedParameters, ULONG parameterCount)
-        this.mapViewOfFile3 = linker.downcallHandle(find(lookup, "MapViewOfFile3"),
-                FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_INT,
-                        JAVA_INT, JAVA_LONG, JAVA_INT), lastError);
+        final MemorySegment mapViewOfFile3Function = find(lookup, "MapViewOfFile3");
+        final FunctionDescriptor mapViewOfFile3Descriptor = FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG,
+                JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_LONG, JAVA_INT);
+        this.mapViewOfFile3 = linker.downcallHandle(mapViewOfFile3Function, mapViewOfFile3Descriptor);
+        this.mapViewOfFile3CapturingError = linker.downcallHandle(mapViewOfFile3Function, mapViewOfFile3Descriptor,
+                lastError);
         //BOOL UnmapViewOfFile(LPCVOID baseAddress)
         this.unmapViewOfFile = linker.downcallHandle(find(lookup, "UnmapViewOfFile"),
                 FunctionDescriptor.of(JAVA_INT, JAVA_LONG));
@@ -125,50 +141,42 @@ final class FfmWindowsContiguousMapper implements ContiguousMapper {
     public long map(final FileChannel[] channels, final long[] positions, final int count, final long segmentLength,
                     final boolean writable, final long alignment) throws IOException {
         final int protection = writable ? PAGE_READWRITE : PAGE_READONLY;
-        try (final Arena arena = Arena.ofConfined()) {
-            final MemorySegment callState = arena.allocate(CALL_STATE_LAYOUT);
-            final long address = reservePlaceholders(callState, segmentLength, count);
-            int views = 0;
-            try {
-                for (; views < count; views++) {
-                    final long fileHandle = FileChannelInternals.nativeHandle(channels[views]);
-                    final long section = createFileMapping(callState, fileHandle, protection, 0);
-                    try {
-                        mapView(callState, section, address + views * segmentLength, positions[views],
-                                segmentLength, protection);
-                    } finally {
-                        closeHandle(section);
-                    }
+        final long address = reservePlaceholders(segmentLength, count);
+        int views = 0;
+        try {
+            for (; views < count; views++) {
+                final long fileHandle = FileChannelInternals.nativeHandle(channels[views]);
+                final long section = createFileMapping(fileHandle, protection, 0);
+                try {
+                    mapView(section, address + views * segmentLength, positions[views], segmentLength, protection);
+                } finally {
+                    closeHandle(section);
                 }
-            } catch (final IOException | RuntimeException | Error e) {
-                releaseOnFailure(callState, address, segmentLength, count, views, e);
-                throw e;
             }
-            return address;
+        } catch (final IOException | RuntimeException | Error e) {
+            releaseOnFailure(address, segmentLength, count, views, e);
+            throw e;
         }
+        return address;
     }
 
     @Override
     public long mapAnonymous(final long segmentLength, final int count, final long alignment) throws IOException {
-        try (final Arena arena = Arena.ofConfined()) {
-            final MemorySegment callState = arena.allocate(CALL_STATE_LAYOUT);
-            final long section = createFileMapping(callState, INVALID_HANDLE_VALUE, PAGE_READWRITE, segmentLength);
+        final long section = createFileMapping(INVALID_HANDLE_VALUE, PAGE_READWRITE, segmentLength);
+        try {
+            final long address = reservePlaceholders(segmentLength, count);
+            int views = 0;
             try {
-                final long address = reservePlaceholders(callState, segmentLength, count);
-                int views = 0;
-                try {
-                    for (; views < count; views++) {
-                        mapView(callState, section, address + views * segmentLength, 0, segmentLength,
-                                PAGE_READWRITE);
-                    }
-                } catch (final IOException | RuntimeException | Error e) {
-                    releaseOnFailure(callState, address, segmentLength, count, views, e);
-                    throw e;
+                for (; views < count; views++) {
+                    mapView(section, address + views * segmentLength, 0, segmentLength, PAGE_READWRITE);
                 }
-                return address;
-            } finally {
-                closeHandle(section);
+            } catch (final IOException | RuntimeException | Error e) {
+                releaseOnFailure(address, segmentLength, count, views, e);
+                throw e;
             }
+            return address;
+        } finally {
+            closeHandle(section);
         }
     }
 
@@ -187,41 +195,36 @@ final class FfmWindowsContiguousMapper implements ContiguousMapper {
     }
 
     /** Reserves a placeholder of the whole length, split into one per segment */
-    private long reservePlaceholders(final MemorySegment callState, final long segmentLength, final int count)
-            throws IOException {
-        final long length = count * segmentLength;
-        final long address = virtualAlloc2(callState, length, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER);
-        if (address == NULL) {
-            throw failure("VirtualAlloc2 reserving " + length + " bytes", callState);
-        }
+    private long reservePlaceholders(final long segmentLength, final int count) throws IOException {
+        final long address = virtualAlloc2(count * segmentLength, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER);
         int splits = 0;
         try {
             for (; splits < count - 1; splits++) {
-                if (!virtualFree(callState, address + splits * segmentLength, segmentLength,
-                        MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER)) {
-                    throw failure("VirtualFree splitting a placeholder", callState);
-                }
+                virtualFree(address + splits * segmentLength, segmentLength, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER,
+                        "splitting a placeholder");
             }
         } catch (final IOException | RuntimeException | Error e) {
             //placeholders split off so far, and the remainder
             for (int i = 0; i <= splits; i++) {
-                releasePlaceholder(callState, address + i * segmentLength, e);
+                releasePlaceholder(address + i * segmentLength, e);
             }
             throw e;
         }
         return address;
     }
 
-    private void mapView(final MemorySegment callState, final long section, final long address, final long position,
-                         final long length, final int protection) throws IOException {
-        if (mapViewOfFile3(callState, section, address, position, length, protection) != address) {
-            throw failure("MapViewOfFile3 of " + length + " bytes at file position " + position, callState);
+    private void mapView(final long section, final long address, final long position, final long length,
+                         final int protection) throws IOException {
+        final long mapped = mapViewOfFile3(section, address, position, length, protection);
+        if (mapped != address) {
+            throw new IOException("MapViewOfFile3 of " + length + " bytes at file position " + position +
+                    " mapped address " + mapped + " instead of " + address);
         }
     }
 
     /** Unmaps the views mapped so far and releases the placeholders still unmapped */
-    private void releaseOnFailure(final MemorySegment callState, final long address, final long segmentLength,
-                                  final int count, final int views, final Throwable failure) {
+    private void releaseOnFailure(final long address, final long segmentLength, final int count, final int views,
+                                  final Throwable failure) {
         for (int i = 0; i < count; i++) {
             final long segment = address + i * segmentLength;
             if (i < views) {
@@ -230,55 +233,111 @@ final class FfmWindowsContiguousMapper implements ContiguousMapper {
                             " failed"));
                 }
             } else {
-                releasePlaceholder(callState, segment, failure);
+                releasePlaceholder(segment, failure);
             }
         }
     }
 
-    private void releasePlaceholder(final MemorySegment callState, final long address, final Throwable failure) {
-        if (!virtualFree(callState, address, 0, MEM_RELEASE)) {
-            failure.addSuppressed(failure("VirtualFree releasing a placeholder", callState));
+    private void releasePlaceholder(final long address, final Throwable failure) {
+        try {
+            virtualFree(address, 0, MEM_RELEASE, "releasing a placeholder");
+        } catch (final IOException | RuntimeException | Error e) {
+            failure.addSuppressed(e);
         }
     }
 
-    private long createFileMapping(final MemorySegment callState, final long fileHandle, final int protection,
-                                   final long maximumSize) throws IOException {
-        final long section;
+    /*
+     * The calls below return their result if successful; a failing call is repeated with capture of the last error,
+     * a second failure thrown, so that success allocates nothing.
+     */
+
+    private long createFileMapping(final long fileHandle, final int protection, final long maximumSize)
+            throws IOException {
+        final int sizeHigh = (int) (maximumSize >>> 32);
+        final int sizeLow = (int) maximumSize;
         try {
-            section = (long) createFileMapping.invokeExact(callState, fileHandle, NULL, protection,
-                    (int) (maximumSize >>> 32), (int) maximumSize, NULL);
+            final long section = (long) createFileMapping.invokeExact(fileHandle, NULL, protection, sizeHigh, sizeLow,
+                    NULL);
+            if (section != NULL) {
+                return section;
+            }
+            try (final Arena arena = Arena.ofConfined()) {
+                final MemorySegment callState = arena.allocate(CALL_STATE_LAYOUT);
+                final long retried = (long) createFileMappingCapturingError.invokeExact(callState, fileHandle, NULL,
+                        protection, sizeHigh, sizeLow, NULL);
+                if (retried != NULL) {
+                    return retried;
+                }
+                throw failure("CreateFileMappingW", callState);
+            }
+        } catch (final IOException e) {
+            throw e;
         } catch (final Throwable t) {
             throw nativeCallFailed("CreateFileMappingW", t);
         }
-        if (section == NULL) {
-            throw failure("CreateFileMappingW", callState);
-        }
-        return section;
     }
 
-    private long virtualAlloc2(final MemorySegment callState, final long size, final int allocationType) {
+    private long virtualAlloc2(final long size, final int allocationType) throws IOException {
         try {
-            return (long) virtualAlloc2.invokeExact(callState, NULL, NULL, size, allocationType, PAGE_NOACCESS,
+            final long address = (long) virtualAlloc2.invokeExact(NULL, NULL, size, allocationType, PAGE_NOACCESS,
                     NULL, 0);
+            if (address != NULL) {
+                return address;
+            }
+            try (final Arena arena = Arena.ofConfined()) {
+                final MemorySegment callState = arena.allocate(CALL_STATE_LAYOUT);
+                final long retried = (long) virtualAlloc2CapturingError.invokeExact(callState, NULL, NULL, size,
+                        allocationType, PAGE_NOACCESS, NULL, 0);
+                if (retried != NULL) {
+                    return retried;
+                }
+                throw failure("VirtualAlloc2 reserving " + size + " bytes", callState);
+            }
+        } catch (final IOException e) {
+            throw e;
         } catch (final Throwable t) {
             throw nativeCallFailed("VirtualAlloc2", t);
         }
     }
 
-    private boolean virtualFree(final MemorySegment callState, final long address, final long size,
-                                final int freeType) {
+    private void virtualFree(final long address, final long size, final int freeType, final String purpose)
+            throws IOException {
         try {
-            return (int) virtualFree.invokeExact(callState, address, size, freeType) != 0;
+            if ((int) virtualFree.invokeExact(address, size, freeType) != 0) {
+                return;
+            }
+            try (final Arena arena = Arena.ofConfined()) {
+                final MemorySegment callState = arena.allocate(CALL_STATE_LAYOUT);
+                if ((int) virtualFreeCapturingError.invokeExact(callState, address, size, freeType) == 0) {
+                    throw failure("VirtualFree " + purpose, callState);
+                }
+            }
+        } catch (final IOException e) {
+            throw e;
         } catch (final Throwable t) {
             throw nativeCallFailed("VirtualFree", t);
         }
     }
 
-    private long mapViewOfFile3(final MemorySegment callState, final long section, final long address,
-                                final long offset, final long size, final int protection) {
+    private long mapViewOfFile3(final long section, final long address, final long offset, final long size,
+                                final int protection) throws IOException {
         try {
-            return (long) mapViewOfFile3.invokeExact(callState, section, NULL, address, offset, size,
+            final long mapped = (long) mapViewOfFile3.invokeExact(section, NULL, address, offset, size,
                     MEM_REPLACE_PLACEHOLDER, protection, NULL, 0);
+            if (mapped != NULL) {
+                return mapped;
+            }
+            try (final Arena arena = Arena.ofConfined()) {
+                final MemorySegment callState = arena.allocate(CALL_STATE_LAYOUT);
+                final long retried = (long) mapViewOfFile3CapturingError.invokeExact(callState, section, NULL, address,
+                        offset, size, MEM_REPLACE_PLACEHOLDER, protection, NULL, 0);
+                if (retried != NULL) {
+                    return retried;
+                }
+                throw failure("MapViewOfFile3 of " + size + " bytes at file position " + offset, callState);
+            }
+        } catch (final IOException e) {
+            throw e;
         } catch (final Throwable t) {
             throw nativeCallFailed("MapViewOfFile3", t);
         }

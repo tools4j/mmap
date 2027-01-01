@@ -57,6 +57,11 @@ class LoggingFileMapper implements FileMapper {
     }
 
     @Override
+    public boolean continuousAcrossFiles() {
+        return mapper.continuousAcrossFiles();
+    }
+
+    @Override
     public long map(final long position, final long length, final MappingMode mode) {
         final long address = mapper.map(position, length, mode);
         LOGGER.info("map: {} -> @{}", position, address);

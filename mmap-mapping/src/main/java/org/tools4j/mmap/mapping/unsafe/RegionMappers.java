@@ -70,7 +70,7 @@ public enum RegionMappers {
      */
     public static RegionMapper create(final FileMapper fileMapper, final MappingConfig config) {
         final RegionMetrics regionMetrics = new RegionMetricsImpl(config.regionSize(), config.overlap(),
-                config.maxFileSize(), false);
+                config.maxFileSize(), config.overlap() && fileMapper.continuousAcrossFiles());
         return create(fileMapper, regionMetrics, config.mappingStrategy(), config.lifecycleListener(),
                 config.errorListener());
     }

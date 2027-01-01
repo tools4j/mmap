@@ -114,6 +114,13 @@ public enum MappingConfigurations {
     public static final String OVERLAP_PROPERTY = "mmap.mapping.overlap";
     /** The default overlap flag, used if system property {@value #OVERLAP_PROPERTY} is not set. */
     public static final boolean OVERLAP_DEFAULT = true;
+    /**
+     * Name of the system property selecting whether rolling files are mirror mapped, with the name of a
+     * {@link MirrorMappingMode}: {@code AUTO} or {@code OFF}.
+     */
+    public static final String MIRROR_MAPPING_PROPERTY = "mmap.mapping.mirrorMapping";
+    /** The default mirror mapping mode, used if the mirror mapping property is not set. */
+    public static final MirrorMappingMode MIRROR_MAPPING_DEFAULT = MirrorMappingMode.AUTO;
     /** Name of the system property to override the default initial mapping pool size. */
     public static final String INITIAL_MAPPING_POOL_SIZE_PROPERTY = "mmap.mapping.initialMappingPoolSize";
     /**
@@ -522,6 +529,17 @@ public enum MappingConfigurations {
      */
     public static boolean defaultOverlap() {
         return booleanProperty(OVERLAP_PROPERTY, OVERLAP_DEFAULT);
+    }
+
+    /**
+     * Returns whether rolling files are mirror mapped, read when a rolling file mapper is created.
+     *
+     * @return the mirror mapping mode named by system property {@value #MIRROR_MAPPING_PROPERTY} if set, and
+     *         {@link #MIRROR_MAPPING_DEFAULT} otherwise
+     * @throws IllegalArgumentException if the system property value is not a {@link MirrorMappingMode} constant name
+     */
+    public static MirrorMappingMode defaultMirrorMappingMode() {
+        return enumProperty(MIRROR_MAPPING_PROPERTY, MirrorMappingMode.class, MIRROR_MAPPING_DEFAULT);
     }
 
     /**

@@ -26,6 +26,8 @@ package org.tools4j.mmap.mapping.api;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.internal.LockFile;
+import org.tools4j.mmap.core.unsafe.ContiguousMappingSupport;
+import org.tools4j.mmap.core.unsafe.ContiguousMappings;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -33,6 +35,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.tools4j.mmap.mapping.config.MappingConfig;
 import org.tools4j.mmap.mapping.config.MappingConfigurations;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
+import org.tools4j.mmap.mapping.config.MirrorMappingMode;
 
 import java.io.File;
 import java.io.IOException;
@@ -44,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Unit test for the {@link Mappings} factory methods, writing through one mapping and reading back through another.
@@ -129,7 +133,7 @@ class MappingsTest {
         final MappingConfig config = MappingConfig.configure()
                 .rollFiles(true)
                 .maxFileSize((long) regionsPerFile * REGION_SIZE)
-                .maxOpenFiles(asyncMapping ? 2 : 1)
+                .maxOpenFiles(asyncMapping ? 4 : 1)
                 .filesToCreateAhead(asyncMapping ? 1 : 0)
                 .mappingStrategy(asyncMapping
                         ? MappingStrategyConfig.getDefaultAsync()
@@ -308,41 +312,91 @@ class MappingsTest {
     }
 
     /**
-     * The mapping of the last region of every rolling file ends at the end of the file, with the single-threaded and
-     * the concurrent rolling file mapper.
+     * Without mirror mapping, the mapping of the last region of every rolling file ends at the end of the file, with
+     * the single-threaded and the concurrent rolling file mapper.
      */
     @ParameterizedTest(name = "asyncMapping={0}")
     @ValueSource(booleans = {true, false})
-    void mappingOfLastRegionOfRollingFileEndsAtFileEnd(final boolean asyncMapping) {
+    void mappingOfLastRegionOfRollingFileEndsAtFileEndWithoutMirrorMapping(final boolean asyncMapping) {
+        System.setProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY, MirrorMappingMode.OFF.name());
+        try {
+            final MappingConfig config = MappingConfig.configure()
+                    .rollFiles(true)
+                    .maxFileSize(2L * REGION_SIZE)
+                    .maxOpenFiles(2)
+                    .mappingStrategy(asyncMapping
+                            ? MappingStrategyConfig.getDefaultAsync()
+                            : MappingStrategyConfig.getDefaultSync());
+            final File file = tempDir.resolve("rolling-end.map").toFile();
+            try (final DynamicMutableMapping mapping = Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE,
+                    config)) {
+                for (int fileIndex = 0; fileIndex < 3; fileIndex++) {
+                    final long fileEnd = (fileIndex + 1) * 2L * REGION_SIZE;
+                    assertTrue(mapping.moveTo(fileEnd - REGION_SIZE, DynamicMapping.STRETCH_LENGTH));
+                    assertEquals(REGION_SIZE, mapping.length(), "last region of file " + fileIndex);
+                    assertThrows(IllegalArgumentException.class, () -> mapping.moveTo(fileEnd - Integer.BYTES,
+                            Long.BYTES), "file end " + fileIndex);
+                    assertTrue(mapping.moveTo(fileEnd - Long.BYTES, Long.BYTES), "file end " + fileIndex);
+                    mapping.buffer().putLong(0, VALUE + fileIndex);
+                }
+            }
+            for (int fileIndex = 0; fileIndex < 3; fileIndex++) {
+                final File rollingFile = tempDir.resolve("rolling-end_" + fileIndex + ".map").toFile();
+                assertEquals(2L * REGION_SIZE, rollingFile.length(), "file " + fileIndex);
+            }
+            try (final DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY, config)) {
+                for (int fileIndex = 2; fileIndex >= 0; fileIndex--) {
+                    final long fileEnd = (fileIndex + 1) * 2L * REGION_SIZE;
+                    assertTrue(mapping.moveTo(fileEnd - Long.BYTES, Long.BYTES));
+                    assertEquals(VALUE + fileIndex, mapping.buffer().getLong(0), "file " + fileIndex);
+                }
+            }
+        } finally {
+            System.clearProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY);
+        }
+    }
+
+    /**
+     * With mirror mapping, the mapping of the last region of every rolling file continues with the next file, so that
+     * a slice crosses the file end, with the single-threaded and the concurrent rolling file mapper.
+     */
+    @ParameterizedTest(name = "asyncMapping={0}")
+    @ValueSource(booleans = {true, false})
+    void mappingOfLastRegionOfRollingFileContinuesInNextFileWithMirrorMapping(final boolean asyncMapping) {
+        assumeTrue(ContiguousMappings.support(false) == ContiguousMappingSupport.SUPPORTED, "mirror mapping");
         final MappingConfig config = MappingConfig.configure()
                 .rollFiles(true)
                 .maxFileSize(2L * REGION_SIZE)
-                .maxOpenFiles(2)
+                .maxOpenFiles(asyncMapping ? 4 : 1)
                 .mappingStrategy(asyncMapping
                         ? MappingStrategyConfig.getDefaultAsync()
                         : MappingStrategyConfig.getDefaultSync());
-        final File file = tempDir.resolve("rolling-end.map").toFile();
+        final File file = tempDir.resolve("rolling-mirror.map").toFile();
         try (final DynamicMutableMapping mapping = Mappings.dynamicMutableMapping(file, OpenMode.OPEN_OR_CREATE,
                 config)) {
             for (int fileIndex = 0; fileIndex < 3; fileIndex++) {
                 final long fileEnd = (fileIndex + 1) * 2L * REGION_SIZE;
                 assertTrue(mapping.moveTo(fileEnd - REGION_SIZE, DynamicMapping.STRETCH_LENGTH));
-                assertEquals(REGION_SIZE, mapping.length(), "last region of file " + fileIndex);
-                assertThrows(IllegalArgumentException.class, () -> mapping.moveTo(fileEnd - Integer.BYTES,
-                        Long.BYTES), "file end " + fileIndex);
-                assertTrue(mapping.moveTo(fileEnd - Long.BYTES, Long.BYTES), "file end " + fileIndex);
+                assertEquals(2 * REGION_SIZE, mapping.length(), "last region of file " + fileIndex);
+                assertTrue(mapping.moveTo(fileEnd - Integer.BYTES, Long.BYTES), "file end " + fileIndex);
                 mapping.buffer().putLong(0, VALUE + fileIndex);
             }
         }
-        for (int fileIndex = 0; fileIndex < 3; fileIndex++) {
-            final File rollingFile = tempDir.resolve("rolling-end_" + fileIndex + ".map").toFile();
-            assertEquals(2L * REGION_SIZE, rollingFile.length(), "file " + fileIndex);
+        for (int fileIndex = 0; fileIndex < 4; fileIndex++) {
+            final File rollingFile = tempDir.resolve("rolling-mirror_" + fileIndex + ".map").toFile();
+            assertTrue(rollingFile.length() >= REGION_SIZE, "file " + fileIndex + " created for the window");
+            assertTrue(rollingFile.length() <= 2L * REGION_SIZE, "file " + fileIndex + " of max file size");
         }
         try (final DynamicMapping mapping = Mappings.dynamicMapping(file, OpenMode.READ_ONLY, config)) {
             for (int fileIndex = 2; fileIndex >= 0; fileIndex--) {
                 final long fileEnd = (fileIndex + 1) * 2L * REGION_SIZE;
-                assertTrue(mapping.moveTo(fileEnd - Long.BYTES, Long.BYTES));
-                assertEquals(VALUE + fileIndex, mapping.buffer().getLong(0), "file " + fileIndex);
+                final long value = VALUE + fileIndex;
+                assertTrue(mapping.moveTo(fileEnd - Integer.BYTES, Long.BYTES));
+                assertEquals(value, mapping.buffer().getLong(0), "across the end of file " + fileIndex);
+                assertTrue(mapping.moveTo(fileEnd, Integer.BYTES));
+                assertEquals((int) (value >>> Integer.SIZE), mapping.buffer().getInt(0), "file " + (fileIndex + 1));
+                assertTrue(mapping.moveTo(fileEnd - Integer.BYTES, Integer.BYTES));
+                assertEquals((int) value, mapping.buffer().getInt(0), "file " + fileIndex);
             }
         }
     }

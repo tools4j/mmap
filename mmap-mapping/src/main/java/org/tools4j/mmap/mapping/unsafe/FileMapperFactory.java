@@ -36,5 +36,5 @@ interface FileMapperFactory {
      *              on first use, and created only when mapped for writing; ignored by mappers that are always lazy
      * @return the file mapper
      */
-    FileMapper create(File file, boolean eager);
+    SingleFileMapper create(File file, boolean eager);
 }

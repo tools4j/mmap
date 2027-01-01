@@ -51,7 +51,7 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
  * multiple threads.
  */
 @Unsafe
-public class ReadOnlyFileMapper implements FileMapper, Describable {
+public class ReadOnlyFileMapper implements SingleFileMapper, Describable {
 
     private final File file;
     private final FileHandle fileHandle;
@@ -88,22 +88,29 @@ public class ReadOnlyFileMapper implements FileMapper, Describable {
 
     @Override
     public long map(final long position, final long length, final MappingMode mode) {
+        final FileChannel channel = channel(position, length, mode);
+        return channel == null ? NULL_ADDRESS : FileMappings.map(channel, AccessMode.READ_ONLY.mapMode(), position,
+                length);
+    }
+
+    /** Returns the channel once the file covers the range, ignoring the mode, as read-only mappers never create */
+    @Override
+    public FileChannel channel(final long position, final long length, final MappingMode mode) {
         assert position >= 0;
         assert length >= 0;
         //NOTE: relying on fileHandle's closed check
         final FileChannel channel = fileHandle.channelIfExists();
         if (channel == null || !channel.isOpen()) {
-            return NULL_ADDRESS;
+            return null;
         }
         try {
             final long end = position + length;
             if (end > fileSizeCache && end > (fileSizeCache = channel.size())) {
-                return NULL_ADDRESS;
+                return null;
             }
-            return FileMappings.map(channel, AccessMode.READ_ONLY.mapMode(), position, length);
+            return channel;
         } catch (final IOException e) {
-            throw new UncheckedIOException("Failed to map position " + position + " with length " + length +
-                    " of file " + file, e);
+            throw new UncheckedIOException("Failed to get the length of file " + file, e);
         }
     }
 

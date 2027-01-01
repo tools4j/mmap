@@ -45,8 +45,9 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * aligned by trimming a longer reservation, and each segment is mapped over its part of it with {@code MAP_FIXED},
  * so that no other mapping can take the address space in between. Anonymous memory is a {@code memfd_create} file on
  * Linux, mapped like a file and closed once mapped, and memory of {@code mach_vm_allocate} remapped with
- * {@code mach_vm_remap} on macOS. Mapping captures errno in a confined arena, which it allocates; unmapping allocates
- * nothing if successful, only a failing call is repeated with errno capture.
+ * {@code mach_vm_remap} on macOS. Mapping and unmapping files allocate nothing if successful: the downcalls without
+ * errno capture are tried first, only a failing one is repeated with errno capture, in a confined arena. Anonymous
+ * memory is mapped once per buffer, in a confined arena per call.
  */
 @Unsafe
 final class FfmPosixContiguousMapper implements ContiguousMapper {
@@ -73,6 +74,7 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
 
     private final int granularity;
     private final MethodHandle mmap;
+    private final MethodHandle mmapCapturingErrno;
     private final MethodHandle munmap;
     private final MethodHandle munmapCapturingErrno;
     private final MethodHandle close;
@@ -97,8 +99,10 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
         this.granularity = pageSize(linker.downcallHandle(find(linker, "getpagesize"),
                 FunctionDescriptor.of(JAVA_INT)));
         //void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset), pointers passed as longs
-        this.mmap = linker.downcallHandle(find(linker, "mmap"), FunctionDescriptor.of(JAVA_LONG, JAVA_LONG,
-                JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG), errno);
+        final FunctionDescriptor mmapDescriptor = FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_INT,
+                JAVA_INT, JAVA_INT, JAVA_LONG);
+        this.mmap = linker.downcallHandle(find(linker, "mmap"), mmapDescriptor);
+        this.mmapCapturingErrno = linker.downcallHandle(find(linker, "mmap"), mmapDescriptor, errno);
         //int munmap(void *addr, size_t length)
         final FunctionDescriptor munmapDescriptor = FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_LONG);
         this.munmap = linker.downcallHandle(find(linker, "munmap"), munmapDescriptor);
@@ -155,20 +159,17 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
     public long map(final FileChannel[] channels, final long[] positions, final int count, final long segmentLength,
                     final boolean writable, final long alignment) throws IOException {
         final int prot = writable ? PROT_READ | PROT_WRITE : PROT_READ;
-        try (final Arena arena = Arena.ofConfined()) {
-            final MemorySegment callState = arena.allocate(CALL_STATE_LAYOUT);
-            final long address = reserve(callState, count * segmentLength, alignment);
-            try {
-                for (int i = 0; i < count; i++) {
-                    final int fd = (int) FileChannelInternals.nativeHandle(channels[i]);
-                    mapFixed(callState, address + i * segmentLength, segmentLength, prot, fd, positions[i]);
-                }
-            } catch (final IOException | RuntimeException | Error e) {
-                unmapOnFailure(address, count * segmentLength, e);
-                throw e;
+        final long address = reserve(count * segmentLength, alignment);
+        try {
+            for (int i = 0; i < count; i++) {
+                final int fd = (int) FileChannelInternals.nativeHandle(channels[i]);
+                mapFixed(address + i * segmentLength, segmentLength, prot, fd, positions[i]);
             }
-            return address;
+        } catch (final IOException | RuntimeException | Error e) {
+            unmapOnFailure(address, count * segmentLength, e);
+            throw e;
         }
+        return address;
     }
 
     @Override
@@ -176,7 +177,7 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
         try (final Arena arena = Arena.ofConfined()) {
             final MemorySegment callState = arena.allocate(CALL_STATE_LAYOUT);
             return OS.LINUX ? mapMemoryFile(arena, callState, segmentLength, count, alignment)
-                    : mapMachMemory(arena, callState, segmentLength, count, alignment);
+                    : mapMachMemory(arena, segmentLength, count, alignment);
         }
     }
 
@@ -193,10 +194,10 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
             if (ftruncate(callState, fd, segmentLength) != 0) {
                 throw failure("ftruncate", callState);
             }
-            final long address = reserve(callState, count * segmentLength, alignment);
+            final long address = reserve(count * segmentLength, alignment);
             try {
                 for (int i = 0; i < count; i++) {
-                    mapFixed(callState, address + i * segmentLength, segmentLength, PROT_READ | PROT_WRITE, fd, 0);
+                    mapFixed(address + i * segmentLength, segmentLength, PROT_READ | PROT_WRITE, fd, 0);
                 }
             } catch (final IOException | RuntimeException | Error e) {
                 unmapOnFailure(address, count * segmentLength, e);
@@ -208,9 +209,9 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
         }
     }
 
-    private long mapMachMemory(final Arena arena, final MemorySegment callState, final long segmentLength,
-                               final int count, final long alignment) throws IOException {
-        final long address = reserve(callState, count * segmentLength, alignment);
+    private long mapMachMemory(final Arena arena, final long segmentLength, final int count, final long alignment)
+            throws IOException {
+        final long address = reserve(count * segmentLength, alignment);
         try {
             final MemorySegment target = arena.allocate(JAVA_LONG);
             target.set(JAVA_LONG, 0, address);
@@ -239,12 +240,9 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
     }
 
     /** Reserves an aligned range of address space, inaccessible until mapped over */
-    private long reserve(final MemorySegment callState, final long length, final long alignment) throws IOException {
+    private long reserve(final long length, final long alignment) throws IOException {
         final long extra = alignment > granularity ? alignment : 0;
-        final long reserved = mmap(callState, 0L, length + extra, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0L);
-        if (reserved == MAP_FAILED) {
-            throw failure("mmap reserving " + (length + extra) + " bytes", callState);
-        }
+        final long reserved = mmap(0L, length + extra, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0L);
         final long aligned = (reserved + alignment - 1) & -alignment;
         try {
             if (aligned > reserved) {
@@ -261,10 +259,12 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
         return aligned;
     }
 
-    private void mapFixed(final MemorySegment callState, final long address, final long length, final int prot,
-                          final int fd, final long position) throws IOException {
-        if (mmap(callState, address, length, prot, MAP_SHARED | MAP_FIXED, fd, position) != address) {
-            throw failure("mmap of " + length + " bytes at file position " + position, callState);
+    private void mapFixed(final long address, final long length, final int prot, final int fd, final long position)
+            throws IOException {
+        final long mapped = mmap(address, length, prot, MAP_SHARED | MAP_FIXED, fd, position);
+        if (mapped != address) {
+            throw new IOException("mmap of " + length + " bytes at file position " + position + " mapped address " +
+                    mapped + " instead of " + address);
         }
     }
 
@@ -280,10 +280,26 @@ final class FfmPosixContiguousMapper implements ContiguousMapper {
         return new IOException(call + " failed with errno " + (int) CALL_STATE_ERRNO.get(callState, 0L));
     }
 
-    private long mmap(final MemorySegment callState, final long address, final long length, final int prot,
-                      final int flags, final int fd, final long offset) {
+    /** Returns the mapped address; a failing call is repeated with errno capture, a second failure thrown */
+    private long mmap(final long address, final long length, final int prot, final int flags, final int fd,
+                      final long offset) throws IOException {
         try {
-            return (long) mmap.invokeExact(callState, address, length, prot, flags, fd, offset);
+            final long mapped = (long) mmap.invokeExact(address, length, prot, flags, fd, offset);
+            if (mapped != MAP_FAILED) {
+                return mapped;
+            }
+            try (final Arena arena = Arena.ofConfined()) {
+                final MemorySegment callState = arena.allocate(CALL_STATE_LAYOUT);
+                final long retried = (long) mmapCapturingErrno.invokeExact(callState, address, length, prot, flags,
+                        fd, offset);
+                if (retried != MAP_FAILED) {
+                    return retried;
+                }
+                throw failure(fd < 0 ? "mmap reserving " + length + " bytes"
+                        : "mmap of " + length + " bytes at file position " + offset, callState);
+            }
+        } catch (final IOException e) {
+            throw e;
         } catch (final Throwable t) {
             throw nativeCallFailed("mmap", t);
         }

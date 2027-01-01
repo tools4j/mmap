@@ -24,12 +24,21 @@
 package org.tools4j.mmap.mapping.impl;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.tools4j.mmap.core.base.ConstantDescribable;
 import org.tools4j.mmap.core.base.Describable;
+import org.tools4j.mmap.core.base.ErrorListener;
+import org.tools4j.mmap.core.base.LifecycleListener;
+import org.tools4j.mmap.mapping.api.FileInitialiser;
 import org.tools4j.mmap.mapping.unsafe.ConcurrentRollingFileMapper;
 import org.tools4j.mmap.mapping.unsafe.FileMapper;
 import org.tools4j.mmap.mapping.unsafe.RegionMapper;
 import org.tools4j.mmap.mapping.unsafe.RollingFileMapper;
+
+import java.io.File;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -41,6 +50,10 @@ import static org.mockito.Mockito.withSettings;
  * Unit test for {@link MappingResources}.
  */
 class MappingResourcesTest {
+    private static final int REGION_SIZE = (int) Constants.REGION_SIZE_GRANULARITY;
+
+    @TempDir
+    Path tempDir;
 
     /** Mock of a resource type, also {@link Describable} if the type isn't, as the resources implementing it are */
     private static Describable resource(final Class<?> type) {
@@ -48,12 +61,33 @@ class MappingResourcesTest {
                 (Describable) mock(type, withSettings().extraInterfaces(Describable.class));
     }
 
+    /**
+     * Rolling file mappers are real instances rather than mocks, as mocking their final classes would instrument them
+     * for all later tests in the JVM, with advice allocating per call.
+     */
     @Test
     void regionMappersAndRollingFileMappersAreInternal() {
         assertTrue(MappingResources.isInternal(resource(RegionMapper.class)));
-        assertTrue(MappingResources.isInternal(resource(RollingFileMapper.class)));
-        assertTrue(MappingResources.isInternal(resource(ConcurrentRollingFileMapper.class)));
+        final File baseFile = tempDir.resolve("internal.map").toFile();
+        final List<Describable> opened = new ArrayList<>();
+        final LifecycleListener listener = new LifecycleListener() {
+            @Override
+            public void onOpened(final Describable resource) {
+                opened.add(resource);
+            }
+        };
+        try (final FileMapper ignoredRolling = RollingFileMapper.forReadOnly(baseFile, 2L * REGION_SIZE, REGION_SIZE,
+                false, 1, FileInitialiser.LAZY, listener, ErrorListener.NO_OP);
+             final FileMapper ignoredConcurrent = ConcurrentRollingFileMapper.forReadOnly(baseFile, 2L * REGION_SIZE,
+                     REGION_SIZE, false, 2, FileInitialiser.LAZY, listener, ErrorListener.NO_OP)) {
+            assertTrue(MappingResources.isInternal(opened(opened, RollingFileMapper.class)));
+            assertTrue(MappingResources.isInternal(opened(opened, ConcurrentRollingFileMapper.class)));
+        }
         assertTrue(MappingResources.INTERNAL.test(resource(RegionMapper.class)));
+    }
+
+    private static Describable opened(final List<Describable> opened, final Class<?> type) {
+        return opened.stream().filter(resource -> resource.getClass() == type).findFirst().orElseThrow();
     }
 
     @Test

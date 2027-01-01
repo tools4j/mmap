@@ -40,8 +40,8 @@ import org.tools4j.mmap.core.platform.OS;
  * reserved, and each segment mapped over its part of it. Supported only if {@link #support(boolean)} says so; mapping
  * when unsupported throws an {@link UnsupportedOperationException}.
  * <p>
- * Mapping allocates a little per call for the native calls, unmapping allocates nothing; for mappings made once per
- * file or buffer, not per access. Mappings are counted in {@link FileMappings#mappedBytes()} and
+ * Mapping files and unmapping allocate nothing if successful; mapping anonymous memory allocates a little per call for
+ * the native calls on Linux and macOS, as it is done once per buffer. Mappings are counted in {@link FileMappings#mappedBytes()} and
  * {@link FileMappings#mappingCount()}, one per contiguous mapping.
  */
 @Unsafe
