@@ -67,6 +67,13 @@ class RegionAheadToucherTest {
     }
 
     @Test
+    void touchesTheRegionOfAWindowOnly() {
+        new RegionAheadToucher(false, 0, new RegionMetricsImpl(REGION_SIZE, true, 4L * REGION_SIZE, false),
+                pageToucher).mappedCallback().onMapped(REGION_SIZE, A);
+        verify(pageToucher).touch(A, REGION_SIZE);
+    }
+
+    @Test
     void touchesNothingAheadOfThePositionUnlessRetouchingAfterSyncs() {
         final RegionAheadToucher once = toucher(false);
         assertNull(once.state());

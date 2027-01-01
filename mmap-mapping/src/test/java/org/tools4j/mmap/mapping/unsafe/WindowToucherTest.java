@@ -38,7 +38,11 @@ import java.io.File;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.longThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.tools4j.mmap.core.unsafe.Pages.PAGE_SIZE;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
@@ -258,6 +262,18 @@ class WindowToucherTest {
             assertEquals(1, toucher.touch(fileMapper), "backward");
             assertEquals(0, toucher.touch(fileMapper));
             assertUnchanged();
+        }
+
+        @Test
+        void touchesNotBeyondTheRegionEndOfAWindow() {
+            final PageToucher pageToucher = mock(PageToucher.class);
+            final WindowToucher windowToucher = new WindowToucher(position -> REGION_SIZE, false, 0,
+                    new RegionMetricsImpl(REGION_SIZE, true, 4L * REGION_SIZE, false), pageToucher);
+            windowToucher.state().regionChanged(REGION_SIZE + REGION_SIZE - 3 * P, REGION_SIZE, A, NULL_POSITION,
+                    NULL_ADDRESS, regionMapper);
+            assertEquals(1, windowToucher.touch(fileMapper));
+            verify(pageToucher).touch(A + REGION_SIZE - 2 * P, 2 * P);
+            verify(pageToucher, never()).touch(anyLong(), longThat(bytes -> bytes > REGION_SIZE));
         }
 
         @Test

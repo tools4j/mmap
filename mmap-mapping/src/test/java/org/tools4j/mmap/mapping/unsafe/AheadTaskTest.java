@@ -86,6 +86,27 @@ class AheadTaskTest {
     }
 
     @Test
+    void mapsWindowsAheadAndTouchesThemFromTheirRegionStart() {
+        final FileMapper windowFileMapper = mock(FileMapper.class);
+        when(windowFileMapper.mappingLimit()).thenReturn(Long.MAX_VALUE);
+        when(windowFileMapper.map(anyLong(), anyLong(), any(MappingMode.class)))
+                .thenAnswer(invocation -> address(invocation.getArgument(0)));
+        final AheadMapper windowMapper = new AheadMapper(new SyncRegionMapper(windowFileMapper,
+                new RegionMetricsImpl(REGION_SIZE, true, 2L * REGION_SIZE, false)), self -> self, 2, 0);
+        final AheadToucher toucher = mock(AheadToucher.class);
+        final AheadMapper.MappedCallback callback = mock(AheadMapper.MappedCallback.class);
+        when(toucher.mappedCallback()).thenReturn(callback);
+        final AheadTask task = new AheadTask(windowFileMapper, windowMapper, toucher);
+        assertEquals(address(0), windowMapper.map(0, MAP_OR_CREATE));
+        executeAll(task);
+        verify(windowFileMapper).map(region(0), 2L * REGION_SIZE, MAP_OR_CREATE);
+        verify(windowFileMapper).map(region(1), REGION_SIZE, MAP_OR_CREATE);
+        verify(windowFileMapper).map(region(2), 2L * REGION_SIZE, MAP_OR_CREATE);
+        verify(callback).onMapped(region(1), address(region(1)));
+        verify(callback).onMapped(region(2), address(region(2)));
+    }
+
+    @Test
     void mapsAheadWithoutToucher() {
         final AheadTask task = new AheadTask(fileMapper, aheadMapper, null);
         assertEquals(address(0), aheadMapper.map(0, MAP_OR_CREATE));

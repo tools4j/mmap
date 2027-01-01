@@ -115,6 +115,16 @@ class AdaptiveAheadToucherTest {
         }
 
         @Test
+        void touchesHeadAndTailWithinTheRegionOfAWindow() {
+            final AdaptiveAheadToucher toucher = new AdaptiveAheadToucher(settings(2 * REGION_SIZE, 0), 0, clock,
+                    new RegionMetricsImpl(REGION_SIZE, true, 16L * REGION_SIZE, false), pageToucher);
+            enterRegion(toucher, 8);
+            toucher.mappedCallback().onMapped(6L * REGION_SIZE, A);
+            toucher.mappedCallback().onMapped(4L * REGION_SIZE, A);
+            verify(pageToucher, times(2)).touch(A, REGION_SIZE);
+        }
+
+        @Test
         void touchesNothingAheadWithoutMinDistanceUntilAdapted() {
             final AdaptiveAheadToucher toucher = toucher(settings(0, 0));
             enterRegion(toucher, 8);
