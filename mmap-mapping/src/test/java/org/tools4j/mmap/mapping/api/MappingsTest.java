@@ -134,7 +134,6 @@ class MappingsTest {
                 .rollFiles(true)
                 .maxFileSize((long) regionsPerFile * REGION_SIZE)
                 .maxOpenFiles(asyncMapping ? 4 : 1)
-                .filesToCreateAhead(asyncMapping ? 1 : 0)
                 .mappingStrategy(asyncMapping
                         ? MappingStrategyConfig.getDefaultAsync()
                         : MappingStrategyConfig.getDefaultSyncWithAsyncUnmapping());

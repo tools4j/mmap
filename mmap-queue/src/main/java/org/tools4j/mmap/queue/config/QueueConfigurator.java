@@ -204,24 +204,6 @@ public interface QueueConfigurator extends QueueConfig {
     QueueConfigurator maxOpenPayloadFiles(int maxOpenPayloadFiles);
 
     /**
-     * Sets the number of header files created ahead by appenders if the header file is rolled.
-     *
-     * @param headerFilesToCreateAhead the number of header files to create ahead, zero for none
-     * @return this configurator for method chaining
-     * @throws IllegalArgumentException if the value is negative
-     */
-    QueueConfigurator headerFilesToCreateAhead(int headerFilesToCreateAhead);
-
-    /**
-     * Sets the number of payload files created ahead by appenders if payload files are rolled.
-     *
-     * @param payloadFilesToCreateAhead the number of payload files to create ahead, zero for none
-     * @return this configurator for method chaining
-     * @throws IllegalArgumentException if the value is negative
-     */
-    QueueConfigurator payloadFilesToCreateAhead(int payloadFilesToCreateAhead);
-
-    /**
      * Sets the mapping strategy for the header and payload files of all appenders and readers (index readers only have
      * a header file) to the given predefined strategy.
      *

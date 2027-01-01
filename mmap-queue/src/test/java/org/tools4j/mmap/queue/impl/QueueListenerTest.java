@@ -137,7 +137,6 @@ class QueueListenerTest {
                 .minPayloadFileSize(0)
                 .maxPayloadFileSize(regionSize)
                 .rollPayloadFiles(true)
-                .payloadFilesToCreateAhead(0)
                 .toImmutableQueueConfig();
         try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE, config);
              final Appender appender = queue.createAppender()) {

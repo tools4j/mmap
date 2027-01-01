@@ -38,7 +38,6 @@ import java.util.function.Consumer;
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingConfigDefaults.MAPPING_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.mapping.impl.MappingStrategyConfigDefaults.MAPPING_STRATEGY_CONFIG_DEFAULTS;
-import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFilesToCreateAhead;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxFileSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxOpenFiles;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMinFileSize;
@@ -53,7 +52,6 @@ public class MappingConfiguratorImpl implements MappingConfigurator {
     protected Boolean expandFile;
     protected Boolean rollFiles;
     protected int maxOpenFiles;
-    protected int filesToCreateAhead;
     protected FileInitialiser fileInitialiser;
     protected MappingStrategyConfig mappingStrategy;
     protected LifecycleListener lifecycleListener;
@@ -77,7 +75,6 @@ public class MappingConfiguratorImpl implements MappingConfigurator {
         this.expandFile = null;
         this.rollFiles = null;
         this.maxOpenFiles = 0;
-        this.filesToCreateAhead = -1;
         this.fileInitialiser = null;
         this.mappingStrategy = null;
         this.lifecycleListener = null;
@@ -156,17 +153,6 @@ public class MappingConfiguratorImpl implements MappingConfigurator {
             maxOpenFiles = MappingConfigurations.defaultMaxOpenFiles();
         }
         return maxOpenFiles;
-    }
-
-    @Override
-    public int filesToCreateAhead() {
-        if (filesToCreateAhead < 0) {
-            filesToCreateAhead = defaults.filesToCreateAhead();
-        }
-        if (filesToCreateAhead < 0) {
-            filesToCreateAhead = MappingConfigurations.defaultFilesToCreateAhead();
-        }
-        return filesToCreateAhead;
     }
 
     @Override
@@ -262,13 +248,6 @@ public class MappingConfiguratorImpl implements MappingConfigurator {
     }
 
     @Override
-    public MappingConfigurator filesToCreateAhead(final int filesToCreateAhead) {
-        validateFilesToCreateAhead(filesToCreateAhead);
-        this.filesToCreateAhead = filesToCreateAhead;
-        return this;
-    }
-
-    @Override
     public MappingConfigurator fileInitialiser(final FileInitialiser fileInitialiser) {
         this.fileInitialiser = requireNonNull(fileInitialiser);
         return this;
@@ -309,7 +288,6 @@ public class MappingConfiguratorImpl implements MappingConfigurator {
                 "|expandFile=" + expandFile +
                 "|rollFiles=" + rollFiles +
                 "|maxOpenFiles=" + maxOpenFiles +
-                "|filesToCreateAhead=" + filesToCreateAhead +
                 "|fileInitialiser=" + fileInitialiser +
                 "|mappingStrategy=" + mappingStrategy +
                 "|lifecycleListener=" + lifecycleListener +

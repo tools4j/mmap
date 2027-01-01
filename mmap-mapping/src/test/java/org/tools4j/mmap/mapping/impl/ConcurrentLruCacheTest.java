@@ -301,21 +301,6 @@ class ConcurrentLruCacheTest {
     }
 
     @Test
-    void createIfAbsentCreatesUnheldEntryOnlyOnce() {
-        final ConcurrentLruCache<Value> cache = new ConcurrentLruCache<>(2);
-        final Borrower<Value> borrower = cache.newBorrower();
-        borrower.createIfAbsent(1, factory);
-        borrower.createIfAbsent(1, factory);
-        assertEquals(1, factory.count(1));
-        final Value value = use(borrower, 1, factory);
-        assertEquals(1, factory.count(1));
-        //unheld, hence evictable
-        use(borrower, 2, factory);
-        use(borrower, 3, factory);
-        assertTrue(value.isClosed());
-    }
-
-    @Test
     void closeExceptionIsThrownOnEvictionAndRemovalWithoutLeakingSlots() {
         final ConcurrentLruCache<Value> cache = new ConcurrentLruCache<>(1);
         final Borrower<Value> borrower = cache.newBorrower();

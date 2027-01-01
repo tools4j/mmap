@@ -48,7 +48,6 @@ import static org.tools4j.mmap.core.internal.Validations.alreadyClosedException;
 import static org.tools4j.mmap.core.internal.Validations.validateNotClosed;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_ADDRESS;
 import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
-import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFilesToCreateAhead;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxFileSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxOpenFiles;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateRegionSize;
@@ -72,7 +71,6 @@ public class RollingFileMapper implements FileMapper, Describable {
     private final FileMapperFactory fileMapperFactory;
     private final long maxFileSize;
     private final int regionSize;
-    private final int filesToCreateAhead;
     private final int maxOpenFiles;
     private final AccessMode accessMode;
     private final StreamSyncCount streamSyncCount;
@@ -102,7 +100,6 @@ public class RollingFileMapper implements FileMapper, Describable {
                               final long maxFileSize,
                               final int regionSize,
                               final boolean mirror,
-                              final int filesToCreateAhead,
                               final int maxOpenFiles,
                               final AccessMode accessMode,
                               final File lockFile,
@@ -112,22 +109,16 @@ public class RollingFileMapper implements FileMapper, Describable {
         requireNonNull(fileMapperFactory);
         validateMaxFileSize(maxFileSize);
         validateRegionSize(regionSize);
-        validateFilesToCreateAhead(filesToCreateAhead);
         validateMaxOpenFiles(maxOpenFiles);
         requireNonNull(accessMode);
         if (maxFileSize % regionSize != 0) {
             throw new IllegalArgumentException("Invalid maxFileSize=" + maxFileSize +
                     ", must be a multiple of regionSize=" + regionSize);
         }
-        if (filesToCreateAhead >= maxOpenFiles) {
-            throw new IllegalArgumentException("Invalid filesToCreateAhead=" + filesToCreateAhead +
-                    ", must be smaller than maxOpenFiles=" + maxOpenFiles);
-        }
         this.baseFile = baseFile;
         this.fileMapperFactory = fileMapperFactory;
         this.maxFileSize = maxFileSize;
         this.regionSize = regionSize;
-        this.filesToCreateAhead = filesToCreateAhead;
         this.maxOpenFiles = maxOpenFiles;
         this.accessMode = accessMode;
         this.streamSyncCount = new StreamSyncCount(this, lockFile, errorListener);
@@ -184,7 +175,7 @@ public class RollingFileMapper implements FileMapper, Describable {
         requireNonNull(errorListener);
         return new RollingFileMapper(baseFile,
                 (file, eager) -> new ReadOnlyFileMapper(file, fileInitialiser, lifecycleListener, errorListener),
-                maxFileSize, regionSize, mirror, 0, maxOpenFiles, AccessMode.READ_ONLY, null, lifecycleListener,
+                maxFileSize, regionSize, mirror, maxOpenFiles, AccessMode.READ_ONLY, null, lifecycleListener,
                 errorListener);
     }
 
@@ -192,7 +183,7 @@ public class RollingFileMapper implements FileMapper, Describable {
                                           final AccessMode accessMode,
                                           final MappingConfig config) {
         return forReadWrite(baseFile, accessMode, config.expandFile(), config.minFileSize(), config.maxFileSize(),
-                config.regionSize(), config.overlap(), config.filesToCreateAhead(), config.maxOpenFiles(),
+                config.regionSize(), config.overlap(), config.maxOpenFiles(),
                 config.fileInitialiser(), config.lifecycleListener(), config.errorListener());
     }
 
@@ -203,30 +194,28 @@ public class RollingFileMapper implements FileMapper, Describable {
                                           final long maxFileSize,
                                           final int regionSize,
                                           final boolean mirror,
-                                          final int filesToCreateAhead,
                                           final int maxOpenFiles,
                                           final FileInitialiser fileInitialiser) {
         return forReadWrite(baseFile, accessMode, expandFile, minFileSize, maxFileSize, regionSize, mirror,
-                filesToCreateAhead, maxOpenFiles, fileInitialiser, MappingConfigurations.defaultLifecycleListener(),
+                maxOpenFiles, fileInitialiser, MappingConfigurations.defaultLifecycleListener(),
                 CoreConfigurations.defaultErrorListener());
     }
 
     /**
      * Creates a read-write rolling file mapper.
      *
-     * @param baseFile           the base file of the rolling files
-     * @param accessMode         the access mode
-     * @param expandFile         true for files growing on demand, false for files of the max file size from creation
-     * @param minFileSize        the size files grow by
-     * @param maxFileSize        the size of each file
-     * @param regionSize         the region size
-     * @param mirror             true to mirror map the last region of a file with the next file, as the mirror
-     *                           mapping mode and support allow, for regions mapped with overlap
-     * @param filesToCreateAhead the number of files created ahead
-     * @param maxOpenFiles       the maximum number of files open at a time
-     * @param fileInitialiser    the file initialiser
-     * @param lifecycleListener  the lifecycle listener
-     * @param errorListener      the error listener
+     * @param baseFile          the base file of the rolling files
+     * @param accessMode        the access mode
+     * @param expandFile        true for files growing on demand, false for files of the max file size from creation
+     * @param minFileSize       the size files grow by
+     * @param maxFileSize       the size of each file
+     * @param regionSize        the region size
+     * @param mirror            true to mirror map the last region of a file with the next file, as the mirror
+     *                          mapping mode and support allow, for regions mapped with overlap
+     * @param maxOpenFiles      the maximum number of files open at a time
+     * @param fileInitialiser   the file initialiser
+     * @param lifecycleListener the lifecycle listener
+     * @param errorListener     the error listener
      * @return the file mapper
      */
     public static FileMapper forReadWrite(final File baseFile,
@@ -236,7 +225,6 @@ public class RollingFileMapper implements FileMapper, Describable {
                                           final long maxFileSize,
                                           final int regionSize,
                                           final boolean mirror,
-                                          final int filesToCreateAhead,
                                           final int maxOpenFiles,
                                           final FileInitialiser fileInitialiser,
                                           final LifecycleListener lifecycleListener,
@@ -253,7 +241,7 @@ public class RollingFileMapper implements FileMapper, Describable {
                 (file, eager) -> new FixedSizeFileMapper(file, lockFile, maxFileSize, accessMode,
                         eager, fileInitialiser, lifecycleListener, errorListener);
         return new RollingFileMapper(baseFile, fileMapperFactory, maxFileSize, regionSize, mirror,
-                filesToCreateAhead, maxOpenFiles, accessMode, lockFile, lifecycleListener, errorListener);
+                maxOpenFiles, accessMode, lockFile, lifecycleListener, errorListener);
     }
 
     /** Validates that a mapping lies within one file */
@@ -275,14 +263,6 @@ public class RollingFileMapper implements FileMapper, Describable {
         file = fileFactory.apply(fileIndex);
         files.set(fileIndex, file);
         return file;
-    }
-
-    private SingleFileMapper getOrCreateFileMapper(final int fileIndex) {
-        final SingleFileMapper fileMapper;
-        if (fileIndex < fileMappers.size() && (fileMapper = fileMappers.get(fileIndex)) != null) {
-            return fileMapper;
-        }
-        return createFileMapper(fileIndex, getOrCreateFile(fileIndex), true);
     }
 
     private SingleFileMapper createFileMapper(final int fileIndex, final File fileForIndex, final boolean eager) {
@@ -408,8 +388,8 @@ public class RollingFileMapper implements FileMapper, Describable {
     }
 
     /**
-     * Returns the open file mapper of the file with the given index, opening it and creating files ahead as the mode
-     * allows, or null if the file is not available yet
+     * Returns the open file mapper of the file with the given index, opening or creating it as the mode allows, or
+     * null if the file is not available yet
      */
     private SingleFileMapper fileMapper(final int fileIndex, final MappingMode mode) {
         final SingleFileMapper open = fileIndex < fileMappers.size() ? fileMappers.get(fileIndex) : null;
@@ -428,17 +408,6 @@ public class RollingFileMapper implements FileMapper, Describable {
         }
         final SingleFileMapper mapperForIndex = createFileMapper(fileIndex, file, !ifExists);
         closeFilesIfNecessary();
-
-        //NOTE: pre-create next files, furthest first, so the nearest (soonest-needed) one ends up
-        //      most-recently-touched, i.e. least likely to be closed under pressure
-        FileMapper mapper = mapperForIndex;
-        for (int i = ifExists ? 0 : filesToCreateAhead; i >= 1 && mapper != null; i--) {
-            mapper = getOrCreateFileMapper(fileIndex + i);
-            if (openFiles > maxOpenFiles) {
-                touch(fileIndex);//prevent closing the one we actually want
-                closeFilesIfNecessary();
-            }
-        }
         return mapperForIndex;
     }
 
@@ -562,7 +531,6 @@ public class RollingFileMapper implements FileMapper, Describable {
                 .append("|maxFileSize=").append(maxFileSize)
                 .append("|regionSize=").append(regionSize)
                 .append("|mirrorMapping=").append(mirrorWindowMapper != null)
-                .append("|filesToCreateAhead=").append(filesToCreateAhead)
                 .append("|maxOpenFiles=").append(maxOpenFiles)
                 .append("|openFiles=").append(openFiles)
                 .append("|closed=").append(isClosed());

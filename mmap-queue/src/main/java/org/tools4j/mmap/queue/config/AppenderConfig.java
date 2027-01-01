@@ -80,22 +80,6 @@ public interface AppenderConfig {
     int maxOpenPayloadFiles();
 
     /**
-     * Returns the number of header files to create ahead if the header file is rolled, that is, before they are
-     * actually used for mappings.
-     *
-     * @return the number of header files to create ahead, zero if none
-     */
-    int headerFilesToCreateAhead();
-
-    /**
-     * Returns the number of payload files to create ahead if payload files are rolled, that is, before they are
-     * actually used for mappings.
-     *
-     * @return the number of payload files to create ahead, zero if none
-     */
-    int payloadFilesToCreateAhead();
-
-    /**
      * Returns true if new space of header files is prefilled, that is, written before it is mapped. This reserves the
      * disk space, so that writing to the mapping cannot fault on a full disk. Otherwise new space is sparse, and
      * allocated by the file system when first written through the mapping.

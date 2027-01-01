@@ -161,7 +161,7 @@ class FileMappersTest {
     void forThreadReturnsNewPerThreadFileMapperForConcurrentRollingFileMapper() {
         try (final FileMapper concurrent = ConcurrentRollingFileMapper.forReadWrite(
                 tempDir.resolve("concurrent.map").toFile(), AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE,
-                REGION_SIZE, false, 0, 3, FILE_INITIALISER)) {
+                REGION_SIZE, false, 3, FILE_INITIALISER)) {
             final FileMapper sibling = FileMappers.forThread(concurrent);
             assertNotSame(concurrent, sibling);
             assertNotSame(sibling, FileMappers.forThread(sibling));
@@ -171,7 +171,7 @@ class FileMappersTest {
     @Test
     void forThreadRejectsSingleThreadedFileMapper() {
         try (final FileMapper rolling = RollingFileMapper.forReadWrite(tempDir.resolve("rolling.map").toFile(),
-                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, false, 0, 2, FILE_INITIALISER)) {
+                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, false, 2, FILE_INITIALISER)) {
             assertThrows(IllegalArgumentException.class, () -> FileMappers.forThread(rolling));
         }
     }

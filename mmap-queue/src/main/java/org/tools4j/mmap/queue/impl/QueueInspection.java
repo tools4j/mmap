@@ -139,7 +139,7 @@ enum QueueInspection {
         final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
         try (final DynamicMapping header = Mappings.dynamicMapping(files.headerFile(), OpenMode.READ_ONLY_LAZY,
                 headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
-                        config.pollerConfig().maxOpenHeaderFiles(), 0, false))) {
+                        config.pollerConfig().maxOpenHeaderFiles(), false))) {
             return Headers.binarySearchLastIndex(header, Index.FIRST) + 1;
         }
     }

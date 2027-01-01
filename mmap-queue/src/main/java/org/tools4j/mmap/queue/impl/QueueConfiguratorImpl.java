@@ -371,18 +371,6 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
     }
 
     @Override
-    public QueueConfigurator headerFilesToCreateAhead(final int headerFilesToCreateAhead) {
-        appenderConfig(cfg -> cfg.headerFilesToCreateAhead(headerFilesToCreateAhead));
-        return this;
-    }
-
-    @Override
-    public QueueConfigurator payloadFilesToCreateAhead(final int payloadFilesToCreateAhead) {
-        appenderConfig(cfg -> cfg.payloadFilesToCreateAhead(payloadFilesToCreateAhead));
-        return this;
-    }
-
-    @Override
     public QueueConfigurator mappingStrategy(final MappingStrategy mappingStrategy) {
         return mappingStrategy(mappingStrategy.mappingStrategyConfig());
     }

@@ -39,6 +39,11 @@ Notable changes per release. Entries are curated from the commits since the prev
   `RegionMetrics` has the new `overlapSize()`, `mappingSize(..)`, `maxLengthAtPosition(..)` and `safeLength(..)`,
   and no longer extends `RegionAware`, which is removed; the `@Unsafe` `RegionMappers` factories take `RegionMetrics`
   instead of a region size.
+- Creating rolling files ahead is removed, as mapping ahead and mapping the last region of a file already create the
+  next file: `MappingConfig.filesToCreateAhead()`, `AppenderConfig.headerFilesToCreateAhead()` and
+  `payloadFilesToCreateAhead()`, their configurator methods, also in `QueueConfigurator`, and the system properties
+  `mmap.mapping.filesToCreateAhead`, `mmap.queue.appenderHeaderFilesToCreateAhead` and
+  `mmap.queue.appenderPayloadFilesToCreateAhead`; the `@Unsafe` rolling file mapper factories no longer take it.
 - Queues map every payload region together with the next one if the payload overlap size stored in the queue layout
   is positive, `QueueLayoutConfig.payloadOverlapSize()`: unless set through `QueueConfigurator.payloadOverlapSize(..)`
   (`QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO`), chosen when the queue is created, 0 on `hugetlbfs`, elsewhere 64 KB

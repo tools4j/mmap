@@ -179,7 +179,7 @@ public final class ConcurrentLruCache<E> {
          */
         public E acquire(final int index, final IntFunction<? extends E> factory) {
             final E existing = cache.lookup(this, index, true);
-            return existing != null ? existing : cache.createAndAcquire(this, index, factory, true);
+            return existing != null ? existing : cache.createAndAcquire(this, index, factory);
         }
 
         /** Releases the entry held by this borrower */
@@ -189,20 +189,6 @@ public final class ConcurrentLruCache<E> {
             }
             heldSlot = NONE;
             cache.hazards.setRelease(hazard, 0);
-        }
-
-        /**
-         * Ensures a value for the given index is cached, creating it via the factory if necessary, without acquiring
-         * it. The entry may be evicted at any time after this method returns, even immediately.
-         *
-         * @param index   the index of the value to create if absent
-         * @param factory factory to create a new value if none is currently cached for this index
-         */
-        public void createIfAbsent(final int index, final IntFunction<? extends E> factory) {
-            assertUsable();
-            if (!cache.isPresent(index)) {
-                cache.createAndAcquire(this, index, factory, false);
-            }
         }
 
         private void assertUsable() {
@@ -316,40 +302,20 @@ public final class ConcurrentLruCache<E> {
         return true;
     }
 
-    private boolean isPresent(final int index) {
-        final long valid = pack(index, VALID);
-        final long claimed = pack(index, CLAIMED);
-        for (int slot = 0; slot < capacity; slot++) {
-            final long current = meta.get(slot);
-            if (current == valid || current == claimed) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private E createAndAcquire(final Borrower<E> borrower, final int index, final IntFunction<? extends E> factory,
-                               final boolean acquire) {
+    private E createAndAcquire(final Borrower<E> borrower, final int index, final IntFunction<? extends E> factory) {
         while (true) {
             final int slot = claimSlot(borrower, index);
             final int competitor = awaitCompetitor(slot, index);
             if (competitor == NONE) {
-                return createAndPublish(borrower, slot, index, factory, acquire);
+                return createAndPublish(borrower, slot, index, factory);
             }
             meta.set(slot, EMPTY_META); // yield to competitor
-            if (acquire) {
-                if (pin(borrower, competitor, index)) {
-                    return values.getPlain(competitor);
-                }
-                final E existing = lookup(borrower, index, true);
-                if (existing != null) {
-                    return existing;
-                }
-            } else {
-                awaitResolved(competitor, pack(index, CLAIMED));
-                if (isPresent(index)) {
-                    return null;
-                }
+            if (pin(borrower, competitor, index)) {
+                return values.getPlain(competitor);
+            }
+            final E existing = lookup(borrower, index, true);
+            if (existing != null) {
+                return existing;
             }
             // competitor was evicted or rolled back meanwhile -- try again
         }
@@ -478,7 +444,7 @@ public final class ConcurrentLruCache<E> {
     }
 
     private E createAndPublish(final Borrower<E> borrower, final int slot, final int index,
-                               final IntFunction<? extends E> factory, final boolean acquire) {
+                               final IntFunction<? extends E> factory) {
         // We exclusively own `slot` in CLAIMED state now — safe to write.
         final E created;
         try {
@@ -489,15 +455,13 @@ public final class ConcurrentLruCache<E> {
         }
         values.setPlain(slot, created);
         stamps.setOpaque(slot, epoch.addAndGet(2));
-        if (acquire) {
-            // no fence needed: published with VALID below, which any evictor reads before scanning hazards
-            hazards.setOpaque(borrower.hazard, slot + 1);
-            borrower.heldSlot = slot;
-            borrower.hintIndex = index;
-            borrower.hintSlot = slot;
-        }
+        // no fence needed: published with VALID below, which any evictor reads before scanning hazards
+        hazards.setOpaque(borrower.hazard, slot + 1);
+        borrower.heldSlot = slot;
+        borrower.hintIndex = index;
+        borrower.hintSlot = slot;
         meta.setRelease(slot, pack(index, VALID)); // the publish point
-        return acquire ? created : null;
+        return created;
     }
 
     /**

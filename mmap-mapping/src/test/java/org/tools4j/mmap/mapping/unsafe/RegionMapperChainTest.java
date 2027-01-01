@@ -227,7 +227,7 @@ class RegionMapperChainTest {
         final List<String> syncs = new ArrayList<>();
         final FileMapper fileMapper = new SyncRecordingFileMapper(RollingFileMapper.forReadWrite(
                 tempDir.resolve("chain-rolling.map").toFile(), AccessMode.READ_WRITE, false, 0, maxFileSize,
-                REGION_SIZE, false, 0, 4, FileInitialiser.LAZY), syncs);
+                REGION_SIZE, false, 4, FileInitialiser.LAZY), syncs);
         final RegionMetrics metrics = new RegionMetricsImpl(REGION_SIZE, true, maxFileSize, false);
         try (final DynamicMutableMapping mapping = new DynamicMappingImpl(RegionMappers.create(fileMapper, metrics,
                 MappingStrategyConfig.getDefaultSync()), true)) {
@@ -260,7 +260,7 @@ class RegionMapperChainTest {
         final List<String> syncs = new ArrayList<>();
         final FileMapper fileMapper = new SyncRecordingFileMapper(RollingFileMapper.forReadWrite(
                 tempDir.resolve("chain-gap.map").toFile(), AccessMode.READ_WRITE, true, REGION_SIZE, maxFileSize,
-                REGION_SIZE, false, 0, 4, FileInitialiser.LAZY), syncs);
+                REGION_SIZE, false, 4, FileInitialiser.LAZY), syncs);
         try (final DynamicMutableMapping mapping = new DynamicMappingImpl(RegionMappers.create(fileMapper,
                 new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false), MappingStrategyConfig.getDefaultSync()),
                 true)) {

@@ -32,12 +32,9 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfigurator;
 import java.util.function.Consumer;
 
 import static java.util.Objects.requireNonNull;
-import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFilesToCreateAhead;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxOpenFiles;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderAppendingCapacity;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderHeaderFilesToCreateAhead;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderHeaderMappingStrategy;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderPayloadFilesToCreateAhead;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderPayloadMappingStrategy;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxOpenAppenderHeaderFiles;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxOpenAppenderPayloadFiles;
@@ -51,8 +48,6 @@ public class AppenderConfiguratorImpl implements AppenderConfigurator {
     private MappingStrategyConfig payloadMappingStrategy;
     private int maxOpenHeaderFiles;
     private int maxOpenPayloadFiles;
-    private int headerFilesToCreateAhead;
-    private int payloadFilesToCreateAhead;
     private Boolean prefillHeaderFiles;
     private Boolean prefillPayloadFiles;
 
@@ -72,8 +67,6 @@ public class AppenderConfiguratorImpl implements AppenderConfigurator {
         payloadMappingStrategy = null;
         maxOpenHeaderFiles = 0;
         maxOpenPayloadFiles = 0;
-        headerFilesToCreateAhead = -1;
-        payloadFilesToCreateAhead = -1;
         prefillHeaderFiles = null;
         prefillPayloadFiles = null;
         return this;
@@ -211,42 +204,6 @@ public class AppenderConfiguratorImpl implements AppenderConfigurator {
     }
 
     @Override
-    public int headerFilesToCreateAhead() {
-        if (headerFilesToCreateAhead < 0) {
-            headerFilesToCreateAhead = defaults.headerFilesToCreateAhead();
-        }
-        if (headerFilesToCreateAhead < 0) {
-            headerFilesToCreateAhead = defaultAppenderHeaderFilesToCreateAhead();
-        }
-        return headerFilesToCreateAhead;
-    }
-
-    @Override
-    public AppenderConfigurator headerFilesToCreateAhead(final int headerFilesToCreateAhead) {
-        validateFilesToCreateAhead(headerFilesToCreateAhead);
-        this.headerFilesToCreateAhead = headerFilesToCreateAhead;
-        return this;
-    }
-
-    @Override
-    public int payloadFilesToCreateAhead() {
-        if (payloadFilesToCreateAhead < 0) {
-            payloadFilesToCreateAhead = defaults.payloadFilesToCreateAhead();
-        }
-        if (payloadFilesToCreateAhead < 0) {
-            payloadFilesToCreateAhead = defaultAppenderPayloadFilesToCreateAhead();
-        }
-        return payloadFilesToCreateAhead;
-    }
-
-    @Override
-    public AppenderConfigurator payloadFilesToCreateAhead(final int payloadFilesToCreateAhead) {
-        validateFilesToCreateAhead(payloadFilesToCreateAhead);
-        this.payloadFilesToCreateAhead = payloadFilesToCreateAhead;
-        return this;
-    }
-
-    @Override
     public AppenderConfigurator prefillFiles(final boolean prefillFiles) {
         return prefillHeaderFiles(prefillFiles).prefillPayloadFiles(prefillFiles);
     }
@@ -292,8 +249,6 @@ public class AppenderConfiguratorImpl implements AppenderConfigurator {
                 "|payloadMappingStrategy=" + payloadMappingStrategy +
                 "|maxOpenHeaderFiles=" + maxOpenHeaderFiles +
                 "|maxOpenPayloadFiles=" + maxOpenPayloadFiles +
-                "|headerFilesToCreateAhead=" + headerFilesToCreateAhead +
-                "|payloadFilesToCreateAhead=" + payloadFilesToCreateAhead +
                 "|prefillHeaderFiles=" + prefillHeaderFiles +
                 "|prefillPayloadFiles=" + prefillPayloadFiles;
     }

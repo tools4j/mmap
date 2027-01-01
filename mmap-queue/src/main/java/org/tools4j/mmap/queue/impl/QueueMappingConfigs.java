@@ -41,24 +41,22 @@ enum QueueMappingConfigs {
     //NOTE: readers open files read-only, where prefilling does not apply, hence they pass prefillFiles=false
     static MappingConfig headerMappingConfig(final QueueConfig queueConfig, final AppenderConfig appenderConfig) {
         return headerMappingConfig(queueConfig, appenderConfig.headerMappingStrategy(),
-                appenderConfig.maxOpenHeaderFiles(), appenderConfig.headerFilesToCreateAhead(),
-                appenderConfig.prefillHeaderFiles());
+                appenderConfig.maxOpenHeaderFiles(), appenderConfig.prefillHeaderFiles());
     }
 
     static MappingConfig headerMappingConfig(final QueueConfig queueConfig, final ReaderConfig readerConfig) {
-        return headerMappingConfig(queueConfig, readerConfig.headerMappingStrategy(), readerConfig.maxOpenHeaderFiles(), 0,
+        return headerMappingConfig(queueConfig, readerConfig.headerMappingStrategy(), readerConfig.maxOpenHeaderFiles(),
                 false);
     }
 
     static MappingConfig headerMappingConfig(final QueueConfig queueConfig, final IndexReaderConfig indexReaderConfig) {
         return headerMappingConfig(queueConfig, indexReaderConfig.headerMappingStrategy(),
-                indexReaderConfig.maxOpenHeaderFiles(), 0, false);
+                indexReaderConfig.maxOpenHeaderFiles(), false);
     }
 
     static MappingConfig headerMappingConfig(final QueueConfig queueConfig,
                                              final MappingStrategyConfig mappingStrategy,
                                              final int maxOpenFiles,
-                                             final int filesToCreateAhead,
                                              final boolean prefillFiles) {
         requireNonNull(queueConfig);
         requireNonNull(mappingStrategy);
@@ -99,11 +97,6 @@ enum QueueMappingConfigs {
             }
 
             @Override
-            public int filesToCreateAhead() {
-                return filesToCreateAhead;
-            }
-
-            @Override
             public FileInitialiser fileInitialiser() {
                 return prefillFiles ? FileInitialiser.ZERO : FileInitialiser.LAZY;
             }
@@ -128,8 +121,7 @@ enum QueueMappingConfigs {
                 final QueueConfig immutableConfig = queueConfig.toImmutableQueueConfig();
                 final MappingStrategyConfig immutableStrategy = mappingStrategy.toImmutableConfig();
                 return queueConfig == immutableConfig && mappingStrategy == immutableStrategy ? this
-                        : headerMappingConfig(immutableConfig, immutableStrategy, maxOpenFiles, filesToCreateAhead,
-                        prefillFiles);
+                        : headerMappingConfig(immutableConfig, immutableStrategy, maxOpenFiles, prefillFiles);
             }
 
             @Override
@@ -141,20 +133,18 @@ enum QueueMappingConfigs {
 
     static MappingConfig payloadMappingConfig(final QueueConfig queueConfig, final AppenderConfig appenderConfig) {
         return payloadMappingConfig(queueConfig, appenderConfig.payloadMappingStrategy(),
-                appenderConfig.maxOpenPayloadFiles(), appenderConfig.payloadFilesToCreateAhead(),
-                appenderConfig.prefillPayloadFiles());
+                appenderConfig.maxOpenPayloadFiles(), appenderConfig.prefillPayloadFiles());
     }
 
     static MappingConfig payloadMappingConfig(final QueueConfig queueConfig, final ReaderConfig readerConfig) {
-        return payloadMappingConfig(queueConfig, readerConfig.payloadMappingStrategy(), readerConfig.maxOpenPayloadFiles(), 0,
+        return payloadMappingConfig(queueConfig, readerConfig.payloadMappingStrategy(), readerConfig.maxOpenPayloadFiles(),
                 false);
     }
 
     static MappingConfig payloadMappingConfig(final QueueConfig queueConfig,
                                               final MappingStrategyConfig mappingStrategy,
                                               final int maxOpenFiles,
-                                              final int filesToCreateAhead,
-                                             final boolean prefillFiles) {
+                                              final boolean prefillFiles) {
         requireNonNull(queueConfig);
         requireNonNull(mappingStrategy);
         return new MappingConfig() {
@@ -194,11 +184,6 @@ enum QueueMappingConfigs {
             }
 
             @Override
-            public int filesToCreateAhead() {
-                return filesToCreateAhead;
-            }
-
-            @Override
             public FileInitialiser fileInitialiser() {
                 return prefillFiles ? FileInitialiser.ZERO : FileInitialiser.LAZY;
             }
@@ -223,8 +208,7 @@ enum QueueMappingConfigs {
                 final QueueConfig immutableConfig = queueConfig.toImmutableQueueConfig();
                 final MappingStrategyConfig immutableStrategy = mappingStrategy.toImmutableConfig();
                 return queueConfig == immutableConfig && mappingStrategy == immutableStrategy ? this
-                        : payloadMappingConfig(immutableConfig, immutableStrategy, maxOpenFiles, filesToCreateAhead,
-                        prefillFiles);
+                        : payloadMappingConfig(immutableConfig, immutableStrategy, maxOpenFiles, prefillFiles);
             }
 
             @Override

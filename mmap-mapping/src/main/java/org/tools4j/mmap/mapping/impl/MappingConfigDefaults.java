@@ -33,7 +33,6 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultExpandFile;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultFileInitialiser;
-import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultFilesToCreateAhead;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMaxFileSize;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultMaxOpenFiles;
 import static org.tools4j.mmap.mapping.config.MappingConfigurations.defaultOverlap;
@@ -86,11 +85,6 @@ public enum MappingConfigDefaults implements MappingConfig {
     @Override
     public int maxOpenFiles() {
         return defaultMaxOpenFiles();
-    }
-
-    @Override
-    public int filesToCreateAhead() {
-        return defaultFilesToCreateAhead();
     }
 
     @Override

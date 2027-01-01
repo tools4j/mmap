@@ -553,8 +553,7 @@ class AppenderTest {
         //all in the first payload file, the last ones in its last region
         final int entries = (int) (config.maxPayloadFileSize() / entryBytes) - 1;
         final AppenderConfig appenderConfig = AppenderConfig.configure()
-                .mappingStrategy(MappingStrategy.SyncMappingStrategy)
-                .payloadFilesToCreateAhead(0);
+                .mappingStrategy(MappingStrategy.SyncMappingStrategy);
         final List<String> expected = new ArrayList<>();
         System.setProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY, MirrorMappingMode.OFF.name());
         try (final Queue writerQueue = Queue.open(dir, OpenMode.CREATE, config);

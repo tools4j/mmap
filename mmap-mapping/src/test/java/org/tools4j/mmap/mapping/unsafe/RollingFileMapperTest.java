@@ -80,10 +80,9 @@ class RollingFileMapperTest {
 
     private static FileMapper readWrite(final File baseFile,
                                         final boolean expandFile,
-                                        final int filesToCreateAhead,
                                         final int maxOpenFiles) {
         return RollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE, expandFile, 0, MAX_FILE_SIZE,
-                REGION_SIZE, false, filesToCreateAhead, maxOpenFiles, FILE_INITIALISER);
+                REGION_SIZE, false, maxOpenFiles, FILE_INITIALISER);
     }
 
     private static FileMapper readOnly(final File baseFile, final int maxOpenFiles) {
@@ -136,7 +135,7 @@ class RollingFileMapperTest {
         final long lastRegion = position(REGIONS_PER_FILE - 1);
         final int fileEnd = REGION_SIZE - Integer.BYTES;
         try (final FileMapper writer = RollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE, expandFile, 0,
-                MAX_FILE_SIZE, REGION_SIZE, true, 0, maxOpenFiles, FILE_INITIALISER);
+                MAX_FILE_SIZE, REGION_SIZE, true, maxOpenFiles, FILE_INITIALISER);
              final FileMapper reader = RollingFileMapper.forReadOnly(baseFile, MAX_FILE_SIZE, REGION_SIZE, true, 1,
                      FILE_INITIALISER)) {
             assertTrue(writer.continuousAcrossFiles(), "writer");
@@ -183,7 +182,7 @@ class RollingFileMapperTest {
         System.setProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY, MirrorMappingMode.OFF.name());
         try {
             writer = RollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE, expandFile, 0, MAX_FILE_SIZE,
-                    REGION_SIZE, true, 0, maxOpenFiles, FILE_INITIALISER);
+                    REGION_SIZE, true, maxOpenFiles, FILE_INITIALISER);
         } finally {
             System.clearProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY);
         }
@@ -217,7 +216,7 @@ class RollingFileMapperTest {
         final int windowSize = 2 * REGION_SIZE;
         final long lastRegion = position(REGIONS_PER_FILE - 1);
         try (final FileMapper mapper = RollingFileMapper.forReadWrite(baseFile("allocation.map"),
-                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, true, 0, 2, FILE_INITIALISER)) {
+                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, true, 2, FILE_INITIALISER)) {
             mapAndUnmap(mapper, lastRegion, windowSize, ALLOCATION_WARMUP_MAPPINGS);
             final long before = THREAD_MX_BEAN.getCurrentThreadAllocatedBytes();
             mapAndUnmap(mapper, lastRegion, windowSize, ALLOCATION_MEASURED_MAPPINGS);
@@ -244,7 +243,7 @@ class RollingFileMapperTest {
         final long value = 0x0102030405060708L;
         final long lastRegion = position(REGIONS_PER_FILE - 1);
         try (final FileMapper mapper = RollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE, expandFile, 0,
-                MAX_FILE_SIZE, REGION_SIZE, false, 0, 2, FILE_INITIALISER)) {
+                MAX_FILE_SIZE, REGION_SIZE, false, 2, FILE_INITIALISER)) {
             final long address = mapper.map(0, windowSize, MAP_OR_CREATE);
             TestBuffers.wrap(address, windowSize).putLong(REGION_SIZE, value);
             mapper.unmap(0, address, windowSize);
@@ -271,7 +270,7 @@ class RollingFileMapperTest {
     @ValueSource(booleans = {false, true})
     void writesRollOverFilesAndCanBeReadBack(final boolean expandFile) {
         final File baseFile = baseFile("data.map");
-        try (final FileMapper mapper = readWrite(baseFile, expandFile, 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile, expandFile, 2)) {
             assertEquals(AccessMode.READ_WRITE, mapper.accessMode());
             writeRegions(mapper, 3 * REGIONS_PER_FILE);
         }
@@ -294,7 +293,7 @@ class RollingFileMapperTest {
     @Test
     void expandableFilesGrowOnDemand() {
         final File baseFile = baseFile("grow.map");
-        try (final FileMapper mapper = readWrite(baseFile, true, 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile, true, 2)) {
             writeRegions(mapper, 1);
             assertEquals(REGION_SIZE, baseFile("grow_0.map").length());
         }
@@ -303,7 +302,7 @@ class RollingFileMapperTest {
     @Test
     void fileNameWithoutExtension() {
         final File baseFile = baseFile("data");
-        try (final FileMapper mapper = readWrite(baseFile, false, 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile, false, 2)) {
             writeRegions(mapper, REGIONS_PER_FILE + 1);
         }
         assertTrue(baseFile("data_0").isFile());
@@ -311,33 +310,9 @@ class RollingFileMapperTest {
     }
 
     @Test
-    void filesAreCreatedAhead() {
-        final File baseFile = baseFile("ahead.map");
-        try (final FileMapper mapper = readWrite(baseFile, false, 2, 3)) {
-            writeRegions(mapper, 1);
-            assertTrue(baseFile("ahead_0.map").isFile());
-            assertTrue(baseFile("ahead_1.map").isFile());
-            assertTrue(baseFile("ahead_2.map").isFile());
-            assertFalse(baseFile("ahead_3.map").exists());
-        }
-    }
-
-    @Test
-    void filesCreatedAheadRespectMaxOpenFiles() {
-        final File baseFile = baseFile("ahead.map");
-        try (final FileMapper mapper = readWrite(baseFile, false, 1, 2)) {
-            writeRegions(mapper, 4 * REGIONS_PER_FILE);
-            assertTrue(mapper.toString().contains("|openFiles=2|"), mapper.toString());
-        }
-        try (final FileMapper mapper = readOnly(baseFile, 2)) {
-            assertRegions(mapper, 4 * REGIONS_PER_FILE);
-        }
-    }
-
-    @Test
     void leastRecentlyUsedFileIsClosedWhenExceedingMaxOpenFiles() {
         final File baseFile = baseFile("lru.map");
-        try (final FileMapper mapper = readWrite(baseFile, false, 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile, false, 2)) {
             writeRegions(mapper, 3 * REGIONS_PER_FILE);
             assertTrue(mapper.toString().contains("|openFiles=2|"), mapper.toString());
             //file 0 was closed and is reopened; data is still there
@@ -348,7 +323,7 @@ class RollingFileMapperTest {
 
     @Test
     void unmapReleasesMappingOfOpenFile() {
-        try (final FileMapper mapper = readWrite(baseFile("open.map"), false, 0, 1)) {
+        try (final FileMapper mapper = readWrite(baseFile("open.map"), false, 1)) {
             final long address = mapper.map(position(0), REGION_SIZE, MAP_OR_CREATE);
             final Path file0 = OsMappings.realPath(baseFile("open_0.map"));
             assertTrue(OsMappings.isMapped(file0));
@@ -359,7 +334,7 @@ class RollingFileMapperTest {
 
     @Test
     void unmapReleasesMappingOfAlreadyClosedFile() {
-        try (final FileMapper mapper = readWrite(baseFile("evicted.map"), false, 0, 1)) {
+        try (final FileMapper mapper = readWrite(baseFile("evicted.map"), false, 1)) {
             final long address0 = mapper.map(position(0), REGION_SIZE, MAP_OR_CREATE);
             final Path file0 = OsMappings.realPath(baseFile("evicted_0.map"));
             final long address1 = mapper.map(position(REGIONS_PER_FILE), REGION_SIZE, MAP_OR_CREATE);//closes file 0
@@ -374,7 +349,7 @@ class RollingFileMapperTest {
     @Test
     void syncOpensClosedFileOfMappingAgain() throws IOException {
         final File baseFile = baseFile("sync.map");
-        try (final FileMapper mapper = readWrite(baseFile, false, 0, 1)) {
+        try (final FileMapper mapper = readWrite(baseFile, false, 1)) {
             final long address0 = mapper.map(position(1), REGION_SIZE, MAP_OR_CREATE);
             final long address1 = mapper.map(position(REGIONS_PER_FILE), REGION_SIZE, MAP_OR_CREATE);//closes file 0
             TestBuffers.wrap(address0, REGION_SIZE).putLong(8, valueFor(1));
@@ -390,7 +365,7 @@ class RollingFileMapperTest {
 
     @Test
     void syncOfPositionWithoutFileThrowsAndCreatesNoFile() {
-        try (final FileMapper mapper = readWrite(baseFile("sync-missing.map"), false, 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile("sync-missing.map"), false, 2)) {
             final long address = mapper.map(position(0), REGION_SIZE, MAP_OR_CREATE);
             assertThrows(IllegalStateException.class,
                     () -> mapper.sync(position(3 * REGIONS_PER_FILE), address, 0, REGION_SIZE));
@@ -401,7 +376,7 @@ class RollingFileMapperTest {
 
     @Test
     void nextFilePositionIsStartOfNextFileIfFileExistsAndCreatesNoFile() {
-        try (final FileMapper mapper = readWrite(baseFile("next.map"), false, 0, 1)) {
+        try (final FileMapper mapper = readWrite(baseFile("next.map"), false, 1)) {
             final long address0 = mapper.map(position(0), REGION_SIZE, MAP_OR_CREATE);
             final long address2 = mapper.map(position(2 * REGIONS_PER_FILE), REGION_SIZE, MAP_OR_CREATE);//closes file 0
             assertEquals(position(REGIONS_PER_FILE), mapper.nextFilePosition(position(1)), "file 0 closed, exists");
@@ -419,7 +394,7 @@ class RollingFileMapperTest {
     @Test
     void syncOfReadOnlyMapperDoesNothingAndClosedMapperRejectsSync() {
         final File baseFile = baseFile("sync-ro.map");
-        try (final FileMapper writer = readWrite(baseFile, false, 0, 2)) {
+        try (final FileMapper writer = readWrite(baseFile, false, 2)) {
             writeRegions(writer, 2 * REGIONS_PER_FILE);
         }
         final FileMapper mapper = readOnly(baseFile, 1);
@@ -435,14 +410,14 @@ class RollingFileMapperTest {
 
     @Test
     void negativePositionIsNotMapped() {
-        try (final FileMapper mapper = readWrite(baseFile("neg.map"), false, 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile("neg.map"), false, 2)) {
             assertEquals(NULL_ADDRESS, mapper.map(-REGION_SIZE, REGION_SIZE, MAP_OR_CREATE));
         }
     }
 
     @Test
     void mappingMustLieWithinOneFile() {
-        try (final FileMapper mapper = readWrite(baseFile("len.map"), false, 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile("len.map"), false, 2)) {
             final long lastRegion = MAX_FILE_SIZE - REGION_SIZE;
             assertThrows(IllegalArgumentException.class, () -> mapper.map(lastRegion, 2L * REGION_SIZE, MAP_OR_CREATE));
             assertThrows(IllegalArgumentException.class, () -> mapper.map(0, 0, MAP_OR_CREATE));
@@ -453,26 +428,12 @@ class RollingFileMapperTest {
     }
 
     @Test
-    void fileCreatedAheadIsReusedWhenMappingAnEarlierFile() {
-        final File baseFile = baseFile("reuse.map");
-        try (final FileMapper mapper = readWrite(baseFile, false, 1, 3)) {
-            final long address = mapper.map(position(REGIONS_PER_FILE), REGION_SIZE, MAP_OR_CREATE);
-            assertNotEquals(NULL_ADDRESS, address);
-            mapper.unmap(position(REGIONS_PER_FILE), address, REGION_SIZE);
-            assertTrue(mapper.toString().contains("|openFiles=2|"), mapper.toString());
-            //file 0 is new, file 1 is already open and reused when creating ahead
-            writeRegions(mapper, 1);
-            assertTrue(mapper.toString().contains("|openFiles=3|"), mapper.toString());
-        }
-    }
-
-    @Test
     void readOnlyMapperMapsFileCreatedAfterFailedAttempt() {
         final File baseFile = baseFile("later.map");
         try (final FileMapper reader = readOnly(baseFile, 2)) {
             assertEquals(NULL_ADDRESS, reader.map(position(0), REGION_SIZE, MAP_OR_CREATE));
             assertEquals(NULL_ADDRESS, reader.map(position(0), REGION_SIZE, MAP_OR_CREATE));
-            try (final FileMapper writer = readWrite(baseFile, false, 0, 2)) {
+            try (final FileMapper writer = readWrite(baseFile, false, 2)) {
                 writeRegions(writer, 1);
             }
             assertRegions(reader, 1);
@@ -481,7 +442,7 @@ class RollingFileMapperTest {
 
     @Test
     void positionBeyondMaxFileIndexIsRejected() {
-        try (final FileMapper mapper = readWrite(baseFile("max.map"), false, 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile("max.map"), false, 2)) {
             final long position = (Integer.MAX_VALUE + 1L) * MAX_FILE_SIZE;
             assertThrows(IllegalArgumentException.class, () -> mapper.map(position, REGION_SIZE, MAP_OR_CREATE));
         }
@@ -490,7 +451,7 @@ class RollingFileMapperTest {
     @Test
     void maxFileSizeNotMultipleOfRegionSizeIsRejected() {
         assertThrows(IllegalArgumentException.class, () -> RollingFileMapper.forReadWrite(baseFile("invalid.map"),
-                AccessMode.READ_WRITE, false, 0, REGION_SIZE + REGION_SIZE / 2, REGION_SIZE, false, 0, 2,
+                AccessMode.READ_WRITE, false, 0, REGION_SIZE + REGION_SIZE / 2, REGION_SIZE, false, 2,
                 FILE_INITIALISER));
     }
 
@@ -498,16 +459,13 @@ class RollingFileMapperTest {
     void invalidConfigurationIsRejected() {
         final File baseFile = baseFile("invalid.map");
         assertThrows(IllegalArgumentException.class, () -> RollingFileMapper.forReadWrite(baseFile,
-                AccessMode.READ_WRITE, false, 0, REGION_SIZE / 2, REGION_SIZE, false, 0, 2, FILE_INITIALISER));
-        assertThrows(IllegalArgumentException.class, () -> readWrite(baseFile, false, 2, 2),
-                "filesToCreateAhead must be smaller than maxOpenFiles");
-        assertThrows(IllegalArgumentException.class, () -> readWrite(baseFile, false, 0, 0));
-        assertThrows(IllegalArgumentException.class, () -> readWrite(baseFile, false, -1, 2));
+                AccessMode.READ_WRITE, false, 0, REGION_SIZE / 2, REGION_SIZE, false, 2, FILE_INITIALISER));
+        assertThrows(IllegalArgumentException.class, () -> readWrite(baseFile, false, 0));
     }
 
     @Test
     void closedMapperRejectsMappingAndClosesOnlyOnce() {
-        final FileMapper mapper = readWrite(baseFile("closed.map"), false, 0, 2);
+        final FileMapper mapper = readWrite(baseFile("closed.map"), false, 2);
         writeRegions(mapper, 1);
         assertFalse(mapper.isClosed());
         mapper.close();
@@ -518,29 +476,25 @@ class RollingFileMapperTest {
     }
 
     @Test
-    void mapIfExistsCreatesNoFileNorFilesAhead() {
+    void mapIfExistsCreatesNoFile() {
         final File baseFile = baseFile("exists.map");
-        try (final FileMapper mapper = readWrite(baseFile, false, 1, 3)) {
+        try (final FileMapper mapper = readWrite(baseFile, false, 3)) {
             assertEquals(NULL_ADDRESS, mapper.map(position(0), REGION_SIZE, MAP_IF_EXISTS));
             assertFalse(baseFile("exists_0.map").exists(), "file not created");
-            assertFalse(baseFile("exists_1.map").exists(), "file not created ahead");
 
             writeRegions(mapper, 1);
-            assertTrue(baseFile("exists_1.map").isFile(), "file created ahead by mapping");
-            final long address = mapper.map(position(REGIONS_PER_FILE), REGION_SIZE, MAP_IF_EXISTS);
-            assertNotEquals(NULL_ADDRESS, address, "file created ahead exists");
-            mapper.unmap(position(REGIONS_PER_FILE), address, REGION_SIZE);
-            assertEquals(NULL_ADDRESS, mapper.map(position(2 * REGIONS_PER_FILE), REGION_SIZE,
-                    MAP_IF_EXISTS));
-            assertFalse(baseFile("exists_2.map").exists(), "file not created");
-            assertFalse(baseFile("exists_3.map").exists(), "file not created ahead");
+            final long address = mapper.map(position(0), REGION_SIZE, MAP_IF_EXISTS);
+            assertNotEquals(NULL_ADDRESS, address, "file created by mapping exists");
+            mapper.unmap(position(0), address, REGION_SIZE);
+            assertEquals(NULL_ADDRESS, mapper.map(position(REGIONS_PER_FILE), REGION_SIZE, MAP_IF_EXISTS));
+            assertFalse(baseFile("exists_1.map").exists(), "file not created");
         }
     }
 
     @Test
     void mapIfExistsDoesNotExtendExpandableFile() {
         final File baseFile = baseFile("expand.map");
-        try (final FileMapper mapper = readWrite(baseFile, true, 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile, true, 2)) {
             writeRegions(mapper, 1);
             assertEquals(REGION_SIZE, baseFile("expand_0.map").length());
             assertEquals(NULL_ADDRESS, mapper.map(position(1), REGION_SIZE, MAP_IF_EXISTS));

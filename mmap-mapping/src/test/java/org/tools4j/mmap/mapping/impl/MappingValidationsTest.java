@@ -38,7 +38,6 @@ import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMappingLe
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateAddress;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateAheadMappingCacheSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFileSizeIncrement;
-import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFilesToCreateAhead;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFixedMappingLength;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateHugePageSizes;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateInitialPoolSize;
@@ -139,8 +138,6 @@ class MappingValidationsTest {
         invalid(() -> validateInitialPoolSize(-1));
         valid(() -> validateMaxOpenFiles(1));
         invalid(() -> validateMaxOpenFiles(0));
-        valid(() -> validateFilesToCreateAhead(0));
-        invalid(() -> validateFilesToCreateAhead(-1));
         valid(() -> validateRegionsToMapAhead(1));
         invalid(() -> validateRegionsToMapAhead(0));
     }

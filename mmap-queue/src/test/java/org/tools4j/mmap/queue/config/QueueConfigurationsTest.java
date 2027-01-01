@@ -48,14 +48,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_HEADER_FILES_TO_CREATE_AHEAD_DEFAULT;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_HEADER_FILES_TO_CREATE_AHEAD_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_HEADER_MAPPING_STRATEGY_DEFAULT;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_HEADER_MAPPING_STRATEGY_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_HEADER_REGION_CACHE_SIZE_PROPERTY;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_DEFAULT;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_PAYLOAD_MAPPING_STRATEGY_DEFAULT;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_PAYLOAD_MAPPING_STRATEGY_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.APPENDER_PAYLOAD_REGIONS_TO_MAP_AHEAD_PROPERTY;
@@ -200,12 +196,6 @@ class QueueConfigurationsTest {
                 intProperty(MAX_OPEN_APPENDER_PAYLOAD_FILES_PROPERTY,
                         QueueConfigurations::defaultMaxOpenAppenderPayloadFiles,
                         MAX_OPEN_APPENDER_PAYLOAD_FILES_DEFAULT, 19, "0"),
-                intProperty(APPENDER_HEADER_FILES_TO_CREATE_AHEAD_PROPERTY,
-                        QueueConfigurations::defaultAppenderHeaderFilesToCreateAhead,
-                        APPENDER_HEADER_FILES_TO_CREATE_AHEAD_DEFAULT, 1, "-1"),
-                intProperty(APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_PROPERTY,
-                        QueueConfigurations::defaultAppenderPayloadFilesToCreateAhead,
-                        APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_DEFAULT, 2, "-1"),
                 intProperty(POLLER_HEADER_REGION_CACHE_SIZE_PROPERTY,
                         QueueConfigurations::defaultPollerHeaderRegionCacheSize, cacheSize, 32, "3"),
                 intProperty(POLLER_HEADER_REGIONS_TO_MAP_AHEAD_PROPERTY,

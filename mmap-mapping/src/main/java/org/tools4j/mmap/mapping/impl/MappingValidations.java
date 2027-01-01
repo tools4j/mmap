@@ -229,10 +229,6 @@ public enum MappingValidations {
         }
     }
 
-    public static void validateFilesToCreateAhead(final int filesToCreateAhead) {
-        validateNonNegative("Files to create ahead", filesToCreateAhead);
-    }
-
     public static void validateTouchAheadLead(final long leadNanos) {
         validateNonNegative("Touch-ahead lead time", leadNanos);
     }

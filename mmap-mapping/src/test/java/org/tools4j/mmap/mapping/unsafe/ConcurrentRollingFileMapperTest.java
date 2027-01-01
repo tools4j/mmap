@@ -93,10 +93,9 @@ class ConcurrentRollingFileMapperTest {
     }
 
     private static ConcurrentRollingFileMapper.PerThreadFileMapper readWrite(final File baseFile,
-                                                                  final int filesToCreateAhead,
                                                                   final int maxOpenFiles) {
         return (ConcurrentRollingFileMapper.PerThreadFileMapper) ConcurrentRollingFileMapper.forReadWrite(baseFile,
-                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, false, filesToCreateAhead, maxOpenFiles,
+                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, false, maxOpenFiles,
                 FILE_INITIALISER);
     }
 
@@ -140,7 +139,7 @@ class ConcurrentRollingFileMapperTest {
         final int windowSize = 2 * REGION_SIZE;
         final int fileEnd = REGION_SIZE - Integer.BYTES;
         try (final FileMapper owner = ConcurrentRollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE, false,
-                0, MAX_FILE_SIZE, REGION_SIZE, true, 0, 4, FILE_INITIALISER);
+                0, MAX_FILE_SIZE, REGION_SIZE, true, 4, FILE_INITIALISER);
              final FileMapper reader = ConcurrentRollingFileMapper.forReadOnly(baseFile, MAX_FILE_SIZE, REGION_SIZE,
                      true, 4, FILE_INITIALISER)) {
             final FileMapper sibling = FileMappers.forThread(owner);
@@ -185,7 +184,7 @@ class ConcurrentRollingFileMapperTest {
         System.setProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY, MirrorMappingMode.OFF.name());
         try {
             writer = ConcurrentRollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE, expandFile, 0,
-                    MAX_FILE_SIZE, REGION_SIZE, true, 0, maxOpenFiles, FILE_INITIALISER);
+                    MAX_FILE_SIZE, REGION_SIZE, true, maxOpenFiles, FILE_INITIALISER);
         } finally {
             System.clearProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY);
         }
@@ -219,7 +218,7 @@ class ConcurrentRollingFileMapperTest {
         final int windowSize = 2 * REGION_SIZE;
         final long lastRegion = regionPosition(REGIONS_PER_FILE - 1);
         try (final FileMapper mapper = ConcurrentRollingFileMapper.forReadWrite(baseFile("allocation.map"),
-                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, true, 0, 4, FILE_INITIALISER)) {
+                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, true, 4, FILE_INITIALISER)) {
             mapAndUnmap(mapper, lastRegion, windowSize, ALLOCATION_WARMUP_MAPPINGS);
             final long before = THREAD_MX_BEAN.getCurrentThreadAllocatedBytes();
             mapAndUnmap(mapper, lastRegion, windowSize, ALLOCATION_MEASURED_MAPPINGS);
@@ -243,7 +242,7 @@ class ConcurrentRollingFileMapperTest {
     void mirrorMappingRejectsSiblingBeyondMaxOpenFiles() {
         assumeTrue(ContiguousMappings.support(false) == ContiguousMappingSupport.SUPPORTED, "mirror mapping");
         try (final FileMapper owner = ConcurrentRollingFileMapper.forReadWrite(baseFile("siblings.map"),
-                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, true, 0, 4, FILE_INITIALISER)) {
+                AccessMode.READ_WRITE, false, 0, MAX_FILE_SIZE, REGION_SIZE, true, 4, FILE_INITIALISER)) {
             assertTrue(FileMappers.forThread(owner).continuousAcrossFiles(), "sibling within max open files");
             final IllegalStateException e = assertThrows(IllegalStateException.class,
                     () -> FileMappers.forThread(owner));
@@ -255,7 +254,7 @@ class ConcurrentRollingFileMapperTest {
     @Test
     void writesRollOverFilesAndCanBeReadBackAfterEviction() {
         final int regions = 3 * REGIONS_PER_FILE;
-        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("data.map"), 0, 2)) {
+        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("data.map"), 2)) {
             assertEquals(AccessMode.READ_WRITE, mapper.accessMode());
             for (int region = 0; region < regions; region++) {
                 writeRegion(mapper, region, 0);
@@ -273,20 +272,8 @@ class ConcurrentRollingFileMapperTest {
     }
 
     @Test
-    void filesAreCreatedAhead() {
-        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("ahead.map"), 2, 3)) {
-            writeRegion(mapper, 0, 0);
-            assertTrue(baseFile("ahead_0.map").isFile());
-            assertTrue(baseFile("ahead_1.map").isFile());
-            assertTrue(baseFile("ahead_2.map").isFile());
-            assertFalse(baseFile("ahead_3.map").exists());
-            assertEquals(3, mapper.openFiles());
-        }
-    }
-
-    @Test
     void readOnlyDoesNotMapMissingFile() {
-        try (final FileMapper writer = readWrite(baseFile("ro.map"), 0, 2)) {
+        try (final FileMapper writer = readWrite(baseFile("ro.map"), 2)) {
             writeRegion(writer, 0, 0);
         }
         try (final FileMapper reader = ConcurrentRollingFileMapper.forReadOnly(baseFile("ro.map"), MAX_FILE_SIZE,
@@ -300,7 +287,7 @@ class ConcurrentRollingFileMapperTest {
 
     @Test
     void negativePositionIsNotMappedAndMappingMustLieWithinOneFile() {
-        try (final FileMapper mapper = readWrite(baseFile("args.map"), 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile("args.map"), 2)) {
             final long lastRegion = MAX_FILE_SIZE - REGION_SIZE;
             assertEquals(NULL_ADDRESS, mapper.map(-1, REGION_SIZE, MAP_OR_CREATE));
             assertThrows(IllegalArgumentException.class, () -> mapper.map(lastRegion, 2L * REGION_SIZE, MAP_OR_CREATE));
@@ -311,7 +298,7 @@ class ConcurrentRollingFileMapperTest {
 
     @Test
     void unmapReleasesMappingOfOpenFile() {
-        try (final FileMapper mapper = readWrite(baseFile("open.map"), 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile("open.map"), 2)) {
             final long address = mapper.map(filePosition(0), REGION_SIZE, MAP_OR_CREATE);
             final Path file0 = OsMappings.realPath(baseFile("open_0.map"));
             assertTrue(OsMappings.isMapped(file0));
@@ -322,7 +309,7 @@ class ConcurrentRollingFileMapperTest {
 
     @Test
     void unmapReleasesMappingOfAlreadyClosedFile() {
-        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("evicted.map"), 0, 2)) {
+        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("evicted.map"), 2)) {
             final long address0 = mapper.map(filePosition(0), REGION_SIZE, MAP_OR_CREATE);
             final Path file0 = OsMappings.realPath(baseFile("evicted_0.map"));
             final long address1 = mapper.map(filePosition(1), REGION_SIZE, MAP_OR_CREATE);
@@ -338,7 +325,7 @@ class ConcurrentRollingFileMapperTest {
 
     @Test
     void syncOpensEvictedFileOfMappingAgain() throws IOException {
-        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("sync.map"), 0, 2)) {
+        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("sync.map"), 2)) {
             final long address0 = mapper.map(filePosition(0), REGION_SIZE, MAP_OR_CREATE);
             final long address1 = mapper.map(filePosition(1), REGION_SIZE, MAP_OR_CREATE);
             final long address2 = mapper.map(filePosition(2), REGION_SIZE, MAP_OR_CREATE);//evicts file 0
@@ -357,8 +344,7 @@ class ConcurrentRollingFileMapperTest {
 
     @Test
     void syncOfPositionWithoutFileThrowsAndCreatesNoFile() {
-        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("sync-missing.map"), 0,
-                2)) {
+        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("sync-missing.map"), 2)) {
             final long address = mapper.map(filePosition(0), REGION_SIZE, MAP_OR_CREATE);
             assertThrows(IllegalStateException.class, () -> mapper.sync(filePosition(3), address, 0, REGION_SIZE));
             assertFalse(baseFile("sync-missing_3.map").exists());
@@ -369,7 +355,7 @@ class ConcurrentRollingFileMapperTest {
 
     @Test
     void nextFilePositionIsStartOfNextFileIfFileExistsAndCreatesNoFile() {
-        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("next.map"), 0, 2)) {
+        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("next.map"), 2)) {
             final long address0 = mapper.map(filePosition(0), REGION_SIZE, MAP_OR_CREATE);
             final long address2 = mapper.map(filePosition(2), REGION_SIZE, MAP_OR_CREATE);
             final long address3 = mapper.map(filePosition(3), REGION_SIZE, MAP_OR_CREATE);//evicts file 0
@@ -388,7 +374,7 @@ class ConcurrentRollingFileMapperTest {
 
     @Test
     void siblingSharesFilesAndIsReleasedWithOwner() {
-        final FileMapper owner = readWrite(baseFile("sibling.map"), 0, 2);
+        final FileMapper owner = readWrite(baseFile("sibling.map"), 2);
         final FileMapper sibling = FileMappers.forThread(owner);
         assertNotSame(owner, sibling);
         assertEquals(owner.accessMode(), sibling.accessMode());
@@ -410,7 +396,7 @@ class ConcurrentRollingFileMapperTest {
 
     @Test
     void closingSiblingReleasesOnlySibling() {
-        try (final FileMapper owner = readWrite(baseFile("release.map"), 0, 2)) {
+        try (final FileMapper owner = readWrite(baseFile("release.map"), 2)) {
             final FileMapper sibling = FileMappers.forThread(owner);
             writeRegion(sibling, 0, 0);
             sibling.close();
@@ -426,7 +412,7 @@ class ConcurrentRollingFileMapperTest {
 
     @Test
     void atMostMaxOpenFilesPerThreadFileMappers() {
-        try (final FileMapper owner = readWrite(baseFile("limit.map"), 0, 2)) {
+        try (final FileMapper owner = readWrite(baseFile("limit.map"), 2)) {
             FileMappers.forThread(owner);
             assertThrows(IllegalStateException.class, () -> FileMappers.forThread(owner));
         }
@@ -446,7 +432,7 @@ class ConcurrentRollingFileMapperTest {
         final Queue<Throwable> failures = new ConcurrentLinkedQueue<>();
         final AtomicIntegerArray progress = new AtomicIntegerArray(2);
         final AtomicBoolean stop = new AtomicBoolean();
-        try (final FileMapper owner = readWrite(baseFile, 0, maxOpenFiles)) {
+        try (final FileMapper owner = readWrite(baseFile, maxOpenFiles)) {
             final FileMapper[] mappers = {owner, FileMappers.forThread(owner)};
             final CyclicBarrier start = new CyclicBarrier(mappers.length);
             final Thread[] threads = new Thread[mappers.length];
@@ -532,7 +518,7 @@ class ConcurrentRollingFileMapperTest {
     void expandableFilesGrowOnDemand() {
         final File baseFile = baseFile("grow.map");
         try (final FileMapper mapper = ConcurrentRollingFileMapper.forReadWrite(baseFile, AccessMode.READ_WRITE,
-                true, 0, MAX_FILE_SIZE, REGION_SIZE, false, 0, 2, FILE_INITIALISER)) {
+                true, 0, MAX_FILE_SIZE, REGION_SIZE, false, 2, FILE_INITIALISER)) {
             writeRegion(mapper, 0, 0);
             assertEquals(REGION_SIZE, baseFile("grow_0.map").length());
             writeRegion(mapper, REGIONS_PER_FILE + 1, 0);
@@ -543,7 +529,7 @@ class ConcurrentRollingFileMapperTest {
 
     @Test
     void positionBeyondMaxFileIndexIsRejected() {
-        try (final FileMapper mapper = readWrite(baseFile("max.map"), 0, 2)) {
+        try (final FileMapper mapper = readWrite(baseFile("max.map"), 2)) {
             final long position = (Integer.MAX_VALUE + 1L) * MAX_FILE_SIZE;
             assertThrows(IllegalArgumentException.class, () -> mapper.map(position, REGION_SIZE, MAP_OR_CREATE));
         }
@@ -553,27 +539,22 @@ class ConcurrentRollingFileMapperTest {
     void invalidConfigurationIsRejected() {
         final File baseFile = baseFile("invalid.map");
         assertThrows(IllegalArgumentException.class, () -> ConcurrentRollingFileMapper.forReadWrite(baseFile,
-                AccessMode.READ_WRITE, false, 0, REGION_SIZE + REGION_SIZE / 2, REGION_SIZE, false, 0, 2,
+                AccessMode.READ_WRITE, false, 0, REGION_SIZE + REGION_SIZE / 2, REGION_SIZE, false, 2,
                 FILE_INITIALISER));
-        assertThrows(IllegalArgumentException.class, () -> readWrite(baseFile, 2, 2),
-                "filesToCreateAhead must be smaller than maxOpenFiles");
     }
 
     @Test
-    void mapIfExistsCreatesNoFileNorFilesAhead() {
-        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("exists.map"), 1, 3)) {
+    void mapIfExistsCreatesNoFile() {
+        try (final ConcurrentRollingFileMapper.PerThreadFileMapper mapper = readWrite(baseFile("exists.map"), 3)) {
             assertEquals(NULL_ADDRESS, mapper.map(filePosition(0), REGION_SIZE, MAP_IF_EXISTS));
             assertFalse(baseFile("exists_0.map").exists(), "file not created");
-            assertFalse(baseFile("exists_1.map").exists(), "file not created ahead");
 
             writeRegion(mapper, 0, 0);
-            assertTrue(baseFile("exists_1.map").isFile(), "file created ahead by mapping");
-            final long address = mapper.map(filePosition(1), REGION_SIZE, MAP_IF_EXISTS);
-            assertNotEquals(NULL_ADDRESS, address, "file created ahead exists");
-            mapper.unmap(filePosition(1), address, REGION_SIZE);
-            assertEquals(NULL_ADDRESS, mapper.map(filePosition(2), REGION_SIZE, MAP_IF_EXISTS));
-            assertFalse(baseFile("exists_2.map").exists(), "file not created");
-            assertFalse(baseFile("exists_3.map").exists(), "file not created ahead");
+            final long address = mapper.map(filePosition(0), REGION_SIZE, MAP_IF_EXISTS);
+            assertNotEquals(NULL_ADDRESS, address, "file created by mapping exists");
+            mapper.unmap(filePosition(0), address, REGION_SIZE);
+            assertEquals(NULL_ADDRESS, mapper.map(filePosition(1), REGION_SIZE, MAP_IF_EXISTS));
+            assertFalse(baseFile("exists_1.map").exists(), "file not created");
         }
     }
 }

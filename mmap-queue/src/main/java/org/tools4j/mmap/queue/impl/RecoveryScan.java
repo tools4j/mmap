@@ -155,7 +155,7 @@ enum RecoveryScan {
                        final ScanHandler handler) {
         try (final DynamicMapping header = Mappings.dynamicMapping(files.headerFile(), OpenMode.READ_ONLY_LAZY,
                 headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
-                        config.pollerConfig().maxOpenHeaderFiles(), 0, false));
+                        config.pollerConfig().maxOpenHeaderFiles(), false));
              final Payloads payloads = new Payloads(files, config)) {
             long endIndex = fromIndex;
             long entries = 0;
@@ -213,7 +213,7 @@ enum RecoveryScan {
         Payloads(final QueueFiles files, final QueueConfig queueConfig) {
             this.files = requireNonNull(files);
             this.config = payloadMappingConfig(queueConfig, MappingStrategyConfig.getDefaultSync(),
-                    queueConfig.pollerConfig().maxOpenPayloadFiles(), 0, false);
+                    queueConfig.pollerConfig().maxOpenPayloadFiles(), false);
             this.maxEntryLength = queueConfig.maxEntryLength();
             this.indexBuffer = queueConfig.checksumMode() == ChecksumMode.ON ?
                     MemoryBuffers.allocateDirect(Long.BYTES) : null;

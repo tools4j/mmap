@@ -32,7 +32,6 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 import static java.util.Objects.requireNonNull;
 import static org.tools4j.mmap.mapping.impl.MappingConfigDefaults.MAPPING_CONFIG_DEFAULTS;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFileSizes;
-import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFilesToCreateAhead;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxFileSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxOpenFiles;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMinFileSize;
@@ -40,8 +39,8 @@ import static org.tools4j.mmap.mapping.impl.MappingValidations.validateRegionSiz
 
 
 public record MappingConfigImpl(long minFileSize, long maxFileSize, int regionSize, boolean overlap, boolean expandFile,
-                                boolean rollFiles, int maxOpenFiles, int filesToCreateAhead,
-                                FileInitialiser fileInitialiser, MappingStrategyConfig mappingStrategy,
+                                boolean rollFiles, int maxOpenFiles, FileInitialiser fileInitialiser,
+                                MappingStrategyConfig mappingStrategy,
                                 LifecycleListener lifecycleListener, ErrorListener errorListener)
         implements MappingConfig {
     public MappingConfigImpl() {
@@ -50,7 +49,7 @@ public record MappingConfigImpl(long minFileSize, long maxFileSize, int regionSi
 
     public MappingConfigImpl(final MappingConfig toCopy) {
         this(toCopy.minFileSize(), toCopy.maxFileSize(), toCopy.regionSize(), toCopy.overlap(), toCopy.expandFile(),
-                toCopy.rollFiles(), toCopy.maxOpenFiles(), toCopy.filesToCreateAhead(), toCopy.fileInitialiser(),
+                toCopy.rollFiles(), toCopy.maxOpenFiles(), toCopy.fileInitialiser(),
                 toCopy.mappingStrategy().toImmutableConfig(), toCopy.lifecycleListener(), toCopy.errorListener());
     }
 
@@ -59,7 +58,6 @@ public record MappingConfigImpl(long minFileSize, long maxFileSize, int regionSi
         validateMaxFileSize(maxFileSize);
         validateRegionSize(regionSize);
         validateMaxOpenFiles(maxOpenFiles);
-        validateFilesToCreateAhead(filesToCreateAhead);
         requireNonNull(fileInitialiser);
         requireNonNull(mappingStrategy);
         requireNonNull(lifecycleListener);
@@ -86,7 +84,6 @@ public record MappingConfigImpl(long minFileSize, long maxFileSize, int regionSi
                 "|expandFile=" + config.expandFile() +
                 "|rollFiles=" + config.rollFiles() +
                 "|maxOpenFiles=" + config.maxOpenFiles() +
-                "|filesToCreateAhead=" + config.filesToCreateAhead() +
                 "|fileInitialiser=" + config.fileInitialiser() +
                 "|mappingStrategy=" + config.mappingStrategy() +
                 "|lifecycleListener=" + config.lifecycleListener() +

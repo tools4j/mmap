@@ -27,9 +27,7 @@ import org.tools4j.mmap.queue.config.AppenderConfig;
 import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderAppendingCapacity;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderHeaderFilesToCreateAhead;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderHeaderMappingStrategy;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderPayloadFilesToCreateAhead;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderPayloadMappingStrategy;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderPrefillHeaderFiles;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultAppenderPrefillPayloadFiles;
@@ -70,16 +68,6 @@ public enum AppenderConfigDefaults implements AppenderConfig {
     }
 
     @Override
-    public int headerFilesToCreateAhead() {
-        return defaultAppenderHeaderFilesToCreateAhead();
-    }
-
-    @Override
-    public int payloadFilesToCreateAhead() {
-        return defaultAppenderPayloadFilesToCreateAhead();
-    }
-
-    @Override
     public boolean prefillHeaderFiles() {
         return defaultAppenderPrefillHeaderFiles();
     }
@@ -97,8 +85,6 @@ public enum AppenderConfigDefaults implements AppenderConfig {
                 "|payloadMappingStrategy=" + payloadMappingStrategy() +
                 "|maxOpenHeaderFiles=" + maxOpenHeaderFiles() +
                 "|maxOpenPayloadFiles=" + maxOpenPayloadFiles() +
-                "|headerFilesToCreateAhead=" + headerFilesToCreateAhead() +
-                "|payloadFilesToCreateAhead=" + payloadFilesToCreateAhead() +
                 "|prefillHeaderFiles=" + prefillHeaderFiles() +
                 "|prefillPayloadFiles=" + prefillPayloadFiles();
     }

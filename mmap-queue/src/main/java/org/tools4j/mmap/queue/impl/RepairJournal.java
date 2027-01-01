@@ -197,7 +197,6 @@ final class RepairJournal {
                 .expandFile(true)
                 .rollFiles(false)
                 .maxOpenFiles(1)
-                .filesToCreateAhead(0)
                 .mappingStrategy(MappingStrategyConfig.getDefaultSync())
                 .lifecycleListener(queueConfig.lifecycleListener())
                 .errorListener(queueConfig.errorListener())

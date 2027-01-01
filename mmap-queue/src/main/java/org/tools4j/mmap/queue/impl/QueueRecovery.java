@@ -422,6 +422,6 @@ enum QueueRecovery {
     /** Returns the config of a header mapping with a synchronous mapping strategy */
     private static MappingConfig headerConfig(final QueueConfig config) {
         return headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
-                config.appenderConfig().maxOpenHeaderFiles(), 0, false);
+                config.appenderConfig().maxOpenHeaderFiles(), false);
     }
 }

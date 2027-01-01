@@ -408,7 +408,7 @@ public final class QueueAdminImpl implements QueueAdmin {
             final long last;
             try (final DynamicMutableMapping header = Mappings.dynamicMutableMapping(files.headerFile(),
                     OpenMode.OPEN_OR_CREATE, headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
-                            config.appenderConfig().maxOpenHeaderFiles(), 0, false))) {
+                            config.appenderConfig().maxOpenHeaderFiles(), false))) {
                 last = Headers.binarySearchLastIndex(header, size);
                 Headers.clearHeaders(header, size, last, files.queueName());
             }
@@ -730,7 +730,7 @@ public final class QueueAdminImpl implements QueueAdmin {
                                                          final ObjLongConsumer<? super M> consumer) {
         final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
         final MappingConfig payloadConfig = payloadMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
-                config.pollerConfig().maxOpenPayloadFiles(), 0, false);
+                config.pollerConfig().maxOpenPayloadFiles(), false);
         final List<M> payloads = new ArrayList<>(Collections.nCopies(Headers.MAX_APPENDERS, null));
         try (final DynamicMapping header = readHeader(layout)) {
             long index = Index.FIRST;
@@ -773,7 +773,7 @@ public final class QueueAdminImpl implements QueueAdmin {
     private DynamicMapping readHeader(final QueueLayoutConfig layout) {
         final QueueConfig config = QueueLayoutConfigs.applyLayout(defaults, layout);
         return Mappings.dynamicMapping(files.headerFile(), OpenMode.READ_ONLY_LAZY, headerMappingConfig(config,
-                MappingStrategyConfig.getDefaultSync(), config.pollerConfig().maxOpenHeaderFiles(), 0, false));
+                MappingStrategyConfig.getDefaultSync(), config.pollerConfig().maxOpenHeaderFiles(), false));
     }
 
     private void storeChecksum(final MutableMemoryBuffer buffer, final long index, final int maxEntryLength,

@@ -101,14 +101,6 @@ public interface MappingConfig {
     int maxOpenFiles();
 
     /**
-     * Returns the number of files to create ahead if file rolling is used, that is, before they are actually used
-     * for mappings.
-     *
-     * @return the number of files to create ahead if {@linkplain #rollFiles() file rolling} is used, zero if none
-     */
-    int filesToCreateAhead();
-
-    /**
      * Returns the file initialiser, providing the hook invoked before a file or its new space is accessed through a
      * mapping, for instance {@link FileInitialiser#LAZY} leaving new file space sparse, or {@link FileInitialiser#ZERO}
      * allocating it by writing zero bytes.

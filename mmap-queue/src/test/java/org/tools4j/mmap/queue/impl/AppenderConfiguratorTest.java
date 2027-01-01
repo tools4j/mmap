@@ -75,16 +75,6 @@ class AppenderConfiguratorTest {
             }
 
             @Override
-            public int headerFilesToCreateAhead() {
-                return -1;
-            }
-
-            @Override
-            public int payloadFilesToCreateAhead() {
-                return -1;
-            }
-
-            @Override
             public boolean prefillHeaderFiles() {
                 return false;
             }
@@ -102,7 +92,7 @@ class AppenderConfiguratorTest {
     }
 
     private static AppenderConfig customDefaults() {
-        return new AppenderConfigImpl(2048, STRATEGY_A, STRATEGY_B, 5, 6, 1, 2, true, false);
+        return new AppenderConfigImpl(2048, STRATEGY_A, STRATEGY_B, 5, 6, true, false);
     }
 
     @Test
@@ -113,9 +103,6 @@ class AppenderConfiguratorTest {
         assertEquals(QueueConfigurations.defaultAppenderPayloadMappingStrategy(), config.payloadMappingStrategy());
         assertEquals(QueueConfigurations.defaultMaxOpenAppenderHeaderFiles(), config.maxOpenHeaderFiles());
         assertEquals(QueueConfigurations.defaultMaxOpenAppenderPayloadFiles(), config.maxOpenPayloadFiles());
-        assertEquals(QueueConfigurations.defaultAppenderHeaderFilesToCreateAhead(), config.headerFilesToCreateAhead());
-        assertEquals(QueueConfigurations.defaultAppenderPayloadFilesToCreateAhead(),
-                config.payloadFilesToCreateAhead());
     }
 
     @Test
@@ -131,11 +118,9 @@ class AppenderConfiguratorTest {
                 .payloadMappingStrategy(STRATEGY_A)
                 .maxOpenHeaderFiles(7)
                 .maxOpenPayloadFiles(8)
-                .headerFilesToCreateAhead(0)
-                .payloadFilesToCreateAhead(3)
                 .prefillHeaderFiles(false)
                 .prefillPayloadFiles(true);
-        assertEquals(new AppenderConfigImpl(512, STRATEGY_B, STRATEGY_A, 7, 8, 0, 3, false, true),
+        assertEquals(new AppenderConfigImpl(512, STRATEGY_B, STRATEGY_A, 7, 8, false, true),
                 config.toImmutableAppenderConfig());
     }
 
@@ -146,10 +131,8 @@ class AppenderConfiguratorTest {
                 .mappingStrategy(STRATEGY_B)
                 .maxOpenHeaderFiles(7)
                 .maxOpenPayloadFiles(8)
-                .headerFilesToCreateAhead(0)
-                .payloadFilesToCreateAhead(0)
                 .prefillFiles(false);
-        assertEquals(new AppenderConfigImpl(512, STRATEGY_B, STRATEGY_B, 7, 8, 0, 0, false, false),
+        assertEquals(new AppenderConfigImpl(512, STRATEGY_B, STRATEGY_B, 7, 8, false, false),
                 config.toImmutableAppenderConfig());
         config.reset();
         assertEquals(customDefaults(), config.toImmutableAppenderConfig());
@@ -171,13 +154,6 @@ class AppenderConfiguratorTest {
         final AppenderConfigurator config = AppenderConfigurator.configure(customDefaults()).appendingCapacity(512);
         assertEquals(2048, config.appendingCapacity(0).appendingCapacity());
         assertThrows(IllegalArgumentException.class, () -> config.appendingCapacity(-1));
-    }
-
-    @Test
-    void negativeFilesToCreateAheadIsRejected() {
-        final AppenderConfigurator config = AppenderConfigurator.configure();
-        assertThrows(IllegalArgumentException.class, () -> config.headerFilesToCreateAhead(-1));
-        assertThrows(IllegalArgumentException.class, () -> config.payloadFilesToCreateAhead(-1));
     }
 
     @Test
@@ -232,13 +208,13 @@ class AppenderConfiguratorTest {
     void immutableConfigIsSnapshot() {
         final AppenderConfigurator config = AppenderConfigurator.configure(customDefaults());
         final AppenderConfig immutable = config.toImmutableAppenderConfig();
-        config.mappingStrategy(STRATEGY_B).maxOpenHeaderFiles(9).headerFilesToCreateAhead(4);
+        config.mappingStrategy(STRATEGY_B).maxOpenHeaderFiles(9);
         assertEquals(customDefaults(), immutable);
         assertSame(immutable, immutable.toImmutableAppenderConfig());
         assertThrows(NullPointerException.class,
-                () -> new AppenderConfigImpl(0, null, STRATEGY_A, 1, 1, 0, 0, false, false));
+                () -> new AppenderConfigImpl(0, null, STRATEGY_A, 1, 1, false, false));
         assertThrows(NullPointerException.class,
-                () -> new AppenderConfigImpl(0, STRATEGY_A, null, 1, 1, 0, 0, false, false));
+                () -> new AppenderConfigImpl(0, STRATEGY_A, null, 1, 1, false, false));
     }
 
     @Test

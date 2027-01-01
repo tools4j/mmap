@@ -121,17 +121,6 @@ public interface MappingConfigurator extends MappingConfig {
     MappingConfigurator maxOpenFiles(int maxOpenFiles);
 
     /**
-     * Sets the number of files to create ahead if file rolling is used, that is, before they are actually used for
-     * mappings.
-     *
-     * @param filesToCreateAhead the number of files to create ahead, zero to disable or a positive number to enable
-     * @return this configurator for method chaining
-     * @throws IllegalArgumentException if files to create ahead is negative
-     * @see #rollFiles(boolean)
-     */
-    MappingConfigurator filesToCreateAhead(int filesToCreateAhead);
-
-    /**
      * Sets the file initialiser, providing the hook invoked before a file or its new space is accessed through a
      * mapping.
      *

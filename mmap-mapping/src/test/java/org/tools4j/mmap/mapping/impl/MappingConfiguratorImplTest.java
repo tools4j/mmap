@@ -87,11 +87,6 @@ class MappingConfiguratorImplTest {
         }
 
         @Override
-        public int filesToCreateAhead() {
-            return -1;
-        }
-
-        @Override
         public FileInitialiser fileInitialiser() {
             return null;
         }
@@ -129,7 +124,6 @@ class MappingConfiguratorImplTest {
         assertEquals(MappingConfigurations.defaultMaxFileSize(), config.maxFileSize());
         assertEquals(MappingConfigurations.defaultRegionSize(), config.regionSize());
         assertEquals(MappingConfigurations.defaultMaxOpenFiles(), config.maxOpenFiles());
-        assertEquals(MappingConfigurations.defaultFilesToCreateAhead(), config.filesToCreateAhead());
         assertSame(MappingConfigurations.defaultFileInitialiser(), config.fileInitialiser());
         assertSame(MAPPING_STRATEGY_CONFIG_DEFAULTS, config.mappingStrategy());
         assertSame(MappingConfigurations.defaultLifecycleListener(), config.lifecycleListener());
@@ -141,7 +135,7 @@ class MappingConfiguratorImplTest {
         final MappingConfig defaults = MappingConfigurator.configure()
                 .minFileSize(FILE_SIZE).maxFileSize(2 * FILE_SIZE).regionSize(REGION_SIZE)
                 .overlap(false).expandFile(true).rollFiles(false).maxOpenFiles(7)
-                .filesToCreateAhead(2).fileInitialiser(FileInitialiser.ZERO)
+                .fileInitialiser(FileInitialiser.ZERO)
                 .mappingStrategy(MappingStrategyConfig.getDefaultSync())
                 .lifecycleListener(LifecycleListener.NO_OP).errorListener(ErrorListener.NO_OP);
         final MappingConfigurator config = MappingConfigurator.configure(defaults);
@@ -152,7 +146,6 @@ class MappingConfiguratorImplTest {
         assertTrue(config.expandFile());
         assertFalse(config.rollFiles());
         assertEquals(7, config.maxOpenFiles());
-        assertEquals(2, config.filesToCreateAhead());
         assertSame(FileInitialiser.ZERO, config.fileInitialiser());
         assertSame(MappingStrategyConfig.getDefaultSync(), config.mappingStrategy());
         assertSame(LifecycleListener.NO_OP, config.lifecycleListener());
@@ -163,16 +156,15 @@ class MappingConfiguratorImplTest {
     void explicitValuesOverrideDefaults() {
         final MappingConfig defaults = MappingConfigurator.configure()
                 .minFileSize(FILE_SIZE).regionSize(REGION_SIZE).overlap(true).rollFiles(true).maxOpenFiles(7)
-                .filesToCreateAhead(2).fileInitialiser(FileInitialiser.MINUS_ONE);
+                .fileInitialiser(FileInitialiser.MINUS_ONE);
         final MappingConfigurator config = MappingConfigurator.configure(defaults)
                 .minFileSize(0).regionSize(2 * REGION_SIZE).overlap(false).rollFiles(false).maxOpenFiles(1)
-                .filesToCreateAhead(0).fileInitialiser(FileInitialiser.LAZY);
+                .fileInitialiser(FileInitialiser.LAZY);
         assertEquals(0, config.minFileSize());
         assertEquals(2 * REGION_SIZE, config.regionSize());
         assertFalse(config.overlap());
         assertFalse(config.rollFiles());
         assertEquals(1, config.maxOpenFiles());
-        assertEquals(0, config.filesToCreateAhead());
         assertSame(FileInitialiser.LAZY, config.fileInitialiser());
     }
 
@@ -202,7 +194,6 @@ class MappingConfiguratorImplTest {
         assertThrows(IllegalArgumentException.class, () -> config.maxFileSize(0));
         assertThrows(IllegalArgumentException.class, () -> config.regionSize(REGION_SIZE + 1));
         assertThrows(IllegalArgumentException.class, () -> config.maxOpenFiles(-1));
-        assertThrows(IllegalArgumentException.class, () -> config.filesToCreateAhead(-1));
         assertThrows(NullPointerException.class, () -> config.fileInitialiser(null));
         assertThrows(NullPointerException.class, () -> config.mappingStrategy((MappingStrategyConfig) null));
         assertThrows(NullPointerException.class, () -> config.lifecycleListener(null));
@@ -211,12 +202,11 @@ class MappingConfiguratorImplTest {
 
     @Test
     void resetRestoresDefaults() {
-        final MappingConfig defaults = MappingConfigurator.configure().maxOpenFiles(7).filesToCreateAhead(2);
+        final MappingConfig defaults = MappingConfigurator.configure().maxOpenFiles(7);
         final MappingConfigurator config = MappingConfigurator.configure(defaults)
-                .maxOpenFiles(1).filesToCreateAhead(0).rollFiles(!defaults.rollFiles());
+                .maxOpenFiles(1).rollFiles(!defaults.rollFiles());
         config.reset();
         assertEquals(7, config.maxOpenFiles());
-        assertEquals(2, config.filesToCreateAhead());
         assertEquals(defaults.rollFiles(), config.rollFiles());
     }
 
@@ -224,7 +214,7 @@ class MappingConfiguratorImplTest {
     void toStringShowsUnresolvedValuesAndDefaults() {
         final MappingConfigurator config = MappingConfigurator.configure(UNSET_DEFAULTS);
         assertEquals("MappingConfiguratorImpl:minFileSize=-1|maxFileSize=0|regionSize=0|overlap=null" +
-                "|expandFile=null|rollFiles=null|maxOpenFiles=0|filesToCreateAhead=-1|fileInitialiser=null" +
+                "|expandFile=null|rollFiles=null|maxOpenFiles=0|fileInitialiser=null" +
                 "|mappingStrategy=null" +
                 "|lifecycleListener=null" +
                 "|errorListener=null|defaults=UNSET_DEFAULTS",
@@ -232,7 +222,7 @@ class MappingConfiguratorImplTest {
         config.maxOpenFiles(5);
         config.rollFiles();
         assertEquals("MappingConfiguratorImpl:minFileSize=-1|maxFileSize=0|regionSize=0|overlap=null" +
-                "|expandFile=null|rollFiles=false|maxOpenFiles=5|filesToCreateAhead=-1|fileInitialiser=null" +
+                "|expandFile=null|rollFiles=false|maxOpenFiles=5|fileInitialiser=null" +
                 "|mappingStrategy=null" +
                 "|lifecycleListener=null" +
                 "|errorListener=null|defaults=UNSET_DEFAULTS",

@@ -78,10 +78,10 @@ class MappingConfigImplTest {
     void invalidIndividualValuesAreRejected() {
         final MappingStrategyConfig strategy = MappingStrategyConfig.configure().toImmutableConfig();
         assertThrows(IllegalArgumentException.class, () -> new MappingConfigImpl(3, REGION_SIZE, REGION_SIZE, true,
-                true, true, 1, 0, FileInitialiser.ZERO, strategy, LifecycleListener.NO_OP, ErrorListener.NO_OP));
+                true, true, 1, FileInitialiser.ZERO, strategy, LifecycleListener.NO_OP, ErrorListener.NO_OP));
         assertThrows(IllegalArgumentException.class, () -> new MappingConfigImpl(0, REGION_SIZE, REGION_SIZE, true,
-                true, true, 0, 0, FileInitialiser.ZERO, strategy, LifecycleListener.NO_OP, ErrorListener.NO_OP));
+                true, true, 0, FileInitialiser.ZERO, strategy, LifecycleListener.NO_OP, ErrorListener.NO_OP));
         assertThrows(IllegalArgumentException.class, () -> new MappingConfigImpl(0, REGION_SIZE, REGION_SIZE + 1,
-                true, true, true, 1, 0, FileInitialiser.ZERO, strategy, LifecycleListener.NO_OP, ErrorListener.NO_OP));
+                true, true, true, 1, FileInitialiser.ZERO, strategy, LifecycleListener.NO_OP, ErrorListener.NO_OP));
     }
 }

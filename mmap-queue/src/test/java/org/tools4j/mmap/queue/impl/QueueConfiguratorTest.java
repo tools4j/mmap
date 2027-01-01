@@ -73,7 +73,7 @@ class QueueConfiguratorTest {
     private static QueueConfig customDefaults() {
         return new QueueConfigImpl(5, FILE_SIZE, 2 * FILE_SIZE, 4 * FILE_SIZE, 8 * FILE_SIZE,
                 REGION_SIZE, 2 * REGION_SIZE, 4096, true, false, false, true, SyncMode.OFF, ChecksumMode.ON,
-                new AppenderConfigImpl(0, STRATEGY_A, STRATEGY_B, 11, 12, 1, 2, true, true),
+                new AppenderConfigImpl(0, STRATEGY_A, STRATEGY_B, 11, 12, true, true),
                 new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_B, 21, 22),
                 new ReaderConfigImpl(false, STRATEGY_B, STRATEGY_A, 31, 32),
                 new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_A, 41, 42),
@@ -152,8 +152,7 @@ class QueueConfiguratorTest {
 
     @Test
     void explicitValuesOverrideDefaultsUntilReset() {
-        final AppenderConfig appenderConfig = new AppenderConfigImpl(0, STRATEGY_B, STRATEGY_B, 13, 14, 3, 4, false,
-                true);
+        final AppenderConfig appenderConfig = new AppenderConfigImpl(0, STRATEGY_B, STRATEGY_B, 13, 14, false, true);
         final ReaderConfig pollerConfig = new ReaderConfigImpl(false, STRATEGY_B, STRATEGY_B, 23, 24);
         final ReaderConfig entryReaderConfig = new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_B, 33, 34);
         final ReaderConfig entryIteratorConfig = new ReaderConfigImpl(false, STRATEGY_B, STRATEGY_A, 43, 44);
@@ -255,14 +254,12 @@ class QueueConfiguratorTest {
     }
 
     @Test
-    void maxOpenFilesAndFilesToCreateAheadApplyToAllAccessorsKeepingOtherDefaults() {
+    void maxOpenFilesApplyToAllAccessorsKeepingOtherDefaults() {
         final QueueConfig defaults = customDefaults();
         final QueueConfig config = QueueConfig.configure(defaults)
                 .maxOpenHeaderFiles(61)
-                .maxOpenPayloadFiles(62)
-                .headerFilesToCreateAhead(3)
-                .payloadFilesToCreateAhead(4);
-        assertEquals(new AppenderConfigImpl(0, STRATEGY_A, STRATEGY_B, 61, 62, 3, 4, true, true),
+                .maxOpenPayloadFiles(62);
+        assertEquals(new AppenderConfigImpl(0, STRATEGY_A, STRATEGY_B, 61, 62, true, true),
                 config.appenderConfig().toImmutableAppenderConfig());
         assertEquals(new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_B, 61, 62),
                 config.pollerConfig().toImmutableReaderConfig());
@@ -280,7 +277,7 @@ class QueueConfiguratorTest {
         final MappingStrategyConfig async = MappingStrategyConfig.getDefaultAsync();
         final QueueConfigurator config = QueueConfig.configure(customDefaults())
                 .mappingStrategy(MappingStrategy.SyncMappingStrategy);
-        assertEquals(new AppenderConfigImpl(0, sync, sync, 11, 12, 1, 2, true, true),
+        assertEquals(new AppenderConfigImpl(0, sync, sync, 11, 12, true, true),
                 config.appenderConfig().toImmutableAppenderConfig());
         assertEquals(new ReaderConfigImpl(false, sync, sync, 21, 22), config.pollerConfig().toImmutableReaderConfig());
         assertEquals(new ReaderConfigImpl(false, sync, sync, 31, 32),
@@ -290,7 +287,7 @@ class QueueConfiguratorTest {
         assertEquals(new IndexReaderConfigImpl(sync, 51), config.indexReaderConfig().toImmutableIndexReaderConfig());
 
         config.headerMappingStrategy(MappingStrategy.AsyncMappingStrategy);
-        assertEquals(new AppenderConfigImpl(0, async, sync, 11, 12, 1, 2, true, true),
+        assertEquals(new AppenderConfigImpl(0, async, sync, 11, 12, true, true),
                 config.appenderConfig().toImmutableAppenderConfig());
         assertEquals(new ReaderConfigImpl(false, async, sync, 21, 22), config.pollerConfig().toImmutableReaderConfig());
         assertEquals(new ReaderConfigImpl(false, async, sync, 31, 32),
@@ -300,7 +297,7 @@ class QueueConfiguratorTest {
         assertEquals(new IndexReaderConfigImpl(async, 51), config.indexReaderConfig().toImmutableIndexReaderConfig());
 
         config.payloadMappingStrategy(MappingStrategy.AsyncMappingStrategy);
-        assertEquals(new AppenderConfigImpl(0, async, async, 11, 12, 1, 2, true, true),
+        assertEquals(new AppenderConfigImpl(0, async, async, 11, 12, true, true),
                 config.appenderConfig().toImmutableAppenderConfig());
         assertEquals(new ReaderConfigImpl(false, async, async, 21, 22),
                 config.pollerConfig().toImmutableReaderConfig());

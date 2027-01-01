@@ -34,8 +34,6 @@ public record AppenderConfigImpl(int appendingCapacity,
                                  MappingStrategyConfig payloadMappingStrategy,
                                  int maxOpenHeaderFiles,
                                  int maxOpenPayloadFiles,
-                                 int headerFilesToCreateAhead,
-                                 int payloadFilesToCreateAhead,
                                  boolean prefillHeaderFiles,
                                  boolean prefillPayloadFiles) implements AppenderConfig {
     public AppenderConfigImpl() {
@@ -44,8 +42,8 @@ public record AppenderConfigImpl(int appendingCapacity,
 
     public AppenderConfigImpl(final AppenderConfig config) {
         this(config.appendingCapacity(), config.headerMappingStrategy(), config.payloadMappingStrategy(),
-                config.maxOpenHeaderFiles(), config.maxOpenPayloadFiles(), config.headerFilesToCreateAhead(),
-                config.payloadFilesToCreateAhead(), config.prefillHeaderFiles(), config.prefillPayloadFiles());
+                config.maxOpenHeaderFiles(), config.maxOpenPayloadFiles(), config.prefillHeaderFiles(),
+                config.prefillPayloadFiles());
     }
 
     public AppenderConfigImpl(final int appendingCapacity,
@@ -53,8 +51,6 @@ public record AppenderConfigImpl(int appendingCapacity,
                               final MappingStrategyConfig payloadMappingStrategy,
                               final int maxOpenHeaderFiles,
                               final int maxOpenPayloadFiles,
-                              final int headerFilesToCreateAhead,
-                              final int payloadFilesToCreateAhead,
                               final boolean prefillHeaderFiles,
                               final boolean prefillPayloadFiles) {
         this.appendingCapacity = appendingCapacity;
@@ -62,8 +58,6 @@ public record AppenderConfigImpl(int appendingCapacity,
         this.payloadMappingStrategy = requireNonNull(payloadMappingStrategy);
         this.maxOpenHeaderFiles = maxOpenHeaderFiles;
         this.maxOpenPayloadFiles = maxOpenPayloadFiles;
-        this.headerFilesToCreateAhead = headerFilesToCreateAhead;
-        this.payloadFilesToCreateAhead = payloadFilesToCreateAhead;
         this.prefillHeaderFiles = prefillHeaderFiles;
         this.prefillPayloadFiles = prefillPayloadFiles;
     }
@@ -81,8 +75,6 @@ public record AppenderConfigImpl(int appendingCapacity,
                 "|payloadMappingStrategy=" + payloadMappingStrategy +
                 "|maxOpenHeaderFiles=" + maxOpenHeaderFiles +
                 "|maxOpenPayloadFiles=" + maxOpenPayloadFiles +
-                "|headerFilesToCreateAhead=" + headerFilesToCreateAhead +
-                "|payloadFilesToCreateAhead=" + payloadFilesToCreateAhead +
                 "|prefillHeaderFiles=" + prefillHeaderFiles +
                 "|prefillPayloadFiles=" + prefillPayloadFiles;
     }

@@ -459,26 +459,6 @@ public enum QueueConfigurations {
     public static final int MAX_OPEN_APPENDER_PAYLOAD_FILES_DEFAULT = MAX_OPEN_FILES_DEFAULT;
     /**
      * Name of the system property to override the default
-     * {@linkplain AppenderConfig#headerFilesToCreateAhead() number of header files to create ahead} by appenders.
-     */
-    public static final String APPENDER_HEADER_FILES_TO_CREATE_AHEAD_PROPERTY = "mmap.queue.appenderHeaderFilesToCreateAhead";
-    /**
-     * The default {@linkplain AppenderConfig#headerFilesToCreateAhead() number of header files to create ahead} by
-     * appenders, used if system property {@value #APPENDER_HEADER_FILES_TO_CREATE_AHEAD_PROPERTY} is not set.
-     */
-    public static final int APPENDER_HEADER_FILES_TO_CREATE_AHEAD_DEFAULT = 1;
-    /**
-     * Name of the system property to override the default
-     * {@linkplain AppenderConfig#payloadFilesToCreateAhead() number of payload files to create ahead} by appenders.
-     */
-    public static final String APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_PROPERTY = "mmap.queue.appenderPayloadFilesToCreateAhead";
-    /**
-     * The default {@linkplain AppenderConfig#payloadFilesToCreateAhead() number of payload files to create ahead} by
-     * appenders, used if system property {@value #APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_PROPERTY} is not set.
-     */
-    public static final int APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_DEFAULT = 1;
-    /**
-     * Name of the system property to override the default
      * {@linkplain AppenderConfig#prefillHeaderFiles() prefill-header-files flag} of appenders.
      */
     public static final String APPENDER_PREFILL_HEADER_FILES_PROPERTY = "mmap.queue.appenderPrefillHeaderFiles";
@@ -1141,30 +1121,6 @@ public enum QueueConfigurations {
      */
     public static int defaultMaxOpenAppenderPayloadFiles() {
         return intProperty(MAX_OPEN_APPENDER_PAYLOAD_FILES_PROPERTY, MappingValidations::validateMaxOpenFiles, MAX_OPEN_APPENDER_PAYLOAD_FILES_DEFAULT);
-    }
-
-    /**
-     * Returns the default {@linkplain AppenderConfig#headerFilesToCreateAhead() number of header files to create ahead}
-     * by appenders.
-     *
-     * @return the value of system property {@value #APPENDER_HEADER_FILES_TO_CREATE_AHEAD_PROPERTY} if set, and
-     *         {@link #APPENDER_HEADER_FILES_TO_CREATE_AHEAD_DEFAULT} otherwise
-     * @throws IllegalArgumentException if the system property value is invalid
-     */
-    public static int defaultAppenderHeaderFilesToCreateAhead() {
-        return intProperty(APPENDER_HEADER_FILES_TO_CREATE_AHEAD_PROPERTY, MappingValidations::validateFilesToCreateAhead, APPENDER_HEADER_FILES_TO_CREATE_AHEAD_DEFAULT);
-    }
-
-    /**
-     * Returns the default
-     * {@linkplain AppenderConfig#payloadFilesToCreateAhead() number of payload files to create ahead} by appenders.
-     *
-     * @return the value of system property {@value #APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_PROPERTY} if set, and
-     *         {@link #APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_DEFAULT} otherwise
-     * @throws IllegalArgumentException if the system property value is invalid
-     */
-    public static int defaultAppenderPayloadFilesToCreateAhead() {
-        return intProperty(APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_PROPERTY, MappingValidations::validateFilesToCreateAhead, APPENDER_PAYLOAD_FILES_TO_CREATE_AHEAD_DEFAULT);
     }
 
     /**

@@ -411,10 +411,10 @@ enum QueueRepair {
         RepairMappings(final QueueFiles files, final QueueConfig config) {
             this.files = requireNonNull(files);
             this.payloadConfig = payloadMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
-                    config.appenderConfig().maxOpenPayloadFiles(), 0, false);
+                    config.appenderConfig().maxOpenPayloadFiles(), false);
             this.header = Mappings.dynamicMutableMapping(files.headerFile(), OpenMode.OPEN_OR_CREATE,
                     headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
-                            config.appenderConfig().maxOpenHeaderFiles(), 0, false));
+                            config.appenderConfig().maxOpenHeaderFiles(), false));
         }
 
         /** Returns the header buffer of the index */

@@ -149,24 +149,6 @@ public interface AppenderConfigurator extends AppenderConfig {
     AppenderConfigurator maxOpenPayloadFiles(int maxOpenPayloadFiles);
 
     /**
-     * Sets the number of header files to create ahead if header files are rolled.
-     *
-     * @param headerFilesToCreateAhead the number of header files to create ahead, zero for none
-     * @return this configurator for method chaining
-     * @throws IllegalArgumentException if the value is negative
-     */
-    AppenderConfigurator headerFilesToCreateAhead(int headerFilesToCreateAhead);
-
-    /**
-     * Sets the number of payload files to create ahead if payload files are rolled.
-     *
-     * @param payloadFilesToCreateAhead the number of payload files to create ahead, zero for none
-     * @return this configurator for method chaining
-     * @throws IllegalArgumentException if the value is negative
-     */
-    AppenderConfigurator payloadFilesToCreateAhead(int payloadFilesToCreateAhead);
-
-    /**
      * Sets whether new space of header and payload files is prefilled.
      *
      * @param prefillFiles true to prefill new file space, false to leave it sparse

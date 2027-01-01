@@ -94,13 +94,6 @@ public enum MappingConfigurations {
      * {@value #MAX_OPEN_FILES_PROPERTY} is not set.
      */
     public static final int MAX_OPEN_FILES_DEFAULT = 4;
-    /** Name of the system property to override the default number of files to create ahead in roll-files mode. */
-    public static final String FILES_TO_CREATE_AHEAD_PROPERTY = "mmap.mapping.filesToCreateAhead";
-    /**
-     * The default number of files to create ahead in roll-files mode, used if system property
-     * {@value #FILES_TO_CREATE_AHEAD_PROPERTY} is not set.
-     */
-    public static final int FILES_TO_CREATE_AHEAD_DEFAULT = 0;
     /** Name of the system property to override the default region size. */
     public static final String REGION_SIZE_PROPERTY = "mmap.mapping.regionSize";
     /**
@@ -395,18 +388,6 @@ public enum MappingConfigurations {
      */
     public static int defaultMaxOpenFiles() {
         return intProperty(MAX_OPEN_FILES_PROPERTY, MappingValidations::validateMaxOpenFiles, MAX_OPEN_FILES_DEFAULT);
-    }
-
-    /**
-     * Returns the default number of files to create ahead in roll-files mode.
-     *
-     * @return the value of system property {@value #FILES_TO_CREATE_AHEAD_PROPERTY} if set, and
-     *         {@value #FILES_TO_CREATE_AHEAD_DEFAULT} otherwise
-     * @throws IllegalArgumentException if the system property value is invalid
-     * @see MappingConfig#filesToCreateAhead()
-     */
-    public static int defaultFilesToCreateAhead() {
-        return intProperty(FILES_TO_CREATE_AHEAD_PROPERTY, MappingValidations::validateFilesToCreateAhead, FILES_TO_CREATE_AHEAD_DEFAULT);
     }
 
     /**

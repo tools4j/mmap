@@ -546,9 +546,9 @@ final class QueueSyncer implements Closeable, Describable {
         SyncMappings(final QueueFiles files, final QueueConfig config) {
             this.files = files;
             this.headerConfig = headerMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
-                    config.appenderConfig().maxOpenHeaderFiles(), 0, false);
+                    config.appenderConfig().maxOpenHeaderFiles(), false);
             this.payloadConfig = payloadMappingConfig(config, MappingStrategyConfig.getDefaultSync(),
-                    config.appenderConfig().maxOpenPayloadFiles(), 0, false);
+                    config.appenderConfig().maxOpenPayloadFiles(), false);
             this.maxHeaderFileSize = config.rollHeaderFile() ? config.maxHeaderFileSize() : Long.MAX_VALUE;
             this.maxPayloadFileSize = config.rollPayloadFiles() ? config.maxPayloadFileSize() : Long.MAX_VALUE;
             Arrays.fill(lastPayloadFiles, NO_FILE);
