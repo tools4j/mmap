@@ -454,6 +454,7 @@ chronicle() {
 
 # the variants of the windows topic: name|build (before or after)|JAVA_OPTS|mmap-perf options
 WINDOW_FILES="-Dmmap.queue.minPayloadFileSize=8388608 -Dmmap.queue.maxPayloadFileSize=8388608"
+WINDOW_SYNC="--strategy SyncMappingStrategyWithAsyncUnmapping"
 WINDOW_VARIANTS=(
     "before|before||"
     "after|after||"
@@ -461,8 +462,10 @@ WINDOW_VARIANTS=(
     "small-after|after|$WINDOW_FILES|"
     "small-mirror-off|after|$WINDOW_FILES -Dmmap.mapping.mirrorMapping=OFF|"
     "small-no-overlap|after|$WINDOW_FILES -Dmmap.queue.payloadOverlapSize=0|"
-    "small-sync-before|before|$WINDOW_FILES|--strategy SyncMappingStrategyWithAsyncUnmapping"
-    "small-sync-after|after|$WINDOW_FILES|--strategy SyncMappingStrategyWithAsyncUnmapping"
+    "small-sync-before|before|$WINDOW_FILES|$WINDOW_SYNC"
+    "small-sync-after|after|$WINDOW_FILES|$WINDOW_SYNC"
+    "small-sync-mirror-off|after|$WINDOW_FILES -Dmmap.mapping.mirrorMapping=OFF|$WINDOW_SYNC"
+    "small-sync-no-overlap|after|$WINDOW_FILES -Dmmap.queue.payloadOverlapSize=0|$WINDOW_SYNC"
 )
 #the variants run: those named in WINDOWS_VARIANTS, all if empty
 window_selected() { [[ -z "${WINDOWS_VARIANTS:-}" || " $WINDOWS_VARIANTS " == *" $1 "* ]]; }
@@ -474,6 +477,8 @@ WINDOW_COMPARISONS=(
     "small-sync-before|small-sync-after|$BEFORE_REF (before) and now (after), 8 MB payload files, sync mapping"
     "small-mirror-off|small-after|Mirror mapping OFF (before) and AUTO (after), 8 MB payload files"
     "small-no-overlap|small-after|No overlap (before) and overlap (after), 8 MB payload files"
+    "small-sync-mirror-off|small-sync-after|Mirror mapping OFF (before) and AUTO (after), 8 MB files, sync mapping"
+    "small-sync-no-overlap|small-sync-after|No overlap (before) and overlap (after), 8 MB files, sync mapping"
     "after|small-after|2 GB (before) and 8 MB (after) payload files, now"
 )
 
