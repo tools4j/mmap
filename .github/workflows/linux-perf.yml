@@ -21,10 +21,6 @@ on:
       windows_scenarios:
         description: 'The scenarios of the windows topic, empty for the default ones'
         default: ''
-      file_ends:
-        description: 'Temporary: time appends and polls at file ends with sync mapping (file-end-harness.sh)'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -52,14 +48,7 @@ jobs:
       - name: Mount hugetlbfs and tmpfs with transparent huge pages
         # SMT kept, as turning it off leaves 2 of the 4 vCPUs on x86
         run: sudo SMT=keep mmap-perf/linux-perf-setup.sh setup
-      - name: Time appends and polls at file ends
-        if: inputs.file_ends
-        run: |
-          mmap-perf/scripts/file-end-harness.sh run "$RUNNER_TEMP/file-ends.md" \
-              "$GITHUB_WORKSPACE/build/file-ends" /dev/shm/file-ends
-          python3 .github/scripts/notices.py "$RUNNER_TEMP/file-ends.md" | head -10
       - name: Run linux-perf.sh
-        if: inputs.topics != ''
         env:
           TOPICS: ${{ inputs.topics }}
           QUICK: ${{ inputs.quick && '--quick' || '' }}
@@ -71,19 +60,19 @@ jobs:
       - name: Publish the summary as annotations
         # notices per section, readable through the API without a login, see .github/scripts/notices.py; printed by
         # up to three steps, as GitHub keeps 10 notices per step
-        if: always() && inputs.topics != ''
+        if: always()
         run: |
           python3 .github/scripts/notices.py "$RUNNER_TEMP/linux-perf/summary.md" > "$RUNNER_TEMP/notices.txt"
           echo "$(wc -l < "$RUNNER_TEMP/notices.txt") notices"
           sed -n 1,10p "$RUNNER_TEMP/notices.txt"
       - name: Publish the summary as annotations (2)
-        if: always() && inputs.topics != ''
+        if: always()
         run: sed -n 11,20p "$RUNNER_TEMP/notices.txt"
       - name: Publish the summary as annotations (3)
-        if: always() && inputs.topics != ''
+        if: always()
         run: sed -n 21,30p "$RUNNER_TEMP/notices.txt"
       - name: Upload the results
-        if: always() && inputs.topics != ''
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: linux-perf-${{ runner.arch }}

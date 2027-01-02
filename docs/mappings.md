@@ -115,7 +115,9 @@ The full example is in
 [MappingIntroTest](../mmap-mapping/src/test/java/org/tools4j/mmap/mapping/api/MappingIntroTest.java).
 
 Mapping ahead also touches the pages ahead of the mapping's position, so that the thread using them takes no page
-faults, see [Touching ahead](#touching-ahead).
+faults, see [Touching ahead](#touching-ahead). Without async mapping, the thread crossing a file end creates or
+opens the next file itself; with small rolled files, prefer async mapping, or mirror mapping `OFF`
+(`mmap.mapping.mirrorMapping`).
 
 ## Region overlap
 Dynamic mappings map the file in regions of the region size, and every region together with the next one: the region
