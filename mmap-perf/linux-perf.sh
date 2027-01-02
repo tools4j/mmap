@@ -553,7 +553,8 @@ windows_summary() {
     for variant in "${WINDOW_VARIANTS[@]}"; do
         local name
         name="$(field "$variant" 1)"
-        head -4 "$dir/$name/faults.txt" 2>/dev/null | awk -v variant="$name" \
+        [[ -s "$dir/$name/faults.txt" ]] || continue
+        head -4 "$dir/$name/faults.txt" | awk -v variant="$name" \
             '{ printf "%-18s %-16s %10s %8s\n", (NR == 1 ? variant : ""), $3, $1, $2 }'
     done
     echo '```'
@@ -707,7 +708,7 @@ run() {
         fi
     done
     echo "$(date +%T) done"
-    summary "$out" "$items"
+    summary "$out" "$items" || echo "The summary failed, the results are in the archive anyway" >&2
     archive "$out"
 }
 
