@@ -63,7 +63,7 @@ class QueueSyncerTest {
             .syncMode(SyncMode.ON)
             .headerRegionSize(REGION_SIZE)
             .payloadRegionSize(REGION_SIZE)
-            .payloadOverlapSize(4096)
+            .payloadOverlap(true)
             .minHeaderFileSize(0)
             .maxHeaderFileSize(4L * REGION_SIZE)
             .minPayloadFileSize(0)

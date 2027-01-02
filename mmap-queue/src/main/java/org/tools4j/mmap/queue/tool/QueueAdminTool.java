@@ -264,7 +264,7 @@ public enum QueueAdminTool {
         out.println("checksums          : " + layout.checksumMode());
         out.println("headerRegionSize   : " + layout.headerRegionSize());
         out.println("payloadRegionSize  : " + layout.payloadRegionSize());
-        out.println("payloadOverlapSize : " + layout.payloadOverlapSize());
+        out.println("payloadOverlap     : " + layout.payloadOverlap());
         out.println("headerFileSize     : " + layout.minHeaderFileSize() + " to " + layout.maxHeaderFileSize() +
                 (layout.expandHeaderFile() ? ", expanded" : "") + (layout.rollHeaderFile() ? ", rolled" : ""));
         out.println("payloadFileSize    : " + layout.minPayloadFileSize() + " to " + layout.maxPayloadFileSize() +

@@ -26,7 +26,6 @@ package org.tools4j.mmap.queue.impl;
 import org.tools4j.mmap.core.internal.FileStores;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
-import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
@@ -38,7 +37,6 @@ import static org.tools4j.mmap.mapping.impl.MappingValidations.validateFileSizes
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMaxFileSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateMinFileSize;
 import static org.tools4j.mmap.mapping.impl.MappingValidations.validateRegionSize;
-import static org.tools4j.mmap.queue.impl.QueueValidations.validatePayloadOverlapSize;
 
 /**
  * Immutable {@link QueueLayoutConfig queue layout}, as stored in the queue's {@link QueueMetaFile meta file}; it
@@ -47,7 +45,7 @@ import static org.tools4j.mmap.queue.impl.QueueValidations.validatePayloadOverla
  * @param headerRegionSize   the header region size, defining the increments of expanded header files if the minimum
  *                           header file size is zero
  * @param payloadRegionSize  the payload region size
- * @param payloadOverlapSize the payload overlap size, defining the maximum entry length
+ * @param payloadOverlap     true if payload regions are mapped with the next one, defining the entry lengths
  * @param minHeaderFileSize  the minimum header file size, used if the header file is expanded
  * @param maxHeaderFileSize  the maximum header file size, defining the file index if the header file is rolled
  * @param minPayloadFileSize the minimum payload file size, used if payload files are expanded
@@ -62,7 +60,7 @@ import static org.tools4j.mmap.queue.impl.QueueValidations.validatePayloadOverla
  */
 record QueueLayoutConfigImpl(int headerRegionSize,
                              int payloadRegionSize,
-                             int payloadOverlapSize,
+                             boolean payloadOverlap,
                              long minHeaderFileSize,
                              long maxHeaderFileSize,
                              long minPayloadFileSize,
@@ -77,7 +75,6 @@ record QueueLayoutConfigImpl(int headerRegionSize,
     QueueLayoutConfigImpl {
         validateRegionSize(headerRegionSize);
         validateRegionSize(payloadRegionSize);
-        validatePayloadOverlapSize(payloadRegionSize, payloadOverlapSize);
         validateMinFileSize(minHeaderFileSize);
         validateMaxFileSize(maxHeaderFileSize);
         validateMinFileSize(minPayloadFileSize);
@@ -94,26 +91,21 @@ record QueueLayoutConfigImpl(int headerRegionSize,
 
     /**
      * Returns the layout of a queue created with the given configuration in the given directory, with the sync and
-     * checksum modes and the payload overlap size resolved.
+     * checksum modes resolved.
      *
      * @param config    the layout configuration of the queue to create
      * @param directory the directory of the queue, an existing directory, whose file system resolves
-     *                  {@link SyncMode#AUTO AUTO} and {@link #PAYLOAD_OVERLAP_SIZE_AUTO}, and may limit the layout, as
-     *                  {@code hugetlbfs} does
+     *                  {@link SyncMode#AUTO AUTO}, and may limit the layout, as {@code hugetlbfs} does
      * @return the layout to store
      * @throws UncheckedIOException if the file system of the directory cannot be determined
      * @throws IllegalArgumentException if the layout is invalid, or not supported on {@code hugetlbfs}
      */
     static QueueLayoutConfigImpl of(final QueueLayoutConfig config, final File directory) {
-        final long hugePageSize = FileStores.hugePageSize(directory);
-        final int payloadOverlapSize = choosePayloadOverlapSize(config, hugePageSize);
-        QueueValidations.validatePayloadOverlapSize(config.payloadRegionSize(), payloadOverlapSize,
-                config.payloadOverlapSize() == PAYLOAD_OVERLAP_SIZE_AUTO, directory);
         final SyncMode syncMode = config.syncMode().resolve(directory);
         final QueueLayoutConfigImpl layout = new QueueLayoutConfigImpl(
                 config.headerRegionSize(),
                 config.payloadRegionSize(),
-                payloadOverlapSize,
+                config.payloadOverlap(),
                 config.minHeaderFileSize(),
                 config.maxHeaderFileSize(),
                 config.minPayloadFileSize(),
@@ -124,17 +116,8 @@ record QueueLayoutConfigImpl(int headerRegionSize,
                 config.rollPayloadFiles(),
                 syncMode,
                 config.checksumMode().resolve(syncMode));
-        QueueValidations.validateHugePageLayout(layout, directory, hugePageSize);
+        QueueValidations.validateHugePageLayout(layout, directory, FileStores.hugePageSize(directory));
         return layout;
-    }
-
-    /** Returns the configured payload overlap size, or if AUTO the one chosen for the file system */
-    static int choosePayloadOverlapSize(final QueueLayoutConfig config, final long hugePageSize) {
-        final int payloadOverlapSize = config.payloadOverlapSize();
-        if (payloadOverlapSize != PAYLOAD_OVERLAP_SIZE_AUTO) {
-            return payloadOverlapSize;
-        }
-        return hugePageSize == 0 ? QueueConfigurations.defaultPayloadOverlapSize() : 0;
     }
 
     /**
@@ -149,7 +132,7 @@ record QueueLayoutConfigImpl(int headerRegionSize,
         return new QueueLayoutConfigImpl(
                 layout.headerRegionSize(),
                 layout.payloadRegionSize(),
-                layout.payloadOverlapSize(),
+                layout.payloadOverlap(),
                 layout.minHeaderFileSize(),
                 layout.maxHeaderFileSize(),
                 layout.minPayloadFileSize(),
@@ -167,7 +150,7 @@ record QueueLayoutConfigImpl(int headerRegionSize,
         return "QueueLayoutConfigImpl" +
                 ":headerRegionSize=" + headerRegionSize +
                 "|payloadRegionSize=" + payloadRegionSize +
-                "|payloadOverlapSize=" + payloadOverlapSize +
+                "|payloadOverlap=" + payloadOverlap +
                 "|minHeaderFileSize=" + minHeaderFileSize +
                 "|maxHeaderFileSize=" + maxHeaderFileSize +
                 "|minPayloadFileSize=" + minPayloadFileSize +

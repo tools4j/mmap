@@ -36,11 +36,12 @@ import org.tools4j.mmap.mapping.config.MappingStrategyConfig;
 public interface AppenderConfig {
     /**
      * Returns the capacity of {@link org.tools4j.mmap.queue.api.Appender#appending()}, or zero for the default: the
-     * {@linkplain QueueLayoutConfig#safeEntryLength() safe entry length} of the queue if its payload overlap size is
-     * positive, and otherwise {@value QueueConfigurations#APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP}
-     * bytes. Entries of more bytes are appended through {@link org.tools4j.mmap.queue.api.Appender#appending(int)}.
+     * {@linkplain QueueLayoutConfig#maxEntryLength() max entry length} of the queue with
+     * {@linkplain QueueLayoutConfig#payloadOverlap() payload overlap}, and otherwise
+     * {@value QueueConfigurations#APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP} bytes. Entries of more bytes are
+     * appended through {@link org.tools4j.mmap.queue.api.Appender#appending(int)}.
      * <p>
-     * A capacity above the safe entry length lets entries that do not fit at the next payload position start at the
+     * Without payload overlap, entries that do not fit at the next payload position with this capacity start at the
      * next payload region instead, leaving up to the capacity unused per region.
      *
      * @return the capacity of {@code appending()} in bytes, zero for the default

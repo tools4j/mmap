@@ -33,10 +33,8 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.MAX_HEADER_FILE_
 import static org.tools4j.mmap.queue.config.QueueConfigurations.MAX_PAYLOAD_FILE_SIZE_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.MIN_HEADER_FILE_SIZE_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.MIN_PAYLOAD_FILE_SIZE_PROPERTY;
-import static org.tools4j.mmap.queue.config.QueueConfigurations.PAYLOAD_OVERLAP_SIZE_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.PAYLOAD_REGION_SIZE_PROPERTY;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.SYNC_MODE_PROPERTY;
-import static org.tools4j.mmap.queue.config.QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO;
 
 /**
  * Validations of queue configuration values.
@@ -45,15 +43,6 @@ public enum QueueValidations {
     ;
     /** The max number of appenders of a queue, as many as appender IDs fit into a header */
     public static final int MAX_APPENDERS = Headers.MAX_APPENDERS;
-
-    /**
-     * The granularity of the payload overlap size, independent of the OS page size, so that a queue can be opened on
-     * systems with larger pages; mappings need not be a multiple of the page size in length.
-     */
-    public static final int PAYLOAD_OVERLAP_SIZE_GRANULARITY = 4096;
-
-    private static final String MULTIPLE = "a multiple";
-    private static final String ZERO_OR_MULTIPLE = "0 or a multiple";
 
     public static void validateSyncInterval(final long syncIntervalNanos) {
         if (syncIntervalNanos < 0) {
@@ -91,56 +80,9 @@ public enum QueueValidations {
         }
     }
 
-    /** Validates a configured payload overlap size, which may be {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} */
-    public static void validatePayloadOverlapSize(final int payloadOverlapSize) {
-        if (payloadOverlapSize != PAYLOAD_OVERLAP_SIZE_AUTO) {
-            validateChosenPayloadOverlapSize(payloadOverlapSize);
-        }
-    }
-
-    /** Validates the payload overlap size of a layout relative to its payload region size, expected to be valid */
-    public static void validatePayloadOverlapSize(final int payloadRegionSize, final int payloadOverlapSize) {
-        validateChosenPayloadOverlapSize(payloadOverlapSize);
-        if (payloadOverlapSize > payloadRegionSize) {
-            throw new IllegalArgumentException("Payload overlap size must be at most payload region size " +
-                    payloadRegionSize + " but was " + payloadOverlapSize);
-        }
-    }
-
-    /**
-     * Validates the payload overlap size chosen for a queue to create relative to its payload region size.
-     *
-     * @param payloadRegionSize  the payload region size, expected to be valid
-     * @param payloadOverlapSize the payload overlap size, configured or chosen
-     * @param chosen             true if chosen for {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO}, false if
-     *                           configured
-     * @param directory          the queue directory
-     * @throws IllegalArgumentException if the payload overlap size is greater than the payload region size
-     */
-    public static void validatePayloadOverlapSize(final int payloadRegionSize,
-                                                  final int payloadOverlapSize,
-                                                  final boolean chosen,
-                                                  final File directory) {
-        if (payloadOverlapSize > payloadRegionSize) {
-            throw new IllegalArgumentException("Payload overlap size " + payloadOverlapSize + " of queue '" +
-                    directory.getAbsolutePath() + "' is greater than the payload region size " + payloadRegionSize +
-                    (chosen ? ", chosen as it is not configured; configure one, or set " +
-                            PAYLOAD_OVERLAP_SIZE_PROPERTY + " for all queues not configuring one, to at most " :
-                            "; configure one of at most ") + payloadRegionSize);
-        }
-    }
-
-    /** Validates a payload overlap size other than {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} */
-    public static void validateChosenPayloadOverlapSize(final int payloadOverlapSize) {
-        if (payloadOverlapSize < 0 || payloadOverlapSize % PAYLOAD_OVERLAP_SIZE_GRANULARITY != 0) {
-            throw new IllegalArgumentException("Payload overlap size must be a non-negative multiple of " +
-                    PAYLOAD_OVERLAP_SIZE_GRANULARITY + " but was " + payloadOverlapSize);
-        }
-    }
-
     /**
      * Validates the layout of a queue created on {@code hugetlbfs}: the queue cannot sync, as the file system is in
-     * memory, and its region, overlap and file sizes must be multiples of the huge page size.
+     * memory, and its region and file sizes must be multiples of the huge page size.
      *
      * @param layout       the layout to create, sync and checksum modes resolved
      * @param directory    the queue directory
@@ -183,32 +125,29 @@ public enum QueueValidations {
                     "AUTO or OFF"));
         }
         validateHugePageMultiple("Header region size", layout.headerRegionSize(), HEADER_REGION_SIZE_PROPERTY,
-                MULTIPLE, directory, hugePageSize, stored);
+                directory, hugePageSize, stored);
         validateHugePageMultiple("Payload region size", layout.payloadRegionSize(), PAYLOAD_REGION_SIZE_PROPERTY,
-                MULTIPLE, directory, hugePageSize, stored);
-        validateHugePageMultiple("Payload overlap size", layout.payloadOverlapSize(), "the payload overlap size",
-                ZERO_OR_MULTIPLE, directory, hugePageSize, stored);
+                directory, hugePageSize, stored);
         validateHugePageMultiple("Min header file size", layout.minHeaderFileSize(), MIN_HEADER_FILE_SIZE_PROPERTY,
-                MULTIPLE, directory, hugePageSize, stored);
+                directory, hugePageSize, stored);
         validateHugePageMultiple("Max header file size", layout.maxHeaderFileSize(), MAX_HEADER_FILE_SIZE_PROPERTY,
-                MULTIPLE, directory, hugePageSize, stored);
+                directory, hugePageSize, stored);
         validateHugePageMultiple("Min payload file size", layout.minPayloadFileSize(),
-                MIN_PAYLOAD_FILE_SIZE_PROPERTY, MULTIPLE, directory, hugePageSize, stored);
+                MIN_PAYLOAD_FILE_SIZE_PROPERTY, directory, hugePageSize, stored);
         validateHugePageMultiple("Max payload file size", layout.maxPayloadFileSize(),
-                MAX_PAYLOAD_FILE_SIZE_PROPERTY, MULTIPLE, directory, hugePageSize, stored);
+                MAX_PAYLOAD_FILE_SIZE_PROPERTY, directory, hugePageSize, stored);
     }
 
     private static void validateHugePageMultiple(final String name,
                                                  final long size,
                                                  final String property,
-                                                 final String allowed,
                                                  final File directory,
                                                  final long hugePageSize,
                                                  final boolean stored) {
         if (size % hugePageSize != 0) {
             throw new IllegalArgumentException(name + " " + size + " of queue '" + directory.getAbsolutePath() +
                     "' is not a multiple of the huge page size " + hugePageSize + " of hugetlbfs; " +
-                    remedy(stored, property, allowed));
+                    remedy(stored, property, "a multiple"));
         }
     }
 

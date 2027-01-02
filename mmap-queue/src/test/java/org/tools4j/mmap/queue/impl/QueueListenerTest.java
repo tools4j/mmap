@@ -133,7 +133,7 @@ class QueueListenerTest {
         final int regionSize = (int) REGION_SIZE_GRANULARITY;
         final QueueConfig config = config()
                 .payloadRegionSize(regionSize)
-                .payloadOverlapSize(regionSize)
+                .payloadOverlap(true)
                 .minPayloadFileSize(0)
                 .maxPayloadFileSize(regionSize)
                 .rollPayloadFiles(true)

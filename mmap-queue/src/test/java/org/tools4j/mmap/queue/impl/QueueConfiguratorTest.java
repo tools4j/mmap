@@ -36,11 +36,9 @@ import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.RecoveryMode;
 import org.tools4j.mmap.queue.config.QueueConfigurator;
-import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.ReaderConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
-import java.io.File;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -72,7 +70,7 @@ class QueueConfiguratorTest {
     /** Every value differs from the system defaults, and header from payload values */
     private static QueueConfig customDefaults() {
         return new QueueConfigImpl(5, FILE_SIZE, 2 * FILE_SIZE, 4 * FILE_SIZE, 8 * FILE_SIZE,
-                REGION_SIZE, 2 * REGION_SIZE, 4096, true, false, false, true, SyncMode.OFF, ChecksumMode.ON,
+                REGION_SIZE, 2 * REGION_SIZE, false, true, false, false, true, SyncMode.OFF, ChecksumMode.ON,
                 new AppenderConfigImpl(0, STRATEGY_A, STRATEGY_B, 11, 12, true, true),
                 new ReaderConfigImpl(false, STRATEGY_A, STRATEGY_B, 21, 22),
                 new ReaderConfigImpl(false, STRATEGY_B, STRATEGY_A, 31, 32),
@@ -91,7 +89,7 @@ class QueueConfiguratorTest {
         assertEquals(expected.maxPayloadFileSize(), actual.maxPayloadFileSize(), "maxPayloadFileSize");
         assertEquals(expected.headerRegionSize(), actual.headerRegionSize(), "headerRegionSize");
         assertEquals(expected.payloadRegionSize(), actual.payloadRegionSize(), "payloadRegionSize");
-        assertEquals(expected.payloadOverlapSize(), actual.payloadOverlapSize(), "payloadOverlapSize");
+        assertEquals(expected.payloadOverlap(), actual.payloadOverlap(), "payloadOverlap");
         assertEquals(expected.expandHeaderFile(), actual.expandHeaderFile(), "expandHeaderFile");
         assertEquals(expected.expandPayloadFiles(), actual.expandPayloadFiles(), "expandPayloadFiles");
         assertEquals(expected.rollHeaderFile(), actual.rollHeaderFile(), "rollHeaderFile");
@@ -124,7 +122,7 @@ class QueueConfiguratorTest {
         assertEquals(QueueConfigurations.defaultMaxPayloadFileSize(), config.maxPayloadFileSize());
         assertEquals(QueueConfigurations.defaultHeaderRegionSize(), config.headerRegionSize());
         assertEquals(QueueConfigurations.defaultPayloadRegionSize(), config.payloadRegionSize());
-        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, config.payloadOverlapSize());
+        assertEquals(QueueConfigurations.defaultPayloadOverlap(), config.payloadOverlap());
         assertEquals(QueueConfigurations.defaultExpandHeaderFile(), config.expandHeaderFile());
         assertEquals(QueueConfigurations.defaultExpandPayloadFiles(), config.expandPayloadFiles());
         assertEquals(QueueConfigurations.defaultRollHeaderFile(), config.rollHeaderFile());
@@ -167,7 +165,7 @@ class QueueConfiguratorTest {
                 .maxPayloadFileSize(2 * FILE_SIZE)
                 .headerRegionSize(4 * REGION_SIZE)
                 .payloadRegionSize(8 * REGION_SIZE)
-                .payloadOverlapSize(8192)
+                .payloadOverlap(true)
                 .expandHeaderFile(false)
                 .expandPayloadFiles(true)
                 .rollHeaderFile(true)
@@ -183,50 +181,11 @@ class QueueConfiguratorTest {
                 .lifecycleListener(LifecycleListener.NO_OP)
                 .errorListener(ErrorListener.NO_OP);
         assertQueueConfig(new QueueConfigImpl(7, 0, FILE_SIZE, 0, 2 * FILE_SIZE,
-                4 * REGION_SIZE, 8 * REGION_SIZE, 8192, false, true, true, false, SyncMode.ON, ChecksumMode.OFF,
+                4 * REGION_SIZE, 8 * REGION_SIZE, true, false, true, true, false, SyncMode.ON, ChecksumMode.OFF,
                 appenderConfig, pollerConfig, entryReaderConfig, entryIteratorConfig, indexReaderConfig,
                 durabilityConfig, LifecycleListener.NO_OP, ErrorListener.NO_OP), config);
         config.reset();
         assertQueueConfig(customDefaults(), config);
-    }
-
-    @Test
-    void payloadOverlapSizeSetToAutoOverridesDefaultsSettingOne() {
-        final QueueConfig defaults = QueueConfig.configure().payloadOverlapSize(8192);
-        assertEquals(8192, QueueConfig.configure(defaults).payloadOverlapSize(), "unset: from the defaults");
-        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, QueueConfig.configure(defaults)
-                .payloadOverlapSize(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO).payloadOverlapSize());
-        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, QueueConfig.configure(defaults)
-                .payloadOverlapSize(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO).toImmutableQueueConfig()
-                .payloadOverlapSize());
-        assertEquals(8192, QueueConfig.configure(defaults).payloadOverlapSize(4096).reset().payloadOverlapSize(),
-                "reset: from the defaults again");
-    }
-
-    @Test
-    void unsetPayloadOverlapSizeIsAutoWhateverThePayloadRegionSize() {
-        final QueueConfigurator config = QueueConfig.configure();
-        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO,
-                config.payloadRegionSize(REGION_SIZE).payloadOverlapSize());
-        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, config.toImmutableQueueConfig().payloadOverlapSize());
-        assertEquals(4096, config.payloadOverlapSize(4096).payloadRegionSize(REGION_SIZE).payloadOverlapSize());
-        assertEquals(2 * REGION_SIZE, config.payloadOverlapSize(2 * REGION_SIZE).payloadOverlapSize(),
-                "not limited to the payload region size, opening the queue fails");
-        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO,
-                config.payloadOverlapSize(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO).payloadOverlapSize());
-        assertThrows(IllegalArgumentException.class, () -> config.payloadOverlapSize(-2));
-        assertThrows(IllegalArgumentException.class, () -> config.payloadOverlapSize(-3));
-        assertThrows(IllegalArgumentException.class, () -> config.payloadOverlapSize(1000));
-    }
-
-    @Test
-    void payloadOverlapSizeExceedingPayloadRegionSizeIsRejectedByLayout() {
-        final QueueConfig config = QueueConfig.configure()
-                .payloadRegionSize(REGION_SIZE)
-                .payloadOverlapSize(2 * REGION_SIZE)
-                .toImmutableQueueConfig();
-        assertThrows(IllegalArgumentException.class, () -> QueueLayoutConfigImpl.of(config,
-                new File(System.getProperty("java.io.tmpdir"))));
     }
 
     @Test
@@ -240,8 +199,6 @@ class QueueConfiguratorTest {
         assertThrows(IllegalArgumentException.class, () -> config.maxPayloadFileSize(3 * REGION_SIZE_GRANULARITY));
         assertThrows(IllegalArgumentException.class, () -> config.headerRegionSize(0));
         assertThrows(IllegalArgumentException.class, () -> config.payloadRegionSize(REGION_SIZE + 1));
-        assertThrows(IllegalArgumentException.class, () -> config.payloadOverlapSize(-4096));
-        assertThrows(IllegalArgumentException.class, () -> config.payloadOverlapSize(4096 + 8));
         assertThrows(NullPointerException.class, () -> config.appenderConfig((AppenderConfig) null));
         assertThrows(NullPointerException.class, () -> config.pollerConfig((ReaderConfig) null));
         assertThrows(NullPointerException.class, () -> config.entryReaderConfig((ReaderConfig) null));

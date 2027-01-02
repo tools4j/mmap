@@ -37,6 +37,7 @@ import org.tools4j.mmap.queue.config.SyncMode;
 
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultChecksumMode;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultExpandHeaderFile;
+import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPayloadOverlap;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultExpandPayloadFiles;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultHeaderRegionSize;
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMaxAppenders;
@@ -94,8 +95,8 @@ public enum QueueConfigDefaults implements QueueConfig {
     }
 
     @Override
-    public int payloadOverlapSize() {
-        return PAYLOAD_OVERLAP_SIZE_AUTO;
+    public boolean payloadOverlap() {
+        return defaultPayloadOverlap();
     }
 
     @Override
@@ -183,7 +184,7 @@ public enum QueueConfigDefaults implements QueueConfig {
                 "|maxPayloadFileSize=" + maxPayloadFileSize() +
                 "|headerRegionSize=" + headerRegionSize() +
                 "|payloadRegionSize=" + payloadRegionSize() +
-                "|payloadOverlapSize=" + payloadOverlapSize() +
+                "|payloadOverlap=" + payloadOverlap() +
                 "|expandHeaderFile=" + expandHeaderFile() +
                 "|expandPayloadFiles=" + expandPayloadFiles() +
                 "|rollHeaderFile=" + rollHeaderFile() +

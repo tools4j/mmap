@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class QueueMetaFormatTest {
 
-    private static final QueueLayoutConfig LAYOUT = new QueueLayoutConfigImpl(1 << 16, 1 << 20, 1 << 12,
+    private static final QueueLayoutConfig LAYOUT = new QueueLayoutConfigImpl(1 << 16, 1 << 20, true,
             1L << 16, 1L << 30, 1L << 20, 1L << 40, true, false, true, false, SyncMode.ON, ChecksumMode.OFF);
 
     @Test
@@ -63,7 +63,8 @@ class QueueMetaFormatTest {
         assertTrue(format.isSet(QueueMetaFlag.REPAIRING));
         assertFalse(format.isSet(QueueMetaFlag.COMPACTING));
         assertEquals(QueueMetaFlag.EXPAND_HEADER_FILE.mask() | QueueMetaFlag.ROLL_HEADER_FILE.mask() |
-                QueueMetaFlag.SYNC.mask() | QueueMetaFlag.REPAIRING.mask(), format.flags());
+                QueueMetaFlag.SYNC.mask() | QueueMetaFlag.PAYLOAD_OVERLAP.mask() | QueueMetaFlag.REPAIRING.mask(),
+                format.flags());
 
         format.putLayout(LAYOUT, 0);
         assertFalse(format.isSet(QueueMetaFlag.REPAIRING), "cleared");

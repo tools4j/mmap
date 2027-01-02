@@ -653,7 +653,7 @@ class QueueRecoveryTest {
         return QueueConfig.configure()
                 .headerRegionSize(REGION_SIZE)
                 .payloadRegionSize(REGION_SIZE)
-                .payloadOverlapSize(4096)
+                .payloadOverlap(true)
                 .minHeaderFileSize(0)
                 .maxHeaderFileSize(16L * REGION_SIZE)
                 .rollHeaderFile(false)

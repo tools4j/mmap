@@ -461,11 +461,11 @@ WINDOW_VARIANTS=(
     "small-before|before|$WINDOW_FILES|"
     "small-after|after|$WINDOW_FILES|"
     "small-mirror-off|after|$WINDOW_FILES -Dmmap.mapping.mirrorMapping=OFF|"
-    "small-no-overlap|after|$WINDOW_FILES -Dmmap.queue.payloadOverlapSize=0|"
+    "small-no-overlap|after|$WINDOW_FILES -Dmmap.queue.payloadOverlap=false|"
     "small-sync-before|before|$WINDOW_FILES|$WINDOW_SYNC"
     "small-sync-after|after|$WINDOW_FILES|$WINDOW_SYNC"
     "small-sync-mirror-off|after|$WINDOW_FILES -Dmmap.mapping.mirrorMapping=OFF|$WINDOW_SYNC"
-    "small-sync-no-overlap|after|$WINDOW_FILES -Dmmap.queue.payloadOverlapSize=0|$WINDOW_SYNC"
+    "small-sync-no-overlap|after|$WINDOW_FILES -Dmmap.queue.payloadOverlap=false|$WINDOW_SYNC"
 )
 #the variants run: those named in WINDOWS_VARIANTS, all if empty
 window_selected() { [[ -z "${WINDOWS_VARIANTS:-}" || " $WINDOWS_VARIANTS " == *" $1 "* ]]; }

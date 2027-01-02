@@ -48,14 +48,14 @@ public enum ConfigPrinter {
      * Appends the appender and poller header and payload settings of the given config, one line per setting.
      *
      * @param config    the queue config to describe
-     * @param layout    the layout of the queue, with the payload overlap size chosen
+     * @param layout    the layout of the queue, with the payload overlap flag
      * @param directory the queue directory, resolving the touch-ahead mode
      * @param sb        the string builder to append to
      */
     public static void describeConfig(final QueueConfig config, final QueueLayoutConfig layout, final File directory,
                                       final StringBuilder sb) {
         sb.append("regionSize            : ").append(regionSize(config)).append('\n');
-        sb.append("payloadOverlapSize    : ").append(size(layout.payloadOverlapSize())).append('\n');
+        sb.append("payloadOverlap        : ").append(layout.payloadOverlap()).append('\n');
         sb.append("mappingStrategy       : ").append(mappingStrategy(config)).append('\n');
         sb.append("cacheSize             : ").append(cacheSize(config)).append('\n');
         sb.append("regionsToMapAhead     : ").append(regionsToMapAhead(config)).append('\n');

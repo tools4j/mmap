@@ -111,19 +111,14 @@ public interface QueueConfigurator extends QueueConfig {
     QueueConfigurator payloadRegionSize(int payloadRegionSize);
 
     /**
-     * Sets the payload overlap size in bytes, defining the maximum entry length, see
-     * {@link QueueLayoutConfig#payloadOverlapSize()}; {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} leaves it
-     * to the file system. It is part of the queue layout, used only when the queue is created; an existing queue uses
-     * its stored layout. Opening a queue fails if it is greater than the payload region size, or on {@code hugetlbfs}
-     * not 0 or a multiple of the huge page size.
+     * Sets the flag whether payload regions are mapped with the next one, defining the entry lengths, see
+     * {@link QueueLayoutConfig#payloadOverlap()}. It is part of the queue layout, used only when the queue is created;
+     * an existing queue uses its stored layout.
      *
-     * @param payloadOverlapSize the payload overlap size in bytes, or
-     *                           {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO}
+     * @param payloadOverlap true to map payload regions with the next one
      * @return this configurator for method chaining
-     * @throws IllegalArgumentException if the value is neither {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} nor
-     *                                  a non-negative multiple of 4096
      */
-    QueueConfigurator payloadOverlapSize(int payloadOverlapSize);
+    QueueConfigurator payloadOverlap(boolean payloadOverlap);
 
     /**
      * Sets the flag whether the header file is expanded on demand, see {@link QueueLayoutConfig#expandHeaderFile()}.

@@ -165,7 +165,7 @@ enum QueueMappingConfigs {
 
             @Override
             public boolean overlap() {
-                return queueConfig.payloadOverlapSize() > 0;
+                return queueConfig.payloadOverlap();
             }
 
             @Override

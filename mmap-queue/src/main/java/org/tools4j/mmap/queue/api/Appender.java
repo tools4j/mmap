@@ -123,10 +123,9 @@ public interface Appender extends DurabilityStatus, Closeable {
      * {@link AppendingContext#buffer() buffer}, with the
      * {@linkplain org.tools4j.mmap.queue.config.AppenderConfig#appendingCapacity() appending capacity} of this
      * appender, by default the
-     * {@linkplain org.tools4j.mmap.queue.config.QueueLayoutConfig#safeEntryLength() safe entry length}, the payload
-     * overlap size, 64 KB by default; see {@link Queue#layout()}. An entry of up to the safe entry length is appended
-     * at the next payload position, but near the end of a payload file, which entries never cross, a longer one as
-     * with {@link #appending(int)}.
+     * {@linkplain org.tools4j.mmap.queue.config.QueueLayoutConfig#maxEntryLength() max entry length} with payload
+     * overlap, the default, and 1 KB without; see {@link Queue#layout()}. The entry is placed as with
+     * {@link #appending(int)}.
      * <p>
      * Coding of the entry has to be committed when completed (or it can be aborted). This is best performed by using a
      * try-resource block:
@@ -147,11 +146,11 @@ public interface Appender extends DurabilityStatus, Closeable {
     /**
      * Provides an appending context for zero-copy encoding of the new entry into the queue
      * {@link AppendingContext#buffer() buffer}, with the given capacity, up to the
-     * {@linkplain org.tools4j.mmap.queue.config.QueueLayoutConfig#maxEntryLength() max entry length}, the payload region size plus the payload overlap size minus 8 bytes; see
-     * {@link Queue#layout()}. An entry with a capacity exceeding the
-     * {@linkplain org.tools4j.mmap.queue.config.QueueLayoutConfig#safeEntryLength() safe entry length} that does not
-     * fit at the next payload position starts at the next payload region instead, leaving the rest of the current
-     * region unused. The entry is committed or aborted as with {@link #appending()}.
+     * {@linkplain org.tools4j.mmap.queue.config.QueueLayoutConfig#maxEntryLength() max entry length}, the payload
+     * region size with payload overlap; see {@link Queue#layout()}. With payload overlap, the entry is appended at the
+     * next payload position, but near the end of a payload file that is not continued; without, an entry with a
+     * capacity that does not fit at the next payload position starts at the next payload region instead, leaving the
+     * rest of the current region unused. The entry is committed or aborted as with {@link #appending()}.
      *
      * @param capacity the maximum length of the entry data in bytes
      * @return appending context for writing of entry data

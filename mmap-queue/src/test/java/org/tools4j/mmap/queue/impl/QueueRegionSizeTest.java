@@ -36,7 +36,6 @@ import org.tools4j.mmap.core.base.ErrorListener;
 import org.tools4j.mmap.queue.config.QueueConfig;
 import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.QueueConfigurator;
-import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 
 import java.io.File;
 import java.nio.file.Path;
@@ -47,11 +46,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 
 /**
- * Unit test for the queue region and payload overlap sizes of {@link QueueConfigurator} and
+ * Unit test for the queue region sizes and payload overlap of {@link QueueConfigurator} and
  * {@link QueueConfiguratorImpl}.
  */
 class QueueRegionSizeTest {
@@ -77,21 +75,18 @@ class QueueRegionSizeTest {
     }
 
     @Test
-    void payloadRegionAndOverlapSizesDefineEntryLengths() {
-        final int payloadOverlapSize = 4096;
+    void payloadRegionSizeAndOverlapDefineEntryLengths() {
         final QueueConfig config = QueueConfig.configure()
                 .headerRegionSize(REGION_SIZE)
                 .payloadRegionSize(REGION_SIZE)
-                .payloadOverlapSize(payloadOverlapSize);
-        assertEquals(payloadOverlapSize, config.safeEntryLength());
-        assertEquals(REGION_SIZE + payloadOverlapSize - EntryHeader.HEADER_LENGTH, config.maxEntryLength());
+                .payloadOverlap(true);
+        assertEquals(REGION_SIZE, config.maxEntryLength());
         try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE, config)) {
-            assertEquals(config.safeEntryLength(), queue.layout().safeEntryLength());
             assertEquals(config.maxEntryLength(), queue.layout().maxEntryLength());
             final Appender appender = queue.createAppender();
             try (final AppendingContext context = appender.appending()) {
-                assertEquals(config.safeEntryLength(), context.buffer().capacity());
-                context.commit(config.safeEntryLength());
+                assertEquals(config.maxEntryLength(), context.buffer().capacity());
+                context.commit(config.maxEntryLength());
             }
             try (final AppendingContext context = appender.appending(config.maxEntryLength())) {
                 assertEquals(config.maxEntryLength(), context.buffer().capacity());
@@ -103,70 +98,30 @@ class QueueRegionSizeTest {
     }
 
     @Test
-    void unsetPayloadOverlapSizeIsChosenByTheFileSystem() {
-        final QueueConfig config = QueueConfig.configure();
-        assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, config.payloadOverlapSize());
-        assertEquals(QueueConfigurations.PAYLOAD_OVERLAP_SIZE_DEFAULT,
-                QueueLayoutConfigImpl.choosePayloadOverlapSize(config, 0));
-        assertEquals(0, QueueLayoutConfigImpl.choosePayloadOverlapSize(config, 2 << 20), "hugetlbfs");
-        assertEquals(4096, QueueLayoutConfigImpl.choosePayloadOverlapSize(
-                QueueConfig.configure().payloadOverlapSize(4096), 2 << 20), "set: used as given");
-        try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE, config)) {
-            assertEquals(QueueConfigurations.PAYLOAD_OVERLAP_SIZE_DEFAULT, queue.layout().payloadOverlapSize());
-        }
-    }
-
-    @Test
-    void systemPropertySetsThePayloadOverlapSizeChosen() {
-        System.setProperty(QueueConfigurations.PAYLOAD_OVERLAP_SIZE_PROPERTY, "8192");
-        try {
-            final QueueConfig config = QueueConfig.configure();
-            assertEquals(QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO, config.payloadOverlapSize());
-            assertEquals(8192, QueueLayoutConfigImpl.choosePayloadOverlapSize(config, 0));
-            assertEquals(0, QueueLayoutConfigImpl.choosePayloadOverlapSize(config, 2 << 20), "hugetlbfs");
-            try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE, config)) {
-                assertEquals(8192, queue.layout().payloadOverlapSize());
-            }
-        } finally {
-            System.clearProperty(QueueConfigurations.PAYLOAD_OVERLAP_SIZE_PROPERTY);
-        }
-    }
-
-    @Test
-    void entryLengthsOfAnUnsetPayloadOverlapSizeCountItAsZero() {
-        final QueueConfig config = QueueConfig.configure().payloadRegionSize(REGION_SIZE);
-        assertEquals(0, config.safeEntryLength());
+    void entryLengthsWithoutPayloadOverlapEndAtTheRegionEnd() {
+        final QueueConfig config = QueueConfig.configure().payloadRegionSize(REGION_SIZE).payloadOverlap(false);
         assertEquals(REGION_SIZE - EntryHeader.HEADER_LENGTH, config.maxEntryLength());
     }
 
     @Test
-    void openingFailsWithAPayloadOverlapGreaterThanThePayloadRegionSize() {
-        final int smallRegionSize = (int) REGION_SIZE_GRANULARITY;
-        assumeTrue(smallRegionSize < QueueConfigurations.PAYLOAD_OVERLAP_SIZE_DEFAULT, "pages smaller than 64 KB");
-        final File dir = tempDir.resolve("queue").toFile();
-        final QueueConfig unset = QueueConfig.configure().payloadRegionSize(smallRegionSize);
-        final QueueConfig set = QueueConfig.configure().payloadRegionSize(smallRegionSize)
-                .payloadOverlapSize(2 * smallRegionSize);
-        for (final QueueConfig config : List.of(unset, set)) {
-            for (final OpenMode openMode : List.of(OpenMode.CREATE, OpenMode.OPEN_OR_CREATE, OpenMode.READ_ONLY_LAZY)) {
-                final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                        () -> Queue.open(dir, openMode, config));
-                assertEquals(config == unset, e.getMessage().contains(
-                        QueueConfigurations.PAYLOAD_OVERLAP_SIZE_PROPERTY), e.getMessage());
+    void payloadOverlapDefaultsToTrueUnlessTheSystemPropertySaysOtherwise() {
+        assertTrue(QueueConfig.configure().payloadOverlap());
+        System.setProperty(QueueConfigurations.PAYLOAD_OVERLAP_PROPERTY, "false");
+        try {
+            final QueueConfig config = QueueConfig.configure();
+            assertFalse(config.payloadOverlap());
+            try (final Queue queue = Queue.open(tempDir.resolve("queue").toFile(), OpenMode.CREATE, config)) {
+                assertFalse(queue.layout().payloadOverlap());
             }
+        } finally {
+            System.clearProperty(QueueConfigurations.PAYLOAD_OVERLAP_PROPERTY);
         }
-        assertFalse(dir.exists(), "nothing created");
-
-        final File existing = tempDir.resolve("existing").toFile();
-        Queue.open(existing, OpenMode.CREATE, QueueConfig.configure()).close();
-        assertThrows(IllegalArgumentException.class, () -> Queue.open(existing, OpenMode.READ_ONLY, set),
-                "also if the stored layout is used");
     }
 
     @Test
-    void unsetPayloadOverlapSizeIsNoLayoutDifference() {
+    void differentPayloadOverlapIsALayoutDifference() {
         final File dir = tempDir.resolve("queue").toFile();
-        Queue.open(dir, OpenMode.CREATE, QueueConfig.configure().payloadOverlapSize(8192)).close();
+        Queue.open(dir, OpenMode.CREATE, QueueConfig.configure().payloadOverlap(false)).close();
         final List<String> warnings = new ArrayList<>();
         final ErrorListener warningsListener = new ErrorListener() {
             @Override
@@ -174,10 +129,11 @@ class QueueRegionSizeTest {
                 warnings.add(message.toString());
             }
         };
-        Queue.open(dir, OpenMode.READ_WRITE, QueueConfig.configure().errorListener(warningsListener)).close();
-        assertTrue(warnings.stream().noneMatch(warning -> warning.contains("payloadOverlapSize")), warnings.toString());
-        Queue.open(dir, OpenMode.READ_WRITE, QueueConfig.configure().payloadOverlapSize(4096)
+        Queue.open(dir, OpenMode.READ_WRITE, QueueConfig.configure().payloadOverlap(false)
                 .errorListener(warningsListener)).close();
-        assertTrue(warnings.stream().anyMatch(warning -> warning.contains("payloadOverlapSize")), warnings.toString());
+        assertTrue(warnings.stream().noneMatch(warning -> warning.contains("payloadOverlap")), warnings.toString());
+        Queue.open(dir, OpenMode.READ_WRITE, QueueConfig.configure().errorListener(warningsListener)).close();
+        assertTrue(warnings.stream().anyMatch(warning -> warning.contains("payloadOverlap=false")),
+                warnings.toString());
     }
 }

@@ -58,11 +58,8 @@ import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultMinPayloa
 import static org.tools4j.mmap.queue.config.QueueConfigurations.defaultPayloadRegionSize;
 import static org.tools4j.mmap.queue.impl.QueueValidations.validateMaxAppenders;
 import static org.tools4j.mmap.queue.impl.QueueConfigDefaults.QUEUE_CONFIG_DEFAULTS;
-import static org.tools4j.mmap.queue.impl.QueueValidations.validatePayloadOverlapSize;
 
 public class QueueConfiguratorImpl implements QueueConfigurator {
-    /** Payload overlap size not set, taken from the defaults, unlike {@link #PAYLOAD_OVERLAP_SIZE_AUTO} */
-    private static final int PAYLOAD_OVERLAP_SIZE_UNSET = -2;
     private final QueueConfig defaults;
     private int maxAppenders;
     private long minHeaderFileSize;
@@ -71,7 +68,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
     private long maxPayloadFileSize;
     private int headerRegionSize;
     private int payloadRegionSize;
-    private int payloadOverlapSize;
+    private Boolean payloadOverlap;
     private Boolean expandHeaderFile;
     private Boolean expandPayloadFiles;
     private Boolean rollHeaderFile;
@@ -105,7 +102,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
         maxPayloadFileSize = 0;
         headerRegionSize = 0;
         payloadRegionSize = 0;
-        payloadOverlapSize = PAYLOAD_OVERLAP_SIZE_UNSET;
+        payloadOverlap = null;
         expandHeaderFile = null;
         expandPayloadFiles = null;
         rollHeaderFile = null;
@@ -250,20 +247,16 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
     }
 
     @Override
-    public int payloadOverlapSize() {
-        if (payloadOverlapSize == PAYLOAD_OVERLAP_SIZE_UNSET) {
-            payloadOverlapSize = defaults.payloadOverlapSize();
+    public boolean payloadOverlap() {
+        if (payloadOverlap == null) {
+            payloadOverlap = defaults.payloadOverlap();
         }
-        if (payloadOverlapSize == PAYLOAD_OVERLAP_SIZE_UNSET) {
-            payloadOverlapSize = PAYLOAD_OVERLAP_SIZE_AUTO;
-        }
-        return payloadOverlapSize;
+        return payloadOverlap;
     }
 
     @Override
-    public QueueConfigurator payloadOverlapSize(final int payloadOverlapSize) {
-        validatePayloadOverlapSize(payloadOverlapSize);
-        this.payloadOverlapSize = payloadOverlapSize;
+    public QueueConfigurator payloadOverlap(final boolean payloadOverlap) {
+        this.payloadOverlap = payloadOverlap;
         return this;
     }
 
@@ -624,7 +617,7 @@ public class QueueConfiguratorImpl implements QueueConfigurator {
                 "|maxPayloadFileSize=" + maxPayloadFileSize +
                 "|headerRegionSize=" + headerRegionSize +
                 "|payloadRegionSize=" + payloadRegionSize +
-                "|payloadOverlapSize=" + payloadOverlapSize +
+                "|payloadOverlap=" + payloadOverlap +
                 "|expandHeaderFile=" + expandHeaderFile +
                 "|expandPayloadFiles=" + expandPayloadFiles +
                 "|rollHeaderFile=" + rollHeaderFile +

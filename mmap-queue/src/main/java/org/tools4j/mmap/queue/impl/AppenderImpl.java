@@ -108,7 +108,7 @@ final class AppenderImpl implements Appender, Describable {
     private static int appendingCapacity(final String queueName, final QueueLayoutConfig layout,
                                          final int configured) {
         if (configured == 0) {
-            return layout.payloadOverlapSize() > 0 ? layout.safeEntryLength()
+            return layout.payloadOverlap() ? layout.maxEntryLength()
                     : APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP;
         }
         if (configured > layout.maxEntryLength()) {
@@ -406,8 +406,8 @@ final class AppenderImpl implements Appender, Describable {
         }
 
         /**
-         * Returns the next payload position if the entry fits there, which an entry up to the safe entry length always
-         * does, and otherwise the start of the next payload region
+         * Returns the next payload position if the entry fits there, which with payload overlap it always does but near
+         * the end of a file not continued, and otherwise the start of the next payload region
          */
         private static long entryPosition(final RegionMetrics metrics, final long nextPosition, final int capacity) {
             if (EntryHeader.HEADER_LENGTH + capacity <= metrics.maxLengthAtPosition(nextPosition)) {

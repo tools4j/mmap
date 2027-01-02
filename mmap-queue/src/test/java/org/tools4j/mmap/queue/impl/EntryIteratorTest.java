@@ -269,7 +269,7 @@ class EntryIteratorTest {
         final QueueConfig config = QueueConfig.configure()
                 .headerRegionSize(REGION_SIZE)
                 .payloadRegionSize(REGION_SIZE)
-                .payloadOverlapSize(REGION_SIZE)
+                .payloadOverlap(true)
                 .mappingStrategy(mappingStrategy)
                 .toImmutableQueueConfig();
         final File dir = tempDir.resolve("queue").toFile();

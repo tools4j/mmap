@@ -28,7 +28,6 @@ import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -79,7 +78,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -104,10 +102,8 @@ class AppenderTest {
 
     private static final long MAX_WAIT_MILLIS = 10_000;
     private static final int REGION_SIZE = (int) REGION_SIZE_GRANULARITY;
-    /** Payload overlap size of the small config, as large as its region size */
-    private static final int PAYLOAD_OVERLAP_SIZE = REGION_SIZE;
-    private static final int SAFE_ENTRY_LENGTH = PAYLOAD_OVERLAP_SIZE + Long.BYTES - EntryHeader.HEADER_LENGTH;
-    private static final int MAX_ENTRY_LENGTH = REGION_SIZE + PAYLOAD_OVERLAP_SIZE - EntryHeader.HEADER_LENGTH;
+    /** Max entry length of the small config, with payload overlap */
+    private static final int MAX_ENTRY_LENGTH = REGION_SIZE;
     /** Entries of a queue spanning three header regions */
     private static final int LONG_QUEUE_ENTRIES = 3 * REGION_SIZE / Headers.HEADER_LENGTH + 7;
 
@@ -365,8 +361,8 @@ class AppenderTest {
 
     static IntStream regionBoundaryLengths() {
         //leaving 8 bytes (the next entry crosses the region end), 4 bytes (padded to the region end), none, and the
-        //safe and max entry lengths (ending in the next region)
-        return IntStream.of(REGION_SIZE - 12, REGION_SIZE - 8, REGION_SIZE - 4, SAFE_ENTRY_LENGTH, MAX_ENTRY_LENGTH);
+        //max entry length (ending in the next region)
+        return IntStream.of(REGION_SIZE - 12, REGION_SIZE - 8, REGION_SIZE - 4, MAX_ENTRY_LENGTH);
     }
 
     @ParameterizedTest(name = "lastEntryLength={0}")
@@ -465,9 +461,9 @@ class AppenderTest {
             "true, 4, false",
             "true, 4, true"
     })
-    void entriesBeyondSafeLengthStartAtNextRegionOnlyIfNotFitting(final boolean asyncMapping,
-                                                                  final int cacheSize,
-                                                                  final boolean deferUnmapping) {
+    void entriesOfMaxLengthFollowEachOtherAcrossRegionEnds(final boolean asyncMapping,
+                                                            final int cacheSize,
+                                                            final boolean deferUnmapping) {
         final File dir = tempDir.resolve("queue").toFile();
         //one payload file, as entries don't cross a file end
         final QueueConfig config = QueueConfig.configure(payloadRegionCacheConfig(asyncMapping, cacheSize,
@@ -476,27 +472,24 @@ class AppenderTest {
         try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config)) {
             try (final Appender appender = queue.createAppender()) {
                 expected.add(append(appender, fillerLeaving128BytesInRegion()));
-                //safe length crossing the region end, at R - 128
+                //max length crossing the region end, at R - 128
                 try (final AppendingContext context = appender.appending()) {
-                    assertEquals(SAFE_ENTRY_LENGTH, context.buffer().capacity());
-                    final String entry = filler(SAFE_ENTRY_LENGTH, 1);
+                    assertEquals(MAX_ENTRY_LENGTH, context.buffer().capacity());
+                    final String entry = filler(MAX_ENTRY_LENGTH, 1);
                     context.buffer().putTextLatin1(0, entry);
                     context.commit(entry.length());
                     expected.add(entry);
                 }
-                //at 2R - 120, 120 bytes before the end of the next region's overlap, fitting
-                expected.add(append(appender, filler(REGION_SIZE + 100, 2)));
-                //at 3R - 8, not fitting, starting at 3R
-                expected.add(append(appender, filler(REGION_SIZE + 100, 3)));
-                //at 4R + 112, not fitting, starting at 5R
-                expected.add(append(appender, filler(MAX_ENTRY_LENGTH, 4)));
+                //each right after the previous one, at 2R - 120, 3R - 112 and 4R - 104
+                expected.add(append(appender, filler(MAX_ENTRY_LENGTH, 2)));
+                expected.add(append(appender, filler(MAX_ENTRY_LENGTH, 3)));
                 expected.add(append(appender, "last"));
                 assertThrows(IllegalArgumentException.class, () -> appender.append(new byte[MAX_ENTRY_LENGTH + 1]));
             }
             assertEquals(expected, pollAll(queue.createPoller()));
         }
-        assertEquals(List.of(0L, REGION_SIZE - 128L, 2L * REGION_SIZE - 120, 3L * REGION_SIZE, 5L * REGION_SIZE,
-                7L * REGION_SIZE), payloadPositions(dir, config, expected.size()));
+        assertEquals(List.of(0L, REGION_SIZE - 128L, 2L * REGION_SIZE - 120, 3L * REGION_SIZE - 112,
+                4L * REGION_SIZE - 104), payloadPositions(dir, config, expected.size()));
     }
 
     /** The payload positions of the entries from the header file */
@@ -511,29 +504,20 @@ class AppenderTest {
         return positions;
     }
 
-    static IntStream payloadOverlapSizes() {
-        return IntStream.of(4096, 4 * REGION_SIZE);
-    }
-
-    static Stream<Arguments> payloadOverlapSizesAndMirrorMapping() {
-        return payloadOverlapSizes().boxed().flatMap(size -> Stream.of(Arguments.of(size, true),
-                Arguments.of(size, false)));
-    }
-
     /**
-     * Entries of the safe length cross region ends, and with mirror mapping also file ends; without, an entry that
+     * Entries of the max length cross region ends, and with mirror mapping also file ends; without, an entry that
      * would cross a file end starts in the next file.
      */
-    @ParameterizedTest(name = "payloadOverlapSize={0}, mirrorMapping={1}")
-    @MethodSource("payloadOverlapSizesAndMirrorMapping")
-    void entriesOfSafeLengthCrossRegionAndRolledFileEnds(final int payloadOverlapSize, final boolean mirrorMapping) {
+    @ParameterizedTest(name = "mirrorMapping={0}")
+    @ValueSource(booleans = {true, false})
+    void entriesOfMaxLengthCrossRegionAndRolledFileEnds(final boolean mirrorMapping) {
         if (mirrorMapping) {
             assumeTrue(ContiguousMappings.support(false) == ContiguousMappingSupport.SUPPORTED, "mirror mapping");
         } else {
             System.setProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY, MirrorMappingMode.OFF.name());
         }
         try {
-            assertEntriesOfSafeLengthCrossRegionAndRolledFileEnds(payloadOverlapSize, mirrorMapping);
+            assertEntriesOfMaxLengthCrossRegionAndRolledFileEnds(mirrorMapping);
         } finally {
             System.clearProperty(MappingConfigurations.MIRROR_MAPPING_PROPERTY);
         }
@@ -577,25 +561,22 @@ class AppenderTest {
                 "last entry at " + lastPosition + " in the last region of the first file");
     }
 
-    private void assertEntriesOfSafeLengthCrossRegionAndRolledFileEnds(final int payloadOverlapSize,
-                                                                      final boolean mirrorMapping) {
+    private void assertEntriesOfMaxLengthCrossRegionAndRolledFileEnds(final boolean mirrorMapping) {
         final File dir = tempDir.resolve("queue").toFile();
         final int regionSize = 4 * REGION_SIZE;
         final long maxFileSize = 2L * regionSize;
         final QueueConfig config = QueueConfig.configure(smallConfig(true))
                 .payloadRegionSize(regionSize)
-                .payloadOverlapSize(payloadOverlapSize)
                 .maxPayloadFileSize(maxFileSize)
                 .toImmutableQueueConfig();
-        final int safeEntryLength = payloadOverlapSize + Long.BYTES - EntryHeader.HEADER_LENGTH;
         //spanning three payload files
-        final int entries = (int) (2 * maxFileSize / safeEntryLength) + 2;
+        final int entries = (int) (2 * maxFileSize / regionSize) + 2;
         try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config)) {
-            assertEquals(safeEntryLength, queue.layout().safeEntryLength());
+            assertEquals(regionSize, queue.layout().maxEntryLength());
             final List<String> expected = new ArrayList<>();
             try (final Appender appender = queue.createAppender()) {
                 for (int i = 0; i < entries; i++) {
-                    expected.add(append(appender, filler(safeEntryLength, i)));
+                    expected.add(append(appender, filler(regionSize, i)));
                 }
             }
             assertEquals(expected, pollAll(queue.createPoller()));
@@ -618,7 +599,7 @@ class AppenderTest {
             final File payloadFile = new File(dir, "queue_data_0_" + fileIndex + ".mmq");
             assertEquals(maxFileSize, payloadFile.length(), payloadFile.getName());
         }
-        final int entryBytes = EntryHeader.HEADER_LENGTH + safeEntryLength;
+        final int entryBytes = EntryHeader.HEADER_LENGTH + regionSize;
         final List<Long> positions = payloadPositions(dir, config, entries);
         for (int index = 1; index < entries; index++) {
             final long next = Headers.nextPayloadPosition(positions.get(index - 1), entryBytes);
@@ -632,13 +613,12 @@ class AppenderTest {
     void entriesWithoutPayloadOverlapStartAtNextRegionIfNotFitting() {
         final File dir = tempDir.resolve("queue").toFile();
         final QueueConfig config = QueueConfig.configure(smallConfig(true))
-                .payloadOverlapSize(0)
+                .payloadOverlap(false)
                 .toImmutableQueueConfig();
         final int entryLength = 1000;
         final int entries = 3 * REGION_SIZE / entryLength;
         final List<String> expected = new ArrayList<>();
         try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config)) {
-            assertEquals(0, queue.layout().safeEntryLength());
             assertEquals(REGION_SIZE - EntryHeader.HEADER_LENGTH, queue.layout().maxEntryLength());
             try (final Appender appender = queue.createAppender()) {
                 for (int i = 0; i < entries; i++) {
@@ -671,10 +651,9 @@ class AppenderTest {
         final File dir = tempDir.resolve("queue").toFile();
         final QueueConfig config = smallConfig(false);
         try (final Queue queue = Queue.open(dir, OpenMode.CREATE, config)) {
-            try (final Appender appender = queue.createAppender(AppenderConfig.configure().appendingCapacity(
-                    MAX_ENTRY_LENGTH));
+            try (final Appender appender = queue.createAppender(AppenderConfig.configure().appendingCapacity(1000));
                  final AppendingContext context = appender.appending()) {
-                assertEquals(MAX_ENTRY_LENGTH, context.buffer().capacity());
+                assertEquals(1000, context.buffer().capacity());
             }
             final IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () ->
                     queue.createAppender(AppenderConfig.configure().appendingCapacity(MAX_ENTRY_LENGTH + 1)));
@@ -682,7 +661,7 @@ class AppenderTest {
                     MAX_ENTRY_LENGTH + " of queue 'queue'", e.getMessage());
             try (final Appender appender = queue.createAppender();
                  final AppendingContext context = appender.appending()) {
-                assertEquals(SAFE_ENTRY_LENGTH, context.buffer().capacity());
+                assertEquals(MAX_ENTRY_LENGTH, context.buffer().capacity());
             }
         }
     }
@@ -1094,7 +1073,7 @@ class AppenderTest {
             assertThrows(IllegalArgumentException.class, () -> appender.appending(MAX_ENTRY_LENGTH + 1));
             assertThrows(IllegalArgumentException.class, () -> appender.append(new byte[MAX_ENTRY_LENGTH + 1]));
             try (final AppendingContext context = appender.appending()) {
-                assertThrows(IllegalArgumentException.class, () -> context.commit(SAFE_ENTRY_LENGTH + 1));
+                assertThrows(IllegalArgumentException.class, () -> context.commit(MAX_ENTRY_LENGTH + 1));
             }
             append(appender, filler(MAX_ENTRY_LENGTH, 0));
             assertEquals(1, queue.createIndexReader().size());
@@ -1155,7 +1134,7 @@ class AppenderTest {
         return QueueConfig.configure()
                 .headerRegionSize(REGION_SIZE)
                 .payloadRegionSize(REGION_SIZE)
-                .payloadOverlapSize(PAYLOAD_OVERLAP_SIZE)
+                .payloadOverlap(true)
                 .minHeaderFileSize(0)
                 .maxHeaderFileSize(16L * REGION_SIZE)
                 .minPayloadFileSize(0)

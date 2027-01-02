@@ -25,6 +25,7 @@ package org.tools4j.mmap.queue.impl;
 
 import org.junit.jupiter.api.Test;
 import org.tools4j.mmap.queue.config.QueueConfig;
+import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.QueueConfigurator;
 import org.tools4j.mmap.queue.config.SyncMode;
 
@@ -45,7 +46,6 @@ class QueueValidationsTest {
         return QueueConfig.configure()
                 .headerRegionSize((int) HUGE_PAGE_SIZE)
                 .payloadRegionSize((int) HUGE_PAGE_SIZE)
-                .payloadOverlapSize((int) HUGE_PAGE_SIZE)
                 .syncMode(SyncMode.OFF);
     }
 
@@ -58,31 +58,31 @@ class QueueValidationsTest {
     @Test
     void anyLayoutIsValidUnlessOnHugetlbfs() {
         assertDoesNotThrow(() -> QueueValidations.validateHugePageLayout(QueueConfig.configure()
-                .payloadOverlapSize(64 * 1024).syncMode(SyncMode.ON), DIRECTORY, 0));
+                .payloadRegionSize(64 * 1024).syncMode(SyncMode.ON), DIRECTORY, 0));
     }
 
     @Test
-    void payloadOverlapSizeNotAHugePageMultipleIsRejectedOnHugetlbfs() {
+    void payloadRegionSizeNotAHugePageMultipleIsRejectedOnHugetlbfs() {
         final IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () ->
-                QueueValidations.validateHugePageLayout(hugePageLayout().payloadOverlapSize(64 * 1024), DIRECTORY,
+                QueueValidations.validateHugePageLayout(hugePageLayout().payloadRegionSize(64 * 1024), DIRECTORY,
                         HUGE_PAGE_SIZE));
-        assertEquals("Payload overlap size 65536 of queue '" + DIRECTORY.getAbsolutePath() + "' is not a multiple " +
-                "of the huge page size 2097152 of hugetlbfs; set the payload overlap size to 0 or a multiple",
-                e.getMessage());
+        assertEquals("Payload region size 65536 of queue '" + DIRECTORY.getAbsolutePath() + "' is not a multiple " +
+                "of the huge page size 2097152 of hugetlbfs; set " + QueueConfigurations.PAYLOAD_REGION_SIZE_PROPERTY +
+                " to a multiple", e.getMessage());
     }
 
     @Test
     void storedLayoutNotFittingHugetlbfsIsRejectedWithCopyAdvice() {
         final IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () ->
-                QueueValidations.validateStoredHugePageLayout(hugePageLayout().payloadOverlapSize(64 * 1024),
+                QueueValidations.validateStoredHugePageLayout(hugePageLayout().payloadRegionSize(64 * 1024),
                         DIRECTORY, HUGE_PAGE_SIZE));
-        assertEquals("Payload overlap size 65536 of queue '" + DIRECTORY.getAbsolutePath() + "' is not a multiple " +
+        assertEquals("Payload region size 65536 of queue '" + DIRECTORY.getAbsolutePath() + "' is not a multiple " +
                 "of the huge page size 2097152 of hugetlbfs; the queue was created elsewhere: copy it with a layout " +
                 "for hugetlbfs through QueueAdmin.copyTo(..)", e.getMessage());
         assertThrows(IllegalArgumentException.class, () -> QueueValidations.validateStoredHugePageLayout(
                 hugePageLayout().syncMode(SyncMode.ON), DIRECTORY, HUGE_PAGE_SIZE));
         assertDoesNotThrow(() -> QueueValidations.validateStoredHugePageLayout(
-                hugePageLayout().payloadOverlapSize(64 * 1024).syncMode(SyncMode.ON), DIRECTORY, 0));
+                hugePageLayout().payloadRegionSize(64 * 1024).syncMode(SyncMode.ON), DIRECTORY, 0));
     }
 
     @Test
@@ -100,10 +100,10 @@ class QueueValidationsTest {
     }
 
     @Test
-    void gigabytePagesWithoutPayloadOverlapAreValid() {
+    void gigabytePagesAreValid() {
         final int gigabyte = 1024 * 1024 * 1024;
         assertDoesNotThrow(() -> QueueValidations.validateHugePageLayout(hugePageLayout().headerRegionSize(gigabyte)
-                .payloadRegionSize(gigabyte).payloadOverlapSize(0).minHeaderFileSize(gigabyte)
+                .payloadRegionSize(gigabyte).minHeaderFileSize(gigabyte)
                 .minPayloadFileSize(gigabyte), DIRECTORY, gigabyte));
     }
 }

@@ -40,11 +40,12 @@ enum QueueMetaFlag {
     ROLL_PAYLOAD_FILES(3),
     SYNC(4),
     CHECKSUMS(5),
+    PAYLOAD_OVERLAP(6),
     COMPACTING(30),
     REPAIRING(31);
 
     /** The bits of all layout flags */
-    static final int LAYOUT_MASK = (1 << 6) - 1;
+    static final int LAYOUT_MASK = (1 << 7) - 1;
     /** The bits of all flags, the layout flags and those of a change in progress */
     static final int KNOWN_MASK = LAYOUT_MASK | 1 << 30 | 1 << 31;
 
@@ -85,6 +86,7 @@ enum QueueMetaFlag {
                 | (layout.rollHeaderFile() ? ROLL_HEADER_FILE.mask : 0)
                 | (layout.rollPayloadFiles() ? ROLL_PAYLOAD_FILES.mask : 0)
                 | (layout.syncMode() == SyncMode.ON ? SYNC.mask : 0)
-                | (layout.checksumMode() == ChecksumMode.ON ? CHECKSUMS.mask : 0);
+                | (layout.checksumMode() == ChecksumMode.ON ? CHECKSUMS.mask : 0)
+                | (layout.payloadOverlap() ? PAYLOAD_OVERLAP.mask : 0);
     }
 }

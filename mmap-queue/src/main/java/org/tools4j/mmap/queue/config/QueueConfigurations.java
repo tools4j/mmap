@@ -145,17 +145,15 @@ public enum QueueConfigurations {
      */
     public static final String PAYLOAD_REGION_SIZE_PROPERTY = "mmap.queue.payloadRegionSize";
     /**
-     * Name of the system property to override the
-     * {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size} chosen for a queue created with
-     * {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} anywhere but on {@code hugetlbfs}, where it is 0.
+     * Name of the system property to override the default
+     * {@linkplain QueueLayoutConfig#payloadOverlap() payload overlap flag}.
      */
-    public static final String PAYLOAD_OVERLAP_SIZE_PROPERTY = "mmap.queue.payloadOverlapSize";
+    public static final String PAYLOAD_OVERLAP_PROPERTY = "mmap.queue.payloadOverlap";
     /**
-     * The {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size} chosen for a queue created with
-     * {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} anywhere but on {@code hugetlbfs}, used if system property
-     * {@value #PAYLOAD_OVERLAP_SIZE_PROPERTY} is not set: 64 KB.
+     * The default {@linkplain QueueLayoutConfig#payloadOverlap() payload overlap flag}, used if system property
+     * {@value #PAYLOAD_OVERLAP_PROPERTY} is not set: true.
      */
-    public static final int PAYLOAD_OVERLAP_SIZE_DEFAULT = 64 * 1024;
+    public static final boolean PAYLOAD_OVERLAP_DEFAULT = true;
     /**
      * Name of the system property to override the default
      * {@linkplain QueueLayoutConfig#expandHeaderFile() expand-header-file flag}.
@@ -427,9 +425,9 @@ public enum QueueConfigurations {
     public static final String APPENDER_APPENDING_CAPACITY_PROPERTY = "mmap.queue.appenderAppendingCapacity";
     /**
      * The default {@linkplain AppenderConfig#appendingCapacity() appending capacity} of appenders, used if system
-     * property {@value #APPENDER_APPENDING_CAPACITY_PROPERTY} is not set: zero, the safe entry length of the queue if
-     * its payload overlap size is positive, and otherwise {@value #APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP}
-     * bytes.
+     * property {@value #APPENDER_APPENDING_CAPACITY_PROPERTY} is not set: zero, the max entry length of the queue,
+     * its payload region size, with payload overlap, and otherwise
+     * {@value #APPENDER_APPENDING_CAPACITY_DEFAULT_WITHOUT_OVERLAP} bytes.
      */
     public static final int APPENDER_APPENDING_CAPACITY_DEFAULT = 0;
     /**
@@ -760,18 +758,13 @@ public enum QueueConfigurations {
     }
 
     /**
-     * Returns the {@linkplain QueueLayoutConfig#payloadOverlapSize() payload overlap size} chosen for a queue created
-     * with {@link QueueLayoutConfig#PAYLOAD_OVERLAP_SIZE_AUTO} anywhere but on {@code hugetlbfs}, where it is 0; a
-     * configuration leaves the payload overlap size to AUTO unless set through
-     * {@link QueueConfigurator#payloadOverlapSize(int)}.
+     * Returns the default {@linkplain QueueLayoutConfig#payloadOverlap() payload overlap flag}.
      *
-     * @return the value of system property {@value #PAYLOAD_OVERLAP_SIZE_PROPERTY} if set, and
-     *         {@link #PAYLOAD_OVERLAP_SIZE_DEFAULT} otherwise
-     * @throws IllegalArgumentException if the system property value is invalid
+     * @return the value of system property {@value #PAYLOAD_OVERLAP_PROPERTY} if set, and
+     *         {@link #PAYLOAD_OVERLAP_DEFAULT} otherwise
      */
-    public static int defaultPayloadOverlapSize() {
-        return intProperty(PAYLOAD_OVERLAP_SIZE_PROPERTY, QueueValidations::validateChosenPayloadOverlapSize,
-                PAYLOAD_OVERLAP_SIZE_DEFAULT);
+    public static boolean defaultPayloadOverlap() {
+        return booleanProperty(PAYLOAD_OVERLAP_PROPERTY, PAYLOAD_OVERLAP_DEFAULT);
     }
 
     /**

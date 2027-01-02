@@ -37,6 +37,7 @@ import java.nio.charset.StandardCharsets;
 import static org.tools4j.mmap.queue.impl.QueueMetaFlag.CHECKSUMS;
 import static org.tools4j.mmap.queue.impl.QueueMetaFlag.EXPAND_HEADER_FILE;
 import static org.tools4j.mmap.queue.impl.QueueMetaFlag.EXPAND_PAYLOAD_FILES;
+import static org.tools4j.mmap.queue.impl.QueueMetaFlag.PAYLOAD_OVERLAP;
 import static org.tools4j.mmap.queue.impl.QueueMetaFlag.ROLL_HEADER_FILE;
 import static org.tools4j.mmap.queue.impl.QueueMetaFlag.ROLL_PAYLOAD_FILES;
 import static org.tools4j.mmap.queue.impl.QueueMetaFlag.SYNC;
@@ -50,25 +51,25 @@ import static org.tools4j.mmap.queue.impl.QueueMetaFlag.SYNC;
  *          0     8  magic, the ASCII bytes "t4jmmapq"
  *          8     4  format version
  *         12     4  flags, see {@link QueueMetaFlag}: bit 0 expand header file, bit 1 expand payload files, bit 2
- *                   roll header file, bit 3 roll payload files, bit 4 sync, bit 5 checksums, bit 30 compacting,
- *                   bit 31 repairing; other bits zero
+ *                   roll header file, bit 3 roll payload files, bit 4 sync, bit 5 checksums, bit 6 payload
+ *                   overlap, bit 30 compacting, bit 31 repairing; other bits zero
  *         16     4  header region size
  *         20     4  payload region size
  *         24     8  min header file size
  *         32     8  max header file size
  *         40     8  min payload file size
  *         48     8  max payload file size
- *         56     4  payload overlap size
+ *         56     4  reserved, zero
  *         60     4  checksum, the CRC-32C of bytes 8 to 59: format version, flags and layout
  *         64    32  appender IDs in use, a bit per ID
  *         96    32  reserved, zero
  * </pre>
  * The format version also covers the layout of the other queue files, such as the header encoding and the
  * index-to-header-position bijection defined in {@link Headers}. Version 1 had no payload overlap, version 2 kept
- * the appender IDs in a file of their own.
+ * the appender IDs in a file of their own, version 3 stored a payload overlap size instead of the payload overlap flag.
  */
 final class QueueMetaFormat {
-    static final int VERSION = 3;
+    static final int VERSION = 4;
     static final int LENGTH = 128;
     /** The ASCII bytes "t4jmmapq" read as a little-endian long */
     static final long MAGIC = ByteBuffer.wrap("t4jmmapq".getBytes(StandardCharsets.US_ASCII))
@@ -89,7 +90,7 @@ final class QueueMetaFormat {
     private static final int MAX_HEADER_FILE_SIZE_OFFSET = 32;
     private static final int MIN_PAYLOAD_FILE_SIZE_OFFSET = 40;
     private static final int MAX_PAYLOAD_FILE_SIZE_OFFSET = 48;
-    private static final int PAYLOAD_OVERLAP_SIZE_OFFSET = 56;
+    private static final int RESERVED_OFFSET = 56;
     private static final int CHECKSUM_OFFSET = 60;
 
     private final MutableMemoryBuffer buffer;
@@ -141,7 +142,7 @@ final class QueueMetaFormat {
         return new QueueLayoutConfigImpl(
                 buffer.getInt(HEADER_REGION_SIZE_OFFSET),
                 buffer.getInt(PAYLOAD_REGION_SIZE_OFFSET),
-                buffer.getInt(PAYLOAD_OVERLAP_SIZE_OFFSET),
+                PAYLOAD_OVERLAP.isSet(flags),
                 buffer.getLong(MIN_HEADER_FILE_SIZE_OFFSET),
                 buffer.getLong(MAX_HEADER_FILE_SIZE_OFFSET),
                 buffer.getLong(MIN_PAYLOAD_FILE_SIZE_OFFSET),
@@ -175,11 +176,11 @@ final class QueueMetaFormat {
         buffer.putInt(FLAGS_OFFSET, QueueMetaFlag.layoutFlags(layout) | changeFlags);
         buffer.putInt(HEADER_REGION_SIZE_OFFSET, layout.headerRegionSize());
         buffer.putInt(PAYLOAD_REGION_SIZE_OFFSET, layout.payloadRegionSize());
-        buffer.putInt(PAYLOAD_OVERLAP_SIZE_OFFSET, layout.payloadOverlapSize());
         buffer.putLong(MIN_HEADER_FILE_SIZE_OFFSET, layout.minHeaderFileSize());
         buffer.putLong(MAX_HEADER_FILE_SIZE_OFFSET, layout.maxHeaderFileSize());
         buffer.putLong(MIN_PAYLOAD_FILE_SIZE_OFFSET, layout.minPayloadFileSize());
         buffer.putLong(MAX_PAYLOAD_FILE_SIZE_OFFSET, layout.maxPayloadFileSize());
+        buffer.putInt(RESERVED_OFFSET, 0);
         buffer.putInt(CHECKSUM_OFFSET, checksum());
     }
 

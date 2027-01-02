@@ -36,7 +36,6 @@ import org.tools4j.mmap.queue.api.Poller;
 import org.tools4j.mmap.queue.api.Queue;
 import org.tools4j.mmap.queue.config.ChecksumMode;
 import org.tools4j.mmap.queue.config.QueueConfig;
-import org.tools4j.mmap.queue.config.QueueConfigurations;
 import org.tools4j.mmap.queue.config.QueueLayoutConfig;
 import org.tools4j.mmap.queue.config.SyncMode;
 
@@ -70,7 +69,6 @@ import static org.tools4j.mmap.mapping.impl.Constants.REGION_SIZE_GRANULARITY;
 class QueueMetaTest {
 
     private static final int REGION_SIZE = (int) REGION_SIZE_GRANULARITY;
-    private static final int PAYLOAD_OVERLAP_SIZE = 4096;
     private static final int ENTRY_LENGTH = 100;
     private static final int ENTRIES = 5000;
 
@@ -78,7 +76,7 @@ class QueueMetaTest {
     private static final QueueConfig CREATOR_CONFIG = QueueConfig.configure()
             .headerRegionSize(REGION_SIZE)
             .payloadRegionSize(REGION_SIZE)
-            .payloadOverlapSize(PAYLOAD_OVERLAP_SIZE)
+            .payloadOverlap(false)
             .minHeaderFileSize(0)
             .maxHeaderFileSize(REGION_SIZE)
             .minPayloadFileSize(0)
@@ -104,7 +102,8 @@ class QueueMetaTest {
         assertEquals(QueueMetaFormat.LENGTH, bytes.capacity());
         assertEquals("t4jmmapq", new String(Arrays.copyOf(bytes.array(), 8), StandardCharsets.US_ASCII));
         assertEquals(QueueMetaFormat.VERSION, bytes.getInt(8));
-        assertEquals(QueueConfigurations.PAYLOAD_OVERLAP_SIZE_DEFAULT, bytes.getInt(56));
+        assertEquals(QueueMetaFlag.PAYLOAD_OVERLAP.mask(), bytes.getInt(12) & QueueMetaFlag.PAYLOAD_OVERLAP.mask());
+        assertEquals(0, bytes.getInt(56), "reserved");
     }
 
     @Test
@@ -150,7 +149,7 @@ class QueueMetaTest {
     void layoutToStringListsAllValues() {
         assertEquals("QueueLayoutConfigImpl:headerRegionSize=" + REGION_SIZE +
                         "|payloadRegionSize=" + REGION_SIZE +
-                        "|payloadOverlapSize=" + PAYLOAD_OVERLAP_SIZE +
+                        "|payloadOverlap=false" +
                         "|minHeaderFileSize=0" +
                         "|maxHeaderFileSize=" + REGION_SIZE +
                         "|minPayloadFileSize=0" +
@@ -289,6 +288,15 @@ class QueueMetaTest {
     }
 
     @Test
+    void version3WithPayloadOverlapSizeIsRejected() throws IOException {
+        Queue.open(queueDir(), OpenMode.CREATE).close();
+        writeMetaBytes(8, ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 3).array());
+        final IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> Queue.open(queueDir(), OpenMode.READ_ONLY));
+        assertTrue(exception.getMessage().contains("Unsupported queue format version 3"), exception.getMessage());
+    }
+
+    @Test
     void unknownFlagIsRejected() throws IOException {
         Queue.open(queueDir(), OpenMode.CREATE).close();
         final int unknownFlag = QueueMetaFlag.LAYOUT_MASK + 1;
@@ -379,19 +387,10 @@ class QueueMetaTest {
     @Test
     void layoutWithUnresolvedChecksumOrSyncModeIsRejected() {
         assertThrows(IllegalArgumentException.class, () -> new QueueLayoutConfigImpl(REGION_SIZE, REGION_SIZE,
-                PAYLOAD_OVERLAP_SIZE, 0, REGION_SIZE, 0, REGION_SIZE, true, true, true, true, SyncMode.ON, ChecksumMode.AUTO));
+                true, 0, REGION_SIZE, 0, REGION_SIZE, true, true, true, true, SyncMode.ON, ChecksumMode.AUTO));
         assertThrows(IllegalArgumentException.class, () -> new QueueLayoutConfigImpl(REGION_SIZE, REGION_SIZE,
-                PAYLOAD_OVERLAP_SIZE, 0, REGION_SIZE, 0, REGION_SIZE, true, true, true, true, SyncMode.AUTO,
+                true, 0, REGION_SIZE, 0, REGION_SIZE, true, true, true, true, SyncMode.AUTO,
                 ChecksumMode.ON));
-    }
-
-    @Test
-    void invalidPayloadOverlapSizeIsRejected() throws IOException {
-        Queue.open(queueDir(), OpenMode.CREATE).close();
-        writeMetaBytes(56, ByteBuffer.allocate(Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 4096 + 8)
-                .array());
-        writeMetaChecksum();
-        assertThrows(IllegalArgumentException.class, () -> QueueMetaFile.readLayout(new QueueFiles(queueDir())));
     }
 
     @ParameterizedTest(name = "length={0}")
@@ -422,7 +421,8 @@ class QueueMetaTest {
     void allFlagCombinationsRoundTrip() {
         for (int flags = 0; flags <= QueueMetaFlag.LAYOUT_MASK; flags++) {
             final QueueLayoutConfigImpl layout = new QueueLayoutConfigImpl(REGION_SIZE, 2 * REGION_SIZE,
-                    PAYLOAD_OVERLAP_SIZE, REGION_SIZE, 4L * REGION_SIZE, 2L * REGION_SIZE, 8L * REGION_SIZE,
+                    (flags & QueueMetaFlag.PAYLOAD_OVERLAP.mask()) != 0,
+                    REGION_SIZE, 4L * REGION_SIZE, 2L * REGION_SIZE, 8L * REGION_SIZE,
                     (flags & QueueMetaFlag.EXPAND_HEADER_FILE.mask()) != 0,
                     (flags & QueueMetaFlag.EXPAND_PAYLOAD_FILES.mask()) != 0,
                     (flags & QueueMetaFlag.ROLL_HEADER_FILE.mask()) != 0,

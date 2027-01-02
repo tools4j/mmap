@@ -50,7 +50,7 @@ enum QueueLayoutConfigs {
                 layout.maxPayloadFileSize(),
                 layout.headerRegionSize(),
                 layout.payloadRegionSize(),
-                layout.payloadOverlapSize(),
+                layout.payloadOverlap(),
                 layout.expandHeaderFile(),
                 layout.expandPayloadFiles(),
                 layout.rollHeaderFile(),
@@ -80,9 +80,7 @@ enum QueueLayoutConfigs {
         //noinspection ConstantValue
         diffs = appendDiff(diffs, "headerRegionSize", layout.headerRegionSize(), config.headerRegionSize());
         diffs = appendDiff(diffs, "payloadRegionSize", layout.payloadRegionSize(), config.payloadRegionSize());
-        if (config.payloadOverlapSize() != QueueLayoutConfig.PAYLOAD_OVERLAP_SIZE_AUTO) {//the layout has it resolved
-            diffs = appendDiff(diffs, "payloadOverlapSize", layout.payloadOverlapSize(), config.payloadOverlapSize());
-        }
+        diffs = appendDiff(diffs, "payloadOverlap", layout.payloadOverlap(), config.payloadOverlap());
         diffs = appendDiff(diffs, "minHeaderFileSize", layout.minHeaderFileSize(), config.minHeaderFileSize());
         diffs = appendDiff(diffs, "maxHeaderFileSize", layout.maxHeaderFileSize(), config.maxHeaderFileSize());
         diffs = appendDiff(diffs, "minPayloadFileSize", layout.minPayloadFileSize(), config.minPayloadFileSize());
