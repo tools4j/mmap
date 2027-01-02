@@ -16,7 +16,7 @@ on:
         description: 'The commit the windows topic compares with'
         default: '760d3868'
       windows_variants:
-        description: 'The variants of the windows topic, empty for the default ones'
+        description: 'The variants of the windows topic, empty for all'
         default: ''
       windows_scenarios:
         description: 'The scenarios of the windows topic, empty for the default ones'
