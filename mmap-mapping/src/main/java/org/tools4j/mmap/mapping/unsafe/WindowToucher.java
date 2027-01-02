@@ -35,16 +35,14 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
 
 /**
  * Touches the pages of the requester's own mapping of its current region through a {@link PageToucher}, ahead of its
- * position in the direction it moves, up to a distance, not beyond the mapping, at most a chunk per round if limited,
- * so that no single call keeps the requester's pages busy for long. The region is
+ * position in the direction it moves, up to a distance, forward at most an overlap past the region end, where entries
+ * crossing it are accessed, and never beyond the mapping, at most a chunk per round if limited, so that no single call
+ * keeps the requester's pages busy for long. The region is
  * {@linkplain TouchAheadState#hold(long) held} while touched, so that the requester leaving it meanwhile unmaps it
  * only once released. Plain state, runtime thread only.
  */
 final class WindowToucher implements Describable {
-    /** EXPERIMENT: bytes touched past the region end, capped at the mapping */
-    static final int REACH = Integer.getInteger("mmap.experiment.touchReach", 0);
     private final TouchAheadState state = new TouchAheadState();
-    private final RegionMetrics regionMetrics;
     private final LongToIntFunction distanceAt;
     private final TouchWindow window;
     private final int regionMask;
@@ -57,14 +55,14 @@ final class WindowToucher implements Describable {
      * @param touchedWhole  whether regions were touched whole as they were mapped ahead, so that only a sync of the
      *                      file, which write-protects pages, leaves pages to touch again
      * @param chunk         the most bytes touched per round, 0 for no limit
+     * @param overlap       the bytes touched past the region end, 0 for none
      * @param regionMetrics the region metrics of the mapping
      * @param pageToucher   touches the pages
      */
-    WindowToucher(final LongToIntFunction distanceAt, final boolean touchedWhole, final int chunk,
+    WindowToucher(final LongToIntFunction distanceAt, final boolean touchedWhole, final int chunk, final int overlap,
                   final RegionMetrics regionMetrics, final PageToucher pageToucher) {
         this.distanceAt = requireNonNull(distanceAt);
-        this.regionMetrics = regionMetrics;
-        this.window = new TouchWindow(touchedWhole, chunk, regionMetrics.regionSize());
+        this.window = new TouchWindow(touchedWhole, chunk, overlap, regionMetrics.regionSize());
         this.regionMask = regionMetrics.regionSize() - 1;
         this.pageToucher = requireNonNull(pageToucher);
     }
@@ -97,8 +95,12 @@ final class WindowToucher implements Describable {
         final int distance = distanceAt.applyAsInt(position);
         //NOTE: the position of a region moved to since (racing) still gives a window within this region's mapping
         final long page = (position & regionMask) & -PAGE_SIZE;
-        final long limit = Math.min(regionMask + 1L + REACH, regionMetrics.mappingSize(position & ~(long) regionMask));
-        if (!window.next(address, position, page, fileMapper.syncCount(), distance, limit) || !state.hold(address)) {
+        if (!window.next(address, position, page, fileMapper.syncCount(), distance) || !state.hold(address)) {
+            return 0;
+        }
+        //NOTE: the last region of a file not continued is mapped alone
+        if (!state.heldOverlap() && !window.clamp(address + regionMask + 1)) {
+            state.release();
             return 0;
         }
         try {
@@ -122,16 +124,19 @@ final class WindowToucher implements Describable {
 
     /**
      * The pages to touch next in a region's mapping, in the direction the position moves: forward from the page after
-     * the position's up to the distance beyond it, backward the distance before the position's page, both including
-     * the position's page after a sync, without those touched already, at most a chunk. A new region, a change of
-     * direction or a sync starts touching anew. Plain state, one thread only.
+     * the position's up to the distance beyond it, at most to the limit past the region start, backward the distance
+     * before the position's page, both including the position's page after a sync, without those touched already, at
+     * most a chunk. A new region, a change of direction or a sync starts touching anew. Plain state, one thread only.
      */
     static final class TouchWindow implements Describable {
         private final boolean touchedWhole;
         /** The most bytes touched per round, 0 for no limit */
         private final int chunk;
-        /** The end of the window, the region end, as pages beyond are touched through the next region's mapping */
-        private final int regionSize;
+        /**
+         * The end of the window past the region start: the region end plus the overlap touched, as pages further are
+         * touched through the next region's mapping
+         */
+        private final long limit;
         private long regionAddress = NULL_ADDRESS;
         private long syncCount;
         private long previousPosition = NULL_POSITION;
@@ -141,10 +146,10 @@ final class WindowToucher implements Describable {
         private long start;
         private long end;
 
-        TouchWindow(final boolean touchedWhole, final int chunk, final int regionSize) {
+        TouchWindow(final boolean touchedWhole, final int chunk, final int overlap, final int regionSize) {
             this.touchedWhole = touchedWhole;
             this.chunk = chunk == 0 ? 0 : pages(chunk, regionSize);
-            this.regionSize = regionSize;
+            this.limit = (long) regionSize + pages(overlap, regionSize);
         }
 
         /**
@@ -158,19 +163,13 @@ final class WindowToucher implements Describable {
          * @param distance the distance to touch ahead of the position's page in bytes
          */
         boolean next(final long address, final long position, final long page, final long sync, final int distance) {
-            return next(address, position, page, sync, distance, regionSize);
-        }
-
-        boolean next(final long address, final long position, final long page, final long sync, final int distance,
-                     final long limit) {
             final boolean synced = sync != syncCount;
             final boolean back = position == previousPosition ? backward : position < previousPosition;
             previousPosition = position;
             //NOTE: the requester faulted its own page in already, unless a sync write-protected it since
             final long own = synced ? 0 : PAGE_SIZE;
             final long from = address + (back ? Math.max(page - distance, 0) : page + own);
-            final long to = address + (back ? page + PAGE_SIZE - own : Math.min(page + PAGE_SIZE + distance,
-                    limit));
+            final long to = address + (back ? page + PAGE_SIZE - own : Math.min(page + PAGE_SIZE + distance, limit));
             if (address != regionAddress || back != backward || synced) {
                 regionAddress = address;
                 syncCount = sync;
@@ -193,6 +192,25 @@ final class WindowToucher implements Describable {
                 end = chunk == 0 ? to : Math.min(to, start + chunk);
             }
             return true;
+        }
+
+        /**
+         * Ends the window at the end of a region mapped alone, which only forward windows reach; if nothing is left to
+         * touch, the window counts as touched, so that it isn't tried again for the region.
+         *
+         * @param mappingEnd the address after the region's mapping
+         * @return true if there are pages to touch
+         */
+        boolean clamp(final long mappingEnd) {
+            if (end <= mappingEnd) {
+                return true;
+            }
+            end = mappingEnd;
+            if (start < end) {
+                return true;
+            }
+            touched = regionAddress + limit;
+            return false;
         }
 
         /** The address of the first page to touch */

@@ -62,12 +62,13 @@ interface AheadToucher extends Describable {
         }
         final PageToucher pageToucher = new PageToucher(preTouchMethod, writable, source, file, errorListener);
         final int chunk = MappingConfigurations.defaultTouchAheadChunk();
+        final int overlap = MappingConfigurations.defaultTouchAheadOverlap();
         if (touchAheadMode == TouchAheadMode.ADAPTIVE) {
-            return new AdaptiveAheadToucher(new DistanceSettings(), chunk, NanoClock.SYSTEM, regionMetrics,
+            return new AdaptiveAheadToucher(new DistanceSettings(), chunk, overlap, NanoClock.SYSTEM, regionMetrics,
                     pageToucher);
         }
         final boolean retouchesAfterSync = writable && !FileStores.isInMemory(FileStores.type(file));
-        return new RegionAheadToucher(retouchesAfterSync, chunk, regionMetrics, pageToucher);
+        return new RegionAheadToucher(retouchesAfterSync, chunk, overlap, regionMetrics, pageToucher);
     }
 
     /** The requester's region and position, published by its mapping, null if the toucher doesn't follow them */

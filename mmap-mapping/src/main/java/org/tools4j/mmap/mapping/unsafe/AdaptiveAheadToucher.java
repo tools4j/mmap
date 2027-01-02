@@ -35,8 +35,9 @@ import static org.tools4j.mmap.mapping.unsafe.WindowToucher.pages;
 
 /**
  * Touches adaptively: of each region mapped ahead the end the requester enters it from, its head forward and its tail
- * backward, then the pages ahead of the requester's position through a {@link WindowToucher}, both up to the
- * {@linkplain TouchDistance distance} following the requester's rate. Plain state, runtime thread only.
+ * backward, then the pages ahead of the requester's position through a {@link WindowToucher}, forward also an overlap
+ * past the region end, both up to the {@linkplain TouchDistance distance} following the requester's rate. Plain state,
+ * runtime thread only.
  */
 final class AdaptiveAheadToucher implements AheadToucher {
     private final TouchDistance distance;
@@ -50,14 +51,15 @@ final class AdaptiveAheadToucher implements AheadToucher {
      *
      * @param settings      the distance settings
      * @param chunk         the most bytes touched per round ahead of the position, 0 for no limit
+     * @param overlap       the bytes touched past the region end, 0 for none
      * @param clock         the clock the requester's rate is measured with
      * @param regionMetrics the region metrics of the mapping
      * @param pageToucher   touches the pages
      */
-    AdaptiveAheadToucher(final DistanceSettings settings, final int chunk, final NanoClock clock,
+    AdaptiveAheadToucher(final DistanceSettings settings, final int chunk, final int overlap, final NanoClock clock,
                          final RegionMetrics regionMetrics, final PageToucher pageToucher) {
         this.distance = new TouchDistance(settings, clock, regionMetrics.regionSize());
-        this.windowToucher = new WindowToucher(distance::adapt, false, chunk, regionMetrics, pageToucher);
+        this.windowToucher = new WindowToucher(distance::adapt, false, chunk, overlap, regionMetrics, pageToucher);
         this.regionSize = regionMetrics.regionSize();
         this.pageToucher = requireNonNull(pageToucher);
     }

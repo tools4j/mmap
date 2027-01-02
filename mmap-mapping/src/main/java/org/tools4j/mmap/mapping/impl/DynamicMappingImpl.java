@@ -202,7 +202,8 @@ public final class DynamicMappingImpl implements DynamicMutableMapping {
             initBufferAndOffset(newRegionAddress, newOffset, newLength);
             requestedLength = length;
             if (touchAheadState != null) {
-                touchAheadState.regionChanged(position, newRegionPosition, newRegionAddress, oldRegionPosition,
+                touchAheadState.regionChanged(position, newRegionPosition, newRegionAddress,
+                        metrics.mappingSize(newRegionPosition) > metrics.regionSize(), oldRegionPosition,
                         oldRegionAddress, regionMapper);
             } else {
                 unmap(oldRegionPosition, oldRegionAddress);

@@ -29,14 +29,15 @@ import org.tools4j.mmap.mapping.api.RegionMetrics;
 import static java.util.Objects.requireNonNull;
 
 /**
- * Touches each region mapped ahead whole, before the requester uses it, in either direction; a region mapped again
- * is a new mapping and touched again. After a sync of a writable file on disk, which write-protects pages, it touches
+ * Touches each region mapped ahead whole, and an overlap past its end where mapped with the next region, before the
+ * requester uses it, in either direction; a region mapped again is a new mapping and touched again. After a sync of a writable file on disk, which write-protects pages, it touches
  * the requester's region again through a {@link WindowToucher}, from the position's page to the end of the mapping in
  * the direction the requester moves. Plain state, runtime thread only.
  */
 final class RegionAheadToucher implements AheadToucher {
-    private final int regionSize;
     private final RegionMetrics regionMetrics;
+    /** The bytes touched from the region start where mapped with the next region: the region and the overlap */
+    private final long touchLength;
     private final PageToucher pageToucher;
     /** Touches the requester's region again after a sync, null if not retouched */
     private final WindowToucher retoucher;
@@ -48,18 +49,19 @@ final class RegionAheadToucher implements AheadToucher {
      * @param retouchesAfterSync whether the requester's region is touched again after a sync of the file, as for
      *                           writable files on disk
      * @param chunk              the most bytes touched per round after a sync, 0 for no limit
+     * @param overlap            the bytes touched past the region end, 0 for none
      * @param regionMetrics      the region metrics of the mapping
      * @param pageToucher        touches the pages
      */
-    RegionAheadToucher(final boolean retouchesAfterSync, final int chunk, final RegionMetrics regionMetrics,
-                       final PageToucher pageToucher) {
-        this.regionSize = regionMetrics.regionSize();
+    RegionAheadToucher(final boolean retouchesAfterSync, final int chunk, final int overlap,
+                       final RegionMetrics regionMetrics, final PageToucher pageToucher) {
         this.regionMetrics = regionMetrics;
+        this.touchLength = (long) regionMetrics.regionSize() + WindowToucher.pages(overlap, regionMetrics.regionSize());
         this.pageToucher = requireNonNull(pageToucher);
         //NOTE: the distance function captures the region size, allocated once on creation
-        final int distance = regionSize;
+        final int distance = regionMetrics.regionSize();
         this.retoucher = retouchesAfterSync ?
-                new WindowToucher(position -> distance, true, chunk, regionMetrics, pageToucher) : null;
+                new WindowToucher(position -> distance, true, chunk, overlap, regionMetrics, pageToucher) : null;
     }
 
     @Override
@@ -73,8 +75,7 @@ final class RegionAheadToucher implements AheadToucher {
     }
 
     private void onMapped(final long position, final long address) {
-        pageToucher.touch(address, Math.min(regionSize + (long) WindowToucher.REACH,
-                regionMetrics.mappingSize(position)));
+        pageToucher.touch(address, Math.min(touchLength, regionMetrics.mappingSize(position)));
     }
 
     @Override

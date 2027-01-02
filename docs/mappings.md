@@ -179,7 +179,10 @@ Touching adaptively is tuned by system properties: `mmap.mapping.touchAheadLead`
 position's page, default 16 KB and 1 MB; a min of 0 touches nothing ahead until the rate asks for it) and
 `mmap.mapping.touchAheadChunk` (the most touched at a time in bytes, default 32 KB, also for touching after a sync), all
 rounded up to whole pages. The distance is the lead time times the position's average rate plus four times its mean
-deviation.
+deviation. Both ways of touching also touch the first bytes of the next region mapped with a region,
+`mmap.mapping.touchAheadOverlap` (default 64 KB, rounded up to whole pages, 0 for none), as page tables are per mapping:
+an entry crossing the region end is accessed through the region's own mapping, and would otherwise fault there; with
+10 KB messages, touching up to the region end only tripled the 99th percentile on a disk.
 
 The mapping runtime thread backs off when idle (`mmap.mapping.async.mappingRuntimeIdler`) and is not pinned to a CPU
 (`mmap.mapping.async.mappingRuntimeCpus`). Let it busy spin or pin it only on isolated cores: on a machine with four

@@ -165,7 +165,8 @@ Notable changes per release. Entries are curated from the commits since the prev
   `ADAPTIVE` (a distance ahead following the rate the position moves at), `REGION` (every region mapped ahead whole),
   `OFF`, or `AUTO` (the default: `REGION` on a file system in memory if pages are populated through `madvise`, else
   `ADAPTIVE`), set with `AsyncMappingConfigurator.touchAheadMode(..)` or `mmap.mapping.touchAhead`; adaptive touching is
-  tuned with `mmap.mapping.touchAheadLead`, `touchAheadMin`, `touchAheadMax` and `touchAheadChunk`. Writable files on
+  tuned with `mmap.mapping.touchAheadLead`, `touchAheadMin`, `touchAheadMax` and `touchAheadChunk`; both touch
+  `touchAheadOverlap` bytes (64 KB) of the next region mapped with a region. Writable files on
   disk are touched again after a sync, which write-protects the synced pages. See [Touching
   ahead](docs/mappings.md#touching-ahead).
 - Pages are touched with one `madvise` call on 64-bit Linux 5.14 or later with Java 22 or later instead of touching

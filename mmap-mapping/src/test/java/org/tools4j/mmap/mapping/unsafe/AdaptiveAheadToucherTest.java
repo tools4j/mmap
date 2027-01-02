@@ -87,13 +87,13 @@ class AdaptiveAheadToucherTest {
         private final TestClock clock = new TestClock();
 
         private AdaptiveAheadToucher toucher(final DistanceSettings settings) {
-            return new AdaptiveAheadToucher(settings, 0, clock,
+            return new AdaptiveAheadToucher(settings, 0, 0, clock,
                     new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false), pageToucher);
         }
 
         /** Places the requester in region 5 at the given offset */
         private void enterRegion(final AdaptiveAheadToucher toucher, final long offset) {
-            toucher.state().regionChanged(5L * REGION_SIZE + offset, 5L * REGION_SIZE, memory.address(),
+            toucher.state().regionChanged(5L * REGION_SIZE + offset, 5L * REGION_SIZE, memory.address(), false,
                     NULL_POSITION, NULL_ADDRESS, regionMapper);
         }
 
@@ -116,7 +116,7 @@ class AdaptiveAheadToucherTest {
 
         @Test
         void touchesHeadAndTailWithinTheRegionOfAWindow() {
-            final AdaptiveAheadToucher toucher = new AdaptiveAheadToucher(settings(2 * REGION_SIZE, 0), 0, clock,
+            final AdaptiveAheadToucher toucher = new AdaptiveAheadToucher(settings(2 * REGION_SIZE, 0), 0, P, clock,
                     new RegionMetricsImpl(REGION_SIZE, true, 16L * REGION_SIZE, false), pageToucher);
             enterRegion(toucher, 8);
             toucher.mappedCallback().onMapped(6L * REGION_SIZE, A);

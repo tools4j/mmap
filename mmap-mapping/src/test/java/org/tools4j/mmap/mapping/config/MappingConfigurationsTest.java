@@ -91,6 +91,7 @@ class MappingConfigurationsTest {
         System.clearProperty(MappingConfigurations.ZERO_FILL_PROPERTY);
         System.clearProperty(MappingConfigurations.TOUCH_AHEAD_LEAD_PROPERTY);
         System.clearProperty(MappingConfigurations.TOUCH_AHEAD_MIN_PROPERTY);
+        System.clearProperty(MappingConfigurations.TOUCH_AHEAD_OVERLAP_PROPERTY);
     }
 
     @Test
@@ -125,6 +126,15 @@ class MappingConfigurationsTest {
         assertEquals(0, MappingConfigurations.defaultTouchAheadMin());
         System.setProperty(MappingConfigurations.TOUCH_AHEAD_MIN_PROPERTY, "-1");
         assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultTouchAheadMin);
+    }
+
+    @Test
+    void touchAheadOverlapPropertyAcceptsZeroDefaultingTo64Kilobytes() {
+        assertEquals(64 * 1024, MappingConfigurations.defaultTouchAheadOverlap());
+        System.setProperty(MappingConfigurations.TOUCH_AHEAD_OVERLAP_PROPERTY, "0");
+        assertEquals(0, MappingConfigurations.defaultTouchAheadOverlap());
+        System.setProperty(MappingConfigurations.TOUCH_AHEAD_OVERLAP_PROPERTY, "-1");
+        assertThrows(IllegalArgumentException.class, MappingConfigurations::defaultTouchAheadOverlap);
     }
 
     @Test

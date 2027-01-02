@@ -52,7 +52,7 @@ class RegionAheadToucherTest {
     private final FileMapper fileMapper = mock(FileMapper.class);
 
     private RegionAheadToucher toucher(final boolean retouchesAfterSync) {
-        return new RegionAheadToucher(retouchesAfterSync, 0,
+        return new RegionAheadToucher(retouchesAfterSync, 0, 0,
                 new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false), pageToucher);
     }
 
@@ -67,10 +67,13 @@ class RegionAheadToucherTest {
     }
 
     @Test
-    void touchesTheRegionOfAWindowOnly() {
-        new RegionAheadToucher(false, 0, new RegionMetricsImpl(REGION_SIZE, true, 4L * REGION_SIZE, false),
-                pageToucher).mappedCallback().onMapped(REGION_SIZE, A);
-        verify(pageToucher).touch(A, REGION_SIZE);
+    void touchesTheOverlapPastTheRegionEndWithinTheMapping() {
+        final AheadMapper.MappedCallback callback = new RegionAheadToucher(false, 0, 4 * PAGE_SIZE,
+                new RegionMetricsImpl(REGION_SIZE, true, 4L * REGION_SIZE, false), pageToucher).mappedCallback();
+        callback.onMapped(REGION_SIZE, A);
+        callback.onMapped(3L * REGION_SIZE, B);
+        verify(pageToucher).touch(A, REGION_SIZE + 4L * PAGE_SIZE);
+        verify(pageToucher).touch(B, REGION_SIZE);
     }
 
     @Test
@@ -86,7 +89,7 @@ class RegionAheadToucherTest {
         final RegionAheadToucher retouching = toucher(true);
         final TouchAheadState state = retouching.state();
         assertNotNull(state);
-        state.regionChanged(8, 0, memory.address(), NULL_POSITION, NULL_ADDRESS, mock(RegionMapper.class));
+        state.regionChanged(8, 0, memory.address(), false, NULL_POSITION, NULL_ADDRESS, mock(RegionMapper.class));
         assertEquals(0, retouching.touch(fileMapper), "touched as mapped ahead");
         when(fileMapper.syncCount()).thenReturn(1L);
         assertEquals(1, retouching.touch(fileMapper), "after a sync");

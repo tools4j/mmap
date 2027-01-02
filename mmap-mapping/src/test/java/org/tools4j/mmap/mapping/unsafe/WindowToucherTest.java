@@ -61,7 +61,7 @@ class WindowToucherTest {
     @Nested
     class Window {
         private TouchWindow window(final boolean touchedWhole, final long chunk) {
-            return new TouchWindow(touchedWhole, (int) chunk, REGION_SIZE);
+            return new TouchWindow(touchedWhole, (int) chunk, 0, REGION_SIZE);
         }
 
         /** Moves the window to a page of region 1 at address A, or of region 2 at address B */
@@ -222,7 +222,7 @@ class WindowToucherTest {
         private final MutableMemoryBuffer memory = MemoryBuffers.allocateDirect(REGION_SIZE, PAGE_SIZE);
         private final FileMapper fileMapper = mock(FileMapper.class);
         private final RegionMapper regionMapper = mock(RegionMapper.class);
-        private final WindowToucher toucher = new WindowToucher(position -> 4 * PAGE_SIZE, false, 0,
+        private final WindowToucher toucher = new WindowToucher(position -> 4 * PAGE_SIZE, false, 0, 0,
                 new RegionMetricsImpl(REGION_SIZE, false, REGION_SIZE, false),
                 new PageToucher(PreTouchMethod.AUTO, true,
                 mock(Describable.class), new File(System.getProperty("java.io.tmpdir")),
@@ -248,7 +248,7 @@ class WindowToucherTest {
         @Test
         void touchesAheadOfThePositionInBothDirectionsLeavingDataUnchanged() {
             fill();
-            toucher.state().regionChanged(8, 0, memory.address(), NULL_POSITION, NULL_ADDRESS, regionMapper);
+            toucher.state().regionChanged(8, 0, memory.address(), false, NULL_POSITION, NULL_ADDRESS, regionMapper);
             assertEquals(1, toucher.touch(fileMapper));
             assertEquals(0, toucher.touch(fileMapper), "touched already");
             toucher.state().moved(P + 8);
@@ -264,16 +264,33 @@ class WindowToucherTest {
             assertUnchanged();
         }
 
-        @Test
-        void touchesNotBeyondTheRegionEndOfAWindow() {
-            final PageToucher pageToucher = mock(PageToucher.class);
-            final WindowToucher windowToucher = new WindowToucher(position -> REGION_SIZE, false, 0,
+        /** Places a toucher touching a whole region ahead and 4 pages past its end 3 pages before the region end */
+        private WindowToucher overlapToucher(final PageToucher pageToucher, final boolean overlap) {
+            final WindowToucher windowToucher = new WindowToucher(position -> REGION_SIZE, false, 0, (int) (4 * P),
                     new RegionMetricsImpl(REGION_SIZE, true, 4L * REGION_SIZE, false), pageToucher);
-            windowToucher.state().regionChanged(REGION_SIZE + REGION_SIZE - 3 * P, REGION_SIZE, A, NULL_POSITION,
-                    NULL_ADDRESS, regionMapper);
+            windowToucher.state().regionChanged(REGION_SIZE + REGION_SIZE - 3 * P, REGION_SIZE, A, overlap,
+                    NULL_POSITION, NULL_ADDRESS, regionMapper);
+            return windowToucher;
+        }
+
+        @Test
+        void touchesTheOverlapPastTheRegionEnd() {
+            final PageToucher pageToucher = mock(PageToucher.class);
+            final WindowToucher windowToucher = overlapToucher(pageToucher, true);
             assertEquals(1, windowToucher.touch(fileMapper));
+            assertEquals(0, windowToucher.touch(fileMapper), "touched already");
+            verify(pageToucher).touch(A + REGION_SIZE - 2 * P, 6 * P);
+        }
+
+        @Test
+        void touchesNotBeyondTheMappingOfARegionMappedAlone() {
+            final PageToucher pageToucher = mock(PageToucher.class);
+            final WindowToucher windowToucher = overlapToucher(pageToucher, false);
+            assertEquals(1, windowToucher.touch(fileMapper));
+            assertEquals(0, windowToucher.touch(fileMapper), "only the overlap left, beyond the mapping");
+            assertEquals(0, windowToucher.touch(fileMapper), "not tried again");
             verify(pageToucher).touch(A + REGION_SIZE - 2 * P, 2 * P);
-            verify(pageToucher, never()).touch(anyLong(), longThat(bytes -> bytes > REGION_SIZE));
+            verify(pageToucher, never()).touch(anyLong(), longThat(bytes -> bytes != 2 * P));
         }
 
         @Test

@@ -317,6 +317,14 @@ public enum MappingConfigurations {
     public static final String TOUCH_AHEAD_CHUNK_PROPERTY = "mmap.mapping.touchAheadChunk";
     /** The default most bytes adaptive touch-ahead touches at a time, 32 KB. */
     public static final int TOUCH_AHEAD_CHUNK_DEFAULT = 32 * 1024;
+    /**
+     * Name of the system property with the bytes touch-ahead touches past the region end, into the next region mapped
+     * with it, where entries crossing the region end are accessed; rounded up to whole pages, at most the region
+     * size, never beyond the mapping, 0 to touch up to the region end only.
+     */
+    public static final String TOUCH_AHEAD_OVERLAP_PROPERTY = "mmap.mapping.touchAheadOverlap";
+    /** The default bytes touch-ahead touches past the region end, 64 KB. */
+    public static final int TOUCH_AHEAD_OVERLAP_DEFAULT = 64 * 1024;
 
     private static final AtomicReference<PropertyInstance> LIFECYCLE_LISTENER_INSTANCE = new AtomicReference<>();
     private static final LifecycleListener LOG_INFO = LifecycleListener.conditional(MappingResources.INTERNAL,
@@ -488,6 +496,19 @@ public enum MappingConfigurations {
     public static int defaultTouchAheadChunk() {
         return intProperty(TOUCH_AHEAD_CHUNK_PROPERTY, MappingValidations::validateTouchAheadChunk,
                 TOUCH_AHEAD_CHUNK_DEFAULT);
+    }
+
+    /**
+     * Returns the bytes touch-ahead touches past the region end, 0 for none, read when an async region mapper is
+     * created.
+     *
+     * @return the value of system property {@value #TOUCH_AHEAD_OVERLAP_PROPERTY} if set, else
+     *         {@link #TOUCH_AHEAD_OVERLAP_DEFAULT}
+     * @throws IllegalArgumentException if the system property value is invalid
+     */
+    public static int defaultTouchAheadOverlap() {
+        return intProperty(TOUCH_AHEAD_OVERLAP_PROPERTY, MappingValidations::validateTouchAheadOverlap,
+                TOUCH_AHEAD_OVERLAP_DEFAULT);
     }
 
     /**

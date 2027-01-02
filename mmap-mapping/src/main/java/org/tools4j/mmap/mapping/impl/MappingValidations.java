@@ -245,4 +245,8 @@ public enum MappingValidations {
         validateNonNegative("Touch-ahead chunk", chunk);
     }
 
+    public static void validateTouchAheadOverlap(final int overlap) {
+        validateNonNegative("Touch-ahead overlap", overlap);
+    }
+
 }

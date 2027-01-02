@@ -39,12 +39,13 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
  * and is unmapped by the mapping at a later region change, or on close, which waits for the release. One mapping
  * per instance.
  * <p>
- * Two words hold a region address each, with two flag bits in its page offset: {@link #LEFT}, set and cleared by the
- * mapping, for a region it left that is still mapped, and {@link #HELD}, set and cleared by the toucher. A word
+ * Two words hold a region address each, with flag bits in its page offset: {@link #OVERLAP}, set by the mapping with
+ * the address for a region mapped with the next one, {@link #LEFT}, set and cleared by the mapping, for a region it
+ * left that is still mapped, and {@link #HELD}, set and cleared by the toucher. A word
  * without flags is live, the mapping's region; at most one word is live, except while the mapping moves back to the
  * region it left, and at most one is held, as the toucher holds one region at a time. So a word is always free for
  * the next region once left regions not held are unmapped. The toucher holds only a live word, by a CAS from the
- * address it read, and the mapping leaves a region by a CAS to zero, or marks it left if held.
+ * value it read, and the mapping leaves a region by a CAS to zero, or marks it left if held.
  * <p>
  * The words share a 128-byte pair, written by both threads once per region or touching round, the position is on a
  * pair of its own, written by the mapping once per page.
@@ -55,7 +56,9 @@ public final class TouchAheadState {
     private static final long LEFT = 1;
     /** The bit of a word set while the toucher holds the region, never set in an address */
     private static final long HELD = 2;
-    private static final long FLAGS = LEFT | HELD;
+    /** The bit of a word set if the region is mapped with the next one, never set in an address */
+    private static final long OVERLAP = 4;
+    private static final long FLAGS = LEFT | HELD | OVERLAP;
     private static final int PAGE_SHIFT = Integer.numberOfTrailingZeros(Pages.PAGE_SIZE);
     private static final int WORDS = 2;
     private static final int WORD_OFFSET = PADDING_LENGTH;
@@ -74,6 +77,8 @@ public final class TouchAheadState {
     //NOTE: toucher thread only
     /** The offset of the word held */
     private int heldOffset;
+    /** Whether the region held is mapped with the next one */
+    private boolean heldOverlap;
 
     TouchAheadState() {
         buffer.putLong(POSITION_OFFSET, NULL_POSITION);
@@ -100,7 +105,7 @@ public final class TouchAheadState {
 
     /**
      * Reuses the region the mapping left if it is still mapped, so that the mapping moving back to it doesn't map it
-     * again; the mapping then moves to it with {@link #regionChanged(long, long, long, long, long, RegionMapper)
+     * again; the mapping then moves to it with {@link #regionChanged(long, long, long, boolean, long, long, RegionMapper)
      * regionChanged(..)}.
      *
      * @param regionPosition the position of the region
@@ -125,12 +130,13 @@ public final class TouchAheadState {
      * @param position          the mapping's position
      * @param regionPosition    the position of the region moved to
      * @param regionAddress     the address of the region moved to
+     * @param overlap           whether the region moved to is mapped with the next one
      * @param oldRegionPosition the position of the region left, or {@code NULL_POSITION} if none
      * @param oldRegionAddress  the address of the region left, or {@code NULL_ADDRESS} if none
      * @param regionMapper      the region mapper to unmap through
      */
     public void regionChanged(final long position, final long regionPosition, final long regionAddress,
-                              final long oldRegionPosition, final long oldRegionAddress,
+                              final boolean overlap, final long oldRegionPosition, final long oldRegionAddress,
                               final RegionMapper regionMapper) {
         assert (regionAddress & FLAGS) == 0 : "region address must be page aligned";
         publishedPage = position >>> PAGE_SHIFT;
@@ -140,7 +146,7 @@ public final class TouchAheadState {
         live = reusedOrFreeWord(regionAddress);
         if (buffer.getLongOpaque(wordOffset(live)) == NULL_ADDRESS) {
             regionPositions[live] = regionPosition;
-            buffer.putLongRelease(wordOffset(live), regionAddress);
+            buffer.putLongRelease(wordOffset(live), overlap ? regionAddress | OVERLAP : regionAddress);
         }
     }
 
@@ -167,7 +173,9 @@ public final class TouchAheadState {
         }
         final int offset = wordOffset(live);
         live = -1;
-        if (buffer.compareAndSetLong(offset, regionAddress, NULL_ADDRESS)) {
+        //NOTE: OVERLAP and the address are the mapping's own writes, HELD makes the CAS fail
+        final long value = regionAddress | (buffer.getLongOpaque(offset) & OVERLAP);
+        if (buffer.compareAndSetLong(offset, value, NULL_ADDRESS)) {
             regionMapper.unmap(regionPosition, regionAddress);
         } else {
             final long left = buffer.getAndBitwiseOrLong(offset, LEFT);
@@ -181,7 +189,7 @@ public final class TouchAheadState {
         for (int word = 0; word < WORDS; word++) {
             final int offset = wordOffset(word);
             final long value = buffer.getLongAcquire(offset);
-            if ((value & FLAGS) == LEFT) {
+            if ((value & (LEFT | HELD)) == LEFT) {
                 //NOTE: the toucher never changes a left word it doesn't hold
                 buffer.putLongRelease(offset, NULL_ADDRESS);
                 regionMapper.unmap(regionPositions[word], value & ~FLAGS);
@@ -196,9 +204,9 @@ public final class TouchAheadState {
     private int reusedOrFreeWord(final long regionAddress) {
         int free = -1;
         for (int word = 0; word < WORDS; word++) {
-            //NOTE: LEFT and the address are the mapping's own writes, HELD is masked
+            //NOTE: the flags but HELD and the address are the mapping's own writes
             final long value = buffer.getLongOpaque(wordOffset(word));
-            if ((value & ~HELD) == regionAddress) {
+            if ((value & ~(HELD | OVERLAP)) == regionAddress) {
                 return word;
             }
             if (value == NULL_ADDRESS && free < 0) {
@@ -215,8 +223,8 @@ public final class TouchAheadState {
     long regionAddress() {
         for (int word = 0; word < WORDS; word++) {
             final long value = buffer.getLongAcquire(wordOffset(word));
-            if ((value & FLAGS) == 0 && value != NULL_ADDRESS) {
-                return value;
+            if ((value & (LEFT | HELD)) == 0 && value != NULL_ADDRESS) {
+                return value & ~OVERLAP;
             }
         }
         return NULL_ADDRESS;
@@ -236,12 +244,19 @@ public final class TouchAheadState {
     boolean hold(final long regionAddress) {
         for (int word = 0; word < WORDS; word++) {
             final int offset = wordOffset(word);
-            if (buffer.compareAndSetLong(offset, regionAddress, regionAddress | HELD)) {
+            final long value = buffer.getLongOpaque(offset);
+            if ((value & ~OVERLAP) == regionAddress && buffer.compareAndSetLong(offset, value, value | HELD)) {
                 heldOffset = offset;
+                heldOverlap = (value & OVERLAP) != 0;
                 return true;
             }
         }
         return false;
+    }
+
+    /** Whether the region {@linkplain #hold(long) held} is mapped with the next one */
+    boolean heldOverlap() {
+        return heldOverlap;
     }
 
     /** Releases the region held */

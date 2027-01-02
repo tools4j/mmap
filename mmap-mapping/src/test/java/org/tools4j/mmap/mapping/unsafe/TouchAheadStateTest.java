@@ -49,12 +49,13 @@ class TouchAheadStateTest {
     private long regionPosition = NULL_POSITION;
     private long regionAddress = NULL_ADDRESS;
 
-    /** Moves to the region like a mapping, reusing it if left and still mapped */
+    /** Moves to the region like a mapping, reusing it if left and still mapped, odd regions mapped with the next */
     private List<String> move(final int region) {
         final long position = position(region);
         final long reused = state.reuse(position);
         final long address = reused != NULL_ADDRESS ? reused : regionMapper.map(position, MappingMode.MAP_OR_CREATE);
-        state.regionChanged(position + 8, position, address, regionPosition, regionAddress, regionMapper);
+        state.regionChanged(position + 8, position, address, region % 2 == 1, regionPosition, regionAddress,
+                regionMapper);
         regionPosition = position;
         regionAddress = address;
         return regionMapper.takeCalls();
@@ -166,6 +167,27 @@ class TouchAheadStateTest {
         assertEquals(List.of("map:2", "unmap:0"), move(2));
         state.release();
         assertEquals(List.of("map:3", "unmap:2", "unmap:1"), move(3));
+        close();
+        assertEquals(0, regionMapper.mapped());
+    }
+
+    @Test
+    void holdsWithOverlapOnlyARegionMappedWithTheNext() {
+        move(1);
+        final long held = state.regionAddress();
+        assertEquals(regionAddress, held, "address without flags");
+        assertTrue(state.hold(held));
+        assertTrue(state.heldOverlap());
+        assertEquals(List.of("map:2"), move(2));
+        assertEquals(List.of("unmap:2"), move(1), "reused");
+        state.release();
+        assertTrue(state.hold(state.regionAddress()));
+        assertTrue(state.heldOverlap(), "reused with its overlap");
+        state.release();
+        assertEquals(List.of("map:2", "unmap:1"), move(2));
+        assertTrue(state.hold(state.regionAddress()));
+        assertFalse(state.heldOverlap());
+        state.release();
         close();
         assertEquals(0, regionMapper.mapped());
     }
