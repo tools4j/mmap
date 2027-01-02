@@ -41,7 +41,10 @@ import static org.tools4j.mmap.mapping.api.NullValues.NULL_POSITION;
  * only once released. Plain state, runtime thread only.
  */
 final class WindowToucher implements Describable {
+    /** EXPERIMENT: bytes touched past the region end, capped at the mapping */
+    static final int REACH = Integer.getInteger("mmap.experiment.touchReach", 0);
     private final TouchAheadState state = new TouchAheadState();
+    private final RegionMetrics regionMetrics;
     private final LongToIntFunction distanceAt;
     private final TouchWindow window;
     private final int regionMask;
@@ -60,6 +63,7 @@ final class WindowToucher implements Describable {
     WindowToucher(final LongToIntFunction distanceAt, final boolean touchedWhole, final int chunk,
                   final RegionMetrics regionMetrics, final PageToucher pageToucher) {
         this.distanceAt = requireNonNull(distanceAt);
+        this.regionMetrics = regionMetrics;
         this.window = new TouchWindow(touchedWhole, chunk, regionMetrics.regionSize());
         this.regionMask = regionMetrics.regionSize() - 1;
         this.pageToucher = requireNonNull(pageToucher);
@@ -93,7 +97,8 @@ final class WindowToucher implements Describable {
         final int distance = distanceAt.applyAsInt(position);
         //NOTE: the position of a region moved to since (racing) still gives a window within this region's mapping
         final long page = (position & regionMask) & -PAGE_SIZE;
-        if (!window.next(address, position, page, fileMapper.syncCount(), distance) || !state.hold(address)) {
+        final long limit = Math.min(regionMask + 1L + REACH, regionMetrics.mappingSize(position & ~(long) regionMask));
+        if (!window.next(address, position, page, fileMapper.syncCount(), distance, limit) || !state.hold(address)) {
             return 0;
         }
         try {
@@ -153,6 +158,11 @@ final class WindowToucher implements Describable {
          * @param distance the distance to touch ahead of the position's page in bytes
          */
         boolean next(final long address, final long position, final long page, final long sync, final int distance) {
+            return next(address, position, page, sync, distance, regionSize);
+        }
+
+        boolean next(final long address, final long position, final long page, final long sync, final int distance,
+                     final long limit) {
             final boolean synced = sync != syncCount;
             final boolean back = position == previousPosition ? backward : position < previousPosition;
             previousPosition = position;
@@ -160,7 +170,7 @@ final class WindowToucher implements Describable {
             final long own = synced ? 0 : PAGE_SIZE;
             final long from = address + (back ? Math.max(page - distance, 0) : page + own);
             final long to = address + (back ? page + PAGE_SIZE - own : Math.min(page + PAGE_SIZE + distance,
-                    regionSize));
+                    limit));
             if (address != regionAddress || back != backward || synced) {
                 regionAddress = address;
                 syncCount = sync;

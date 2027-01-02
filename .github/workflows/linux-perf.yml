@@ -15,6 +15,12 @@ on:
       before_ref:
         description: 'The commit the windows topic compares with'
         default: '760d3868'
+      windows_variants:
+        description: 'The variants of the windows topic, empty for the default ones'
+        default: ''
+      windows_scenarios:
+        description: 'The scenarios of the windows topic, empty for the default ones'
+        default: ''
 
 permissions:
   contents: read
@@ -47,6 +53,8 @@ jobs:
           TOPICS: ${{ inputs.topics }}
           QUICK: ${{ inputs.quick && '--quick' || '' }}
           BEFORE_REF: ${{ inputs.before_ref }}
+          WINDOWS_VARIANTS: ${{ inputs.windows_variants }}
+          WINDOWS_SCENARIOS: ${{ inputs.windows_scenarios }}
         # topics split into words on purpose
         run: mmap-perf/linux-perf.sh run $QUICK --out "$RUNNER_TEMP/linux-perf" $TOPICS
       - name: Publish the summary as annotations

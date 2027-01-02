@@ -36,6 +36,7 @@ import static java.util.Objects.requireNonNull;
  */
 final class RegionAheadToucher implements AheadToucher {
     private final int regionSize;
+    private final RegionMetrics regionMetrics;
     private final PageToucher pageToucher;
     /** Touches the requester's region again after a sync, null if not retouched */
     private final WindowToucher retoucher;
@@ -53,6 +54,7 @@ final class RegionAheadToucher implements AheadToucher {
     RegionAheadToucher(final boolean retouchesAfterSync, final int chunk, final RegionMetrics regionMetrics,
                        final PageToucher pageToucher) {
         this.regionSize = regionMetrics.regionSize();
+        this.regionMetrics = regionMetrics;
         this.pageToucher = requireNonNull(pageToucher);
         //NOTE: the distance function captures the region size, allocated once on creation
         final int distance = regionSize;
@@ -71,7 +73,8 @@ final class RegionAheadToucher implements AheadToucher {
     }
 
     private void onMapped(final long position, final long address) {
-        pageToucher.touch(address, regionSize);
+        pageToucher.touch(address, Math.min(regionSize + (long) WindowToucher.REACH,
+                regionMetrics.mappingSize(position)));
     }
 
     @Override

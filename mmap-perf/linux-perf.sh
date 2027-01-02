@@ -89,6 +89,10 @@ Environment (defaults in brackets):
                   but the first two]
   RUNS            runs per perf-baseline.sh scenario and of chronicle [5, 2 with --quick]
   BEFORE_REF      the commit the windows topic compares with, built in a git worktree under build [760d3868]
+  WINDOWS_VARIANTS  the variants of the windows topic to run, e.g. "before after reach-64k reach-2r" [all but
+                  the reach ones]
+  WINDOWS_SCENARIOS the perf-baseline.sh scenarios of the windows topic, e.g. "length-1000 length-10000" [see the
+                  topic]
 
 The /mnt directories are mounted by linux-perf-setup.sh, which needs root; without them, the runs needing them are
 skipped, or point the variables to other mounts. Keep the machine otherwise idle while it runs.
@@ -460,7 +464,13 @@ WINDOW_VARIANTS=(
     "small-no-overlap|after|$WINDOW_FILES -Dmmap.queue.payloadOverlapSize=0|"
     "small-sync-before|before|$WINDOW_FILES|--strategy SyncMappingStrategyWithAsyncUnmapping"
     "small-sync-after|after|$WINDOW_FILES|--strategy SyncMappingStrategyWithAsyncUnmapping"
+    "reach-64k|after|-Dmmap.experiment.touchReach=65536|"
+    "reach-2r|after|-Dmmap.experiment.touchReach=2097152|"
 )
+#EXPERIMENT: the reach variants touch past the region end, into the overlap; run only if named in WINDOWS_VARIANTS
+WINDOWS_DEFAULT_VARIANTS="before after small-before small-after small-mirror-off small-no-overlap small-sync-before \
+small-sync-after"
+window_selected() { [[ " ${WINDOWS_VARIANTS:-$WINDOWS_DEFAULT_VARIANTS} " == *" $1 "* ]]; }
 
 # the comparisons of the windows variants: before|after|title
 WINDOW_COMPARISONS=(
@@ -470,6 +480,9 @@ WINDOW_COMPARISONS=(
     "small-mirror-off|small-after|Mirror mapping OFF (before) and AUTO (after), 8 MB payload files"
     "small-no-overlap|small-after|No overlap (before) and overlap (after), 8 MB payload files"
     "after|small-after|2 GB (before) and 8 MB (after) payload files, now"
+    "after|reach-64k|Touching up to the region end (before) and 64 KB past it (after)"
+    "after|reach-2r|Touching up to the region end (before) and the whole window (after)"
+    "before|reach-64k|$BEFORE_REF (before) and now touching 64 KB past the region end (after)"
 )
 
 # the jar of BEFORE_REF, built once in a git worktree
@@ -496,11 +509,13 @@ windows() {
         scenarios="latency throughput senders-2 length-1000 length-10000-30k"
         perf_opts+=" --sync-interval 0"
     fi
+    scenarios="${WINDOWS_SCENARIOS:-$scenarios}"
     for ((round = 1; round <= RUNS; round++)); do
         local variant
         for variant in "${WINDOW_VARIANTS[@]}"; do
             local name jar sampler status=0
             name="$(field "$variant" 1)"
+            window_selected "$name" || continue
             jar="$before"
             if [[ "$(field "$variant" 2)" == after ]]; then jar="$after"; fi
             mkdir -p "$dir/$name"
@@ -517,6 +532,7 @@ windows() {
     done
     local variant
     for variant in "${WINDOW_VARIANTS[@]}"; do
+        window_selected "$(field "$variant" 1)" || continue
         thread_fault_totals "$dir/$(field "$variant" 1)/faults" > "$dir/$(field "$variant" 1)/faults.txt"
     done
 }
@@ -525,6 +541,7 @@ windows() {
 windows_summary() {
     local dir=$1 comparison variant
     for comparison in "${WINDOW_COMPARISONS[@]}"; do
+        [[ -d "$dir/$(field "$comparison" 1)" && -d "$dir/$(field "$comparison" 2)" ]] || continue
         printf '\n### %s\n\n```\n' "$(field "$comparison" 3)"
         "$PERF/perf-baseline.sh" compare "$dir/$(field "$comparison" 1)"/round-* -- \
             "$dir/$(field "$comparison" 2)"/round-* || true
