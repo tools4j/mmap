@@ -277,6 +277,7 @@ final class FfmWindowsContiguousMapper implements ContiguousMapper {
         }
     }
 
+    @SuppressWarnings("SameParameterValue")
     private long virtualAlloc2(final long size, final int allocationType) throws IOException {
         try {
             final long address = (long) virtualAlloc2.invokeExact(NULL, NULL, size, allocationType, PAGE_NOACCESS,
@@ -343,6 +344,7 @@ final class FfmWindowsContiguousMapper implements ContiguousMapper {
         }
     }
 
+    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
     private boolean unmapView(final long address) {
         try {
             return (int) unmapViewOfFile.invokeExact(address) != 0;
